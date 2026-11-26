@@ -48,6 +48,7 @@ class EdgeCaseCheck(BaseCheck):
     """Evaluates null/NaN/overflow/boundary handling."""
 
     name = "edge-case"
+    candidate_first = True
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         system_prompt = _SYSTEM_PROMPT.format(

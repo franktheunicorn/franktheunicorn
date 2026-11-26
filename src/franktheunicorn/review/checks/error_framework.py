@@ -68,6 +68,7 @@ class ErrorFrameworkCheck(BaseCheck):
     """Evaluates error paths against the project's error framework."""
 
     name = "error-framework"
+    candidate_first = True
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         guidance = ""

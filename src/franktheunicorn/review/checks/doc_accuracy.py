@@ -35,6 +35,18 @@ the tree at all (a class, suite, or config a reader following it cannot find)
 - A name (a helper, field, local, or constant) says something the code does \
 not do, or shadows a sibling symbol with different behavior so the two are \
 easy to call interchangeably
+- Text that is true today and false once this PR merges: a test name, \
+comment, or doc that compares against "master", "the base branch", "the \
+current behavior" or "before this change" — after the merge, master IS the \
+change, so the comparison reads backwards
+- User-facing docs (a guide, migration note, config doc, docstring of a \
+public API) that state a rule the code, its Javadoc, or its error message \
+qualifies: a requirement, a condition ("only if every value is exactly \
+representable"), a supported type, or a case (a join type, a mode) left out, \
+so a user who follows the doc hits the case it omits
+- A code example in docs or a docstring that does not produce what the text \
+says it does (a filter that drops the rows the text says are kept, an \
+argument the API rejects)
 
 Quote the mismatch: what the text says versus what the code does. Do NOT ask \
 for more comments where none are missing, and do NOT comment on wording, \
@@ -60,6 +72,7 @@ class DocAccuracyCheck(BaseCheck):
     """Evaluates whether comments/scaladoc match the code."""
 
     name = "doc-accuracy"
+    candidate_first = True
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         system_prompt = _SYSTEM_PROMPT.format(

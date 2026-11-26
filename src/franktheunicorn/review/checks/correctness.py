@@ -58,6 +58,7 @@ class CorrectnessCheck(BaseCheck):
     """Evaluates whether a PR's change is logically correct."""
 
     name = "correctness"
+    candidate_first = True
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         system_prompt = _SYSTEM_PROMPT.format(

@@ -451,3 +451,69 @@ both now fixed and tested:
 
 
 
+
+## Why the checks went quiet, and candidate-first (2026-11-25)
+
+Two weeks of apache/spark reviews: every code-review check ran on ~585 PRs and
+returned findings on 0-4% of them (correctness 12 PRs, concurrency 5, edge-case
+12, security 0) while the main review returned findings on ~40%. There were no
+parse failures and no empty completions — the model was answering
+`{"findings": []}`. Replaying the exact prompts against gemma4-26b:
+
+| Variant | Result on 5 PRs that drew 5-27 inline comments from other reviewers |
+|---|---|
+| As shipped (full ~119K prompt) | 0 findings, every check, 0.5-3s per call |
+| One file, 20K diff, no prior comments | 0 findings, 0.3-0.8s — not a size problem |
+| `response_format` off | concurrency 3/3 on one PR, 0 elsewhere |
+| "analysis" field before findings | reasons, then talks itself out of every finding |
+| **candidates, then rule each out** | findings on most PRs, 5-30s per call |
+
+A sub-second answer to a 30K-token prompt is the model taking the exit the
+prompt offered ("If the change looks correct, return an empty findings
+array"). The candidate list showed the second failure: it names the real
+problem (a field written by `send` and read by a kill thread with no lock) and
+"rules it out" by quoting the code's own comment ("used from one thread at a
+time") — the claim a reviewer is there to check.
+
+What changed (`review/checks/candidates.py`):
+
+- A check with `candidate_first = True` loses its empty-array exits and must
+  list 3-6 candidates (`where`, `trigger`, `outcome`, `ruled_out_by`) before
+  its findings. A candidate with no quoted line against it, or with only a
+  comment or docstring quoted against it, is promoted to a `nit` finding
+  unless a model finding within 5 lines covers it; an outcome that dismisses
+  itself ("so this is safe") is not promoted.
+- The judge now screens check findings too, once per PR across all checks.
+  Calibration and the judge took 23-27 raw findings per PR down to ~4.
+- `agent_runs["check:<name>"]["candidates"]` records how many candidates a
+  check considered, so `findings: 0, candidates: 4` (looked, ruled each out)
+  reads differently from a check that never engaged.
+- When a diff is truncated, source files go first, then docs/config, then
+  tests (`tests_first` reverses that for `coverage` and `test-pinning`).
+  Diffs are in path order, so `python/` tests used to push
+  `sql/core/src/main` past the cap.
+
+New checks, for what reviewers on recent Spark PRs raise and no check owned:
+
+- `performance` — per-row / per-batch cost the base branch did not pay, a
+  value rebuilt on every access inside a loop, new default-on work, a round
+  trip or heavy import moved onto a hot path.
+- `compat` — restart from a checkpoint or state an earlier release wrote, a
+  legacy flag a touched path ignores, existing callers getting a different
+  exception or result, mixed-version client/server.
+- `failure-path` — catch scope widened or narrowed against the base branch,
+  a cancellation surfacing as a failure, a timeout that cannot fire, cleanup
+  missing or doubled on the failure path.
+- `doc-accuracy` gained three cases: wording that is true now and backwards
+  after merge ("master", "before this change"), user docs dropping a
+  condition the code or its error message states, and doc examples that do
+  not produce what the text says.
+
+Spark's example config now also enables `test-pinning` (the largest bucket in
+both review audits), `simplification`, `config-docs`, `parity` and
+`error-framework`, which were written for it and never turned on.
+
+Cost: a candidate-first check takes 10-30s instead of under a second, and the
+gateway allows 4 calls in flight per key, so a PR's check pass now takes
+minutes rather than seconds. Trim `llm_checks` per project if that matters
+more than recall.

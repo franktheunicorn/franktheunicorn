@@ -13,6 +13,7 @@ Adding a new check:
 from __future__ import annotations
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,6 +26,11 @@ from franktheunicorn.review.backends.base import (
     parse_llm_response,
 )
 from franktheunicorn.review.calibration import calibrate_findings
+from franktheunicorn.review.checks.candidates import (
+    apply_candidate_protocol,
+    parse_candidate_response,
+)
+from franktheunicorn.review.checks.relevance import categorize_path
 from franktheunicorn.review.drafter import build_pr_context, create_drafts_from_findings
 from franktheunicorn.review.tone_guard import apply_tone_guard_batch
 
@@ -47,6 +53,20 @@ class BaseCheck(ABC):
     """
 
     name: str = ""
+
+    #: Ask for candidate problems before findings and promote the ones the
+    #: model cannot rule out with a line of code (see ``checks/candidates.py``
+    #: for the measurement behind it). For checks that look for ways the
+    #: change is wrong; metadata checks (description, issue link) leave it off.
+    candidate_first: bool = False
+
+    #: When the diff has to be truncated, keep test files ahead of source.
+    #: For the checks whose subject IS the tests.
+    tests_first: bool = False
+
+    #: Candidate count from this instance's last run (None: not candidate-first,
+    #: or the response could not be parsed). Instances are per run, never shared.
+    last_candidate_count: int | None = None
 
     @abstractmethod
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
@@ -74,6 +94,7 @@ def _get_registry() -> dict[str, type[BaseCheck]]:
     """Lazy registry to avoid circular imports at module level."""
     from franktheunicorn.review.checks.api_misuse import APIMisuseCheck
     from franktheunicorn.review.checks.backport import BackportCheck
+    from franktheunicorn.review.checks.compat import CompatCheck
     from franktheunicorn.review.checks.concurrency import ConcurrencyCheck
     from franktheunicorn.review.checks.config_docs import ConfigDocsCheck
     from franktheunicorn.review.checks.correctness import CorrectnessCheck
@@ -83,9 +104,11 @@ def _get_registry() -> dict[str, type[BaseCheck]]:
     from franktheunicorn.review.checks.doc_accuracy import DocAccuracyCheck
     from franktheunicorn.review.checks.edge_case import EdgeCaseCheck
     from franktheunicorn.review.checks.error_framework import ErrorFrameworkCheck
+    from franktheunicorn.review.checks.failure_path import FailurePathCheck
     from franktheunicorn.review.checks.issue_link import IssueLinkCheck
     from franktheunicorn.review.checks.malicious_prompt import MaliciousPromptCheck
     from franktheunicorn.review.checks.parity import ParityCheck
+    from franktheunicorn.review.checks.performance import PerformanceCheck
     from franktheunicorn.review.checks.pr_description import PRDescriptionCheck
     from franktheunicorn.review.checks.red_team import RedTeamCheck
     from franktheunicorn.review.checks.security import SecurityCheck
@@ -97,6 +120,7 @@ def _get_registry() -> dict[str, type[BaseCheck]]:
     return {
         "api-misuse": APIMisuseCheck,
         "backport": BackportCheck,
+        "compat": CompatCheck,
         "config-docs": ConfigDocsCheck,
         "concurrency": ConcurrencyCheck,
         "correctness": CorrectnessCheck,
@@ -106,9 +130,11 @@ def _get_registry() -> dict[str, type[BaseCheck]]:
         "doc-accuracy": DocAccuracyCheck,
         "edge-case": EdgeCaseCheck,
         "error-framework": ErrorFrameworkCheck,
+        "failure-path": FailurePathCheck,
         "issue-link": IssueLinkCheck,
         "malicious-prompt": MaliciousPromptCheck,
         "parity": ParityCheck,
+        "performance": PerformanceCheck,
         "pr-description": PRDescriptionCheck,
         "red-team": RedTeamCheck,
         "security": SecurityCheck,
@@ -247,13 +273,14 @@ def run_enabled_checks(
     # (max_parallel_requests) is enforced in the backend, so this can be wide.
     outcomes = _dispatch_concurrently(planned, pr, diff, pr_context)
 
-    # Phase 3, serial and in config order: record, calibrate, tone-guard, persist.
-    for (check_name, _check, backend_config), outcome in zip(planned, outcomes, strict=True):
+    # Phase 3a, serial and in config order: record and calibrate.
+    surviving: list[tuple[str, LLMBackendConfig, list[ReviewFinding]]] = []
+    for (check_name, check, backend_config), outcome in zip(planned, outcomes, strict=True):
         source = f"check:{check_name}"
         # Re-asked per result, as it used to be per call: the batch takes as
         # long as its slowest check, and a PR merged meanwhile gets no drafts.
         if can_review is not None and not can_review():
-            break
+            return all_drafts
         if isinstance(outcome, BaseException):
             logger.error("LLM check '%s' failed.", check_name, exc_info=outcome)
             record_agent_run(pr, source, status="failed")
@@ -261,15 +288,37 @@ def run_enabled_checks(
         findings = outcome
 
         # Recorded even at zero findings, or a clean check reads as "not run".
-        record_agent_run(pr, source, status="ok", findings=len(findings))
+        # The candidate count separates "looked at N ways this could break and
+        # ruled each out" from "answered {} without reading" — the latter is
+        # what two weeks of zero-finding runs turned out to be.
+        record_agent_run(
+            pr,
+            source,
+            status="ok",
+            findings=len(findings),
+            candidates=check.last_candidate_count,
+        )
         if not findings:
             continue
 
         # Post-check severity calibration: score 1-10, cap to top-N. Combats
         # LLM "everything is critical" inflation (Mantis's /mantis-calibrate).
         findings = calibrate_findings(findings, project_config.calibration)
-        if not findings:
-            continue
+        if findings:
+            surviving.append((check_name, backend_config, findings))
+
+    # Phase 3b: the judge, once across every check's findings. The checks used
+    # to skip it, which was tolerable only while they returned almost nothing;
+    # candidate promotion trades that silence for recall, and the judge is
+    # the precision half of the trade (it also sees the checks' findings side
+    # by side, which catches two checks making one point).
+    surviving = _judge_check_findings(surviving, pr, pr_context, diff, operator_config)
+
+    # Phase 3c, in config order: tone-guard, persist.
+    for check_name, backend_config, findings in surviving:
+        source = f"check:{check_name}"
+        if can_review is not None and not can_review():
+            break
 
         # The sub-checks are a finding source like the main pipeline, so their
         # findings get the same tone-guard rewrite before persistence — the main
@@ -303,6 +352,58 @@ def run_enabled_checks(
         all_drafts.extend(drafts)
 
     return all_drafts
+
+
+def _judge_check_findings(
+    surviving: list[tuple[str, LLMBackendConfig, list[ReviewFinding]]],
+    pr: PullRequest,
+    pr_context: PRContext,
+    diff: str,
+    operator_config: OperatorConfig,
+) -> list[tuple[str, LLMBackendConfig, list[ReviewFinding]]]:
+    """Run the operator's judge over all check findings at once; regroup by check.
+
+    Off when ``judge.enabled`` is off. The judge only trims and keeps
+    everything on its own failure, so this never loses a finding to an outage.
+    """
+    judge_config = operator_config.judge
+    flat = [(i, f) for i, (_n, _b, fs) in enumerate(surviving) for f in fs]
+    if not judge_config.enabled or not flat:
+        return surviving
+
+    from franktheunicorn.review.judge import apply_verdicts, judge_findings
+
+    judge_backend = (
+        judge_config.backend
+        or routed_backend(operator_config, "judge")
+        or (operator_config.llm_backends[0] if operator_config.llm_backends else None)
+    )
+    findings = [f for _i, f in flat]
+    verdicts = judge_findings(
+        findings,
+        pr_context,
+        judge_backend,
+        diff=diff,
+        verify_borderline=judge_config.verify_borderline,
+        max_verify=judge_config.max_verify,
+        max_reask=judge_config.max_reask,
+        project_id=pr.project_id,
+        pr_id=pr.pk,
+    )
+    kept, kept_indices = apply_verdicts(findings, verdicts)
+    regrouped: list[list[ReviewFinding]] = [[] for _ in surviving]
+    for finding, idx in zip(kept, kept_indices, strict=True):
+        regrouped[flat[idx][0]].append(finding)
+    dropped = len(findings) - len(kept)
+    if dropped:
+        logger.debug(
+            "PR #%d: judge dropped %d of %d check finding(s).", pr.number, dropped, len(findings)
+        )
+    return [
+        (name, backend, regrouped[i])
+        for i, (name, backend, _fs) in enumerate(surviving)
+        if regrouped[i]
+    ]
 
 
 def _instantiate_check(
@@ -351,7 +452,44 @@ _MAX_CHECK_PROMPT_CHARS = 120_000
 _MIN_DIFF_ROOM_CHARS = 20_000
 
 
-def _cap_diff_for_checks(diff: str, pr_context: PRContext) -> str:
+_FILE_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
+_TEST_PATH_RE = re.compile(
+    r"(^|/)(tests?|testing|it)(/|$)|(Suite|Test|Tests|Spec)\.\w+$|(^|/)test_"
+)
+
+
+def _section_path(section: str) -> str:
+    header = section.split("\n", 1)[0]
+    _, _, b_side = header.partition(" b/")
+    return b_side.strip()
+
+
+def _prioritise_files(diff: str, *, tests_first: bool) -> str:
+    """Reorder a diff's file sections so truncation drops the least useful ones.
+
+    A diff is in path order, so on Spark ``python/`` (mostly tests) came
+    before ``sql/core/src/main`` and the cap cut off the code the PR is about.
+    Source goes first, then docs and config, then tests — or tests first for
+    the checks whose subject is the tests. Stable within each group.
+    """
+    sections = [s for s in _FILE_SPLIT_RE.split(diff) if s]
+    if len(sections) < 2:
+        return diff
+
+    def rank(section: str) -> int:
+        path = _section_path(section)
+        if not section.startswith("diff --git "):
+            return -1  # preamble stays first
+        is_test = bool(_TEST_PATH_RE.search(path))
+        is_code = categorize_path(path) == "code"
+        if tests_first:
+            return 0 if is_test else (1 if is_code else 2)
+        return 0 if is_code and not is_test else (2 if is_test else 1)
+
+    return "".join(sorted(sections, key=rank))
+
+
+def _cap_diff_for_checks(diff: str, pr_context: PRContext, *, tests_first: bool = False) -> str:
     """Truncate the diff so a prompt-based check's prompt stays bounded, with a
     marker.
 
@@ -375,6 +513,7 @@ def _cap_diff_for_checks(diff: str, pr_context: PRContext) -> str:
     room = max(room, _MIN_DIFF_ROOM_CHARS)
     if len(diff) <= room:
         return diff
+    diff = _prioritise_files(diff, tests_first=tests_first)
     cutoff = diff.rfind("\n", 0, room)
     if cutoff <= 0:
         cutoff = room
@@ -475,8 +614,10 @@ def _run_single_check(
 
     if isinstance(backend, BaseLLMBackend):
         # The prompt path caps the diff (see _cap_diff_for_checks).
-        diff = _cap_diff_for_checks(diff, pr_context)
+        diff = _cap_diff_for_checks(diff, pr_context, tests_first=check.tests_first)
         system_prompt, user_message = check.build_prompt(diff, pr_context)
+        if check.candidate_first:
+            system_prompt = apply_candidate_protocol(system_prompt)
         raw_text = _metered_call_with_retry(
             backend,
             backend_config,
@@ -485,7 +626,21 @@ def _run_single_check(
             check_name=check.name,
             pr=pr,
         )
-        return check.parse_response(raw_text)
+        if not check.candidate_first:
+            return check.parse_response(raw_text)
+        parsed = parse_candidate_response(raw_text, check.name, diff)
+        check.last_candidate_count = len(parsed.candidates)
+        logger.debug(
+            "PR #%d check '%s': %d candidate(s), %d model finding(s), %d promoted "
+            "(%d ruled out only by a comment).",
+            pr.number,
+            check.name,
+            len(parsed.candidates),
+            len(parsed.findings) - parsed.promoted,
+            parsed.promoted,
+            parsed.comment_rule_outs,
+        )
+        return parsed.findings
 
     # Fallback for backends without _call_api (e.g. StubBackend).
     return backend.generate_findings(diff, pr_context)

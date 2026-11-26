@@ -77,6 +77,8 @@ class TestPinningCheck(BaseCheck):
     """Evaluates whether the PR's tests fail when the change breaks."""
 
     name = "test-pinning"
+    candidate_first = True
+    tests_first = True
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         test_exp = ""

@@ -1249,8 +1249,20 @@ def _reviewed_this_head(pr: PullRequest, source: str) -> bool:
     )
 
 
-def record_agent_run(pr: PullRequest, source: str, *, status: str, findings: int = 0) -> None:
+def record_agent_run(
+    pr: PullRequest,
+    source: str,
+    *,
+    status: str,
+    findings: int = 0,
+    candidates: int | None = None,
+) -> None:
     """Note that *source* had a turn on *pr*, whatever came of it.
+
+    ``candidates`` is a candidate-first check's count of problems it
+    considered (review/checks/candidates.py); stored only when given, so
+    ``findings: 0, candidates: 0`` reads as "never engaged" and ``findings: 0,
+    candidates: 4`` as "looked and ruled each out".
 
     Never raises: losing this bookkeeping is worth a log line, not a failed
     review. Written with a targeted ``update`` on the JSON column so it can't
@@ -1276,12 +1288,15 @@ def record_agent_run(pr: PullRequest, source: str, *, status: str, findings: int
                 .first()
             )
             runs = dict(stored or {})
-            runs[source] = {
+            entry: dict[str, object] = {
                 "at": timezone.now().isoformat(),
                 "status": status,
                 "findings": findings,
                 "head_sha": pr.head_sha or "",
             }
+            if candidates is not None:
+                entry["candidates"] = candidates
+            runs[source] = entry
             PullRequestModel.objects.filter(pk=pr.pk).update(agent_runs=runs)
         pr.agent_runs = runs
     except Exception:

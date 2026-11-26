@@ -70,6 +70,7 @@ class ConfigDocsCheck(BaseCheck):
     """Evaluates config ↔ docs/versioning consistency."""
 
     name = "config-docs"
+    candidate_first = True
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         guidance = ""

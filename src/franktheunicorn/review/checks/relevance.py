@@ -191,6 +191,10 @@ CHECK_REQUIRED_CATEGORIES: dict[str, frozenset[str]] = {
     "parity": frozenset({"code"}),
     "simplification": frozenset({"code"}),
     "error-framework": frozenset({"code"}),
+    "performance": frozenset({"code"}),
+    "failure-path": frozenset({"code"}),
+    # Persisted formats and flags live in config files as much as in source.
+    "compat": frozenset({"code", "config"}),
     "coverage": frozenset({"code"}),
     "backport": frozenset({"code"}),
     # Version pins and config docs live in build files as much as in source.
