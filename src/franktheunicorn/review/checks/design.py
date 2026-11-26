@@ -53,6 +53,7 @@ class DesignCheck(BaseCheck):
     """Evaluates approach: simpler alternative or cross-cutting impact."""
 
     name = "design"
+    diff_scope = "source"
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         guidance = ""

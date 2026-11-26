@@ -192,6 +192,10 @@ digest_enabled: false
 #     # (same base_url + api_key_env) at once; 0 = unlimited. Tiers inherit it,
 #     # so they share the slots. llm.apache.org allows 4 per key.
 #     # max_parallel_requests: 4
+#     # Optional: tokens (prompt + completion) per rolling minute to this
+#     # gateway key; 0 = unlimited. llm.apache.org allows 500000 and counts
+#     # cached prompt tokens; over it you wait out a 60s Retry-After.
+#     # max_tokens_per_minute: 450000
 #
 # Example: multiple backends (Claude for quality + local for speed)
 # llm_backends:

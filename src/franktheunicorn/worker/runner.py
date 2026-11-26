@@ -1256,6 +1256,7 @@ def record_agent_run(
     status: str,
     findings: int = 0,
     candidates: int | None = None,
+    extra: dict[str, object] | None = None,
 ) -> None:
     """Note that *source* had a turn on *pr*, whatever came of it.
 
@@ -1296,6 +1297,8 @@ def record_agent_run(
             }
             if candidates is not None:
                 entry["candidates"] = candidates
+            if extra:
+                entry.update(extra)
             runs[source] = entry
             PullRequestModel.objects.filter(pk=pr.pk).update(agent_runs=runs)
         pr.agent_runs = runs
@@ -1983,6 +1986,7 @@ def process_pr(
                     repo_path=repo_path,
                     forge_client=forge_client,
                     prior_comments=prior_comments,
+                    force=force,
                 )
                 if check_drafts:
                     _log(f"LLM checks: {len(check_drafts)} finding(s)")

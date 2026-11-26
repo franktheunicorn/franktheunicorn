@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import TYPE_CHECKING, Any, cast
 
 from franktheunicorn.review.backends.base import BaseLLMBackend
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from openai.types.chat import ChatCompletion
 
     from franktheunicorn.config.models import LLMBackendConfig
@@ -43,6 +46,125 @@ def gateway_slots(config: LLMBackendConfig) -> threading.BoundedSemaphore | None
         if slots is None:
             slots = _gateway_slots[key] = threading.BoundedSemaphore(limit)
         return slots
+
+
+#: Characters per token used to estimate a request before it is sent. Measured
+#: on Spark diffs against gemma4-26b: 118K chars was 40K prompt tokens (~2.95),
+#: so this errs a little high. The estimate is settled to the gateway's own
+#: count when the response arrives.
+_CHARS_PER_TOKEN = 2.8
+#: Output allowance reserved up front; settled to the real count afterwards.
+_OUTPUT_RESERVE = 512
+_WINDOW_SECONDS = 60.0
+
+
+class TokenWindow:
+    """A rolling one-minute token budget shared by every caller of one gateway key.
+
+    ``reserve`` blocks until the estimate fits under the limit, records it and
+    returns a handle; ``settle`` replaces the estimate with what the gateway
+    reported. A single request larger than the whole limit is let through
+    when the window is empty — it would never fit otherwise.
+    """
+
+    def __init__(self, limit: int, clock: Callable[[], float] = time.monotonic) -> None:
+        self.limit = limit
+        self._clock = clock
+        self._entries: dict[int, tuple[float, int]] = {}
+        self._next = 0
+        self._cond = threading.Condition()
+
+    def _used(self, now: float) -> int:
+        for k in [k for k, (t, _n) in self._entries.items() if now - t >= _WINDOW_SECONDS]:
+            del self._entries[k]
+        return sum(n for _t, n in self._entries.values())
+
+    def wait_seconds(self, tokens: int) -> float:
+        """How long a reservation of *tokens* would wait now (0 if it fits)."""
+        with self._cond:
+            now = self._clock()
+            used = self._used(now)
+            if used + tokens <= self.limit or not self._entries:
+                return 0.0
+            # The earliest moment enough of the window has aged out.
+            need = used + tokens - self.limit
+            freed = 0
+            for t, n in sorted(self._entries.values()):
+                freed += n
+                if freed >= need:
+                    return max(0.0, t + _WINDOW_SECONDS - now)
+            return _WINDOW_SECONDS
+
+    def reserve(self, tokens: int, sleep: Callable[[float], None] | None = None) -> int:
+        while True:
+            with self._cond:
+                now = self._clock()
+                used = self._used(now)
+                if used + tokens <= self.limit or not self._entries:
+                    handle = self._next
+                    self._next += 1
+                    self._entries[handle] = (now, tokens)
+                    return handle
+            delay = min(self.wait_seconds(tokens), 5.0) or 0.05
+            (sleep or time.sleep)(delay)
+
+    def observe_remaining(self, remaining: int) -> None:
+        """Account for usage this process did not make, from the gateway's count.
+
+        The gateway reports what is left of the key's minute; whatever it has
+        counted beyond our own window (another process on the key, or our own
+        calls from before a restart) is booked as one entry now, so the next
+        reservations wait for it instead of drawing a 60-second 429.
+        """
+        with self._cond:
+            now = self._clock()
+            used = self._used(now)
+            external = (self.limit - remaining) - used
+            if external > 0:
+                handle = self._next
+                self._next += 1
+                self._entries[handle] = (now, external)
+
+    def settle(self, handle: int, tokens: int) -> None:
+        with self._cond:
+            entry = self._entries.get(handle)
+            if entry is not None:
+                self._entries[handle] = (entry[0], tokens)
+
+
+_token_windows: dict[tuple[str, str], TokenWindow] = {}
+
+
+def token_window(config: LLMBackendConfig) -> TokenWindow | None:
+    """The process-wide token budget for *config*'s gateway key, or None if unlimited."""
+    limit = config.max_tokens_per_minute
+    if limit <= 0:
+        return None
+    key = (config.base_url or "", config.api_key_env or "")
+    with _gateway_slots_lock:
+        window = _token_windows.get(key)
+        if window is None:
+            window = _token_windows[key] = TokenWindow(limit)
+        return window
+
+
+#: LiteLLM's per-key remaining-tokens header (llm.apache.org).
+_REMAINING_TOKENS_HEADER = "x-ratelimit-api_key-remaining-tokens"
+
+
+def _int_header(headers: object, name: str) -> int | None:
+    get = getattr(headers, "get", None)
+    if get is None:
+        return None
+    value = get(name)
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def estimate_tokens(system_prompt: str, user_message: str) -> int:
+    return int((len(system_prompt) + len(user_message)) / _CHARS_PER_TOKEN) + _OUTPUT_RESERVE
 
 
 class OpenAIBackend(BaseLLMBackend):
@@ -134,11 +256,35 @@ class OpenAIBackend(BaseLLMBackend):
             # ChatCompletion and the caller reads .choices/.usage off it.
             # String forward-ref so ChatCompletion stays a TYPE_CHECKING import
             # (openai is lazy-loaded inside _call_api, not at module import).
+            window = token_window(self._config)
+            handle = (
+                window.reserve(estimate_tokens(effective_system, user_message))
+                if window is not None
+                else None
+            )
             slots = gateway_slots(self._config)
+
+            def send() -> ChatCompletion:
+                if window is None:
+                    return cast("ChatCompletion", client.chat.completions.create(**request_kwargs))
+                # The raw response carries the gateway's rate-limit headers.
+                raw = client.chat.completions.with_raw_response.create(**request_kwargs)
+                remaining = _int_header(raw.headers, _REMAINING_TOKENS_HEADER)
+                if remaining is not None:
+                    window.observe_remaining(remaining)
+                return cast("ChatCompletion", raw.parse())
+
             if slots is None:
-                return cast("ChatCompletion", client.chat.completions.create(**request_kwargs))
-            with slots:
-                return cast("ChatCompletion", client.chat.completions.create(**request_kwargs))
+                result = send()
+            else:
+                with slots:
+                    result = send()
+            if window is not None and handle is not None:
+                usage = getattr(result, "usage", None)
+                total = getattr(usage, "total_tokens", None) if usage is not None else None
+                if isinstance(total, int) and total > 0:
+                    window.settle(handle, total)
+            return result
 
         # Retry once per known compatibility quirk (token-param name and
         # response_format support). Cap attempts so an unrelated 400 can't loop.

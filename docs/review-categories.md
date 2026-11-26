@@ -537,3 +537,32 @@ Cost: a candidate-first check takes 10-30s instead of under a second, and the
 gateway allows 4 calls in flight per key, so a PR's check pass now takes
 minutes rather than seconds. Trim `llm_checks` per project if that matters
 more than recall.
+
+## Throughput: reviewing a day's PRs in a few hours (2026-11-26)
+
+The gateway key's limits (from LiteLLM's response headers on llm.apache.org):
+4 requests in flight, 120 requests/minute, and **500K tokens/minute counting
+cached prompt tokens**. A burst over the token limit is answered 429 with a
+60s Retry-After, which is why a 25-check pass on a large PR took 130-190s.
+The token budget, not latency, sets how many PRs a day frank can review:
+Spark runs ~80-125 distinct PRs and ~120-180 main reviews a weekday.
+
+| Change | Effect (measured) |
+|---|---|
+| Check instructions after the PR, one fence nonce per PR, one warm-up call per diff scope | second and later checks reuse the prefill: 0.6s instead of 3.5s on a 40K-token PR |
+| Compact candidate protocol (comment and severity on the candidate; no second findings array; 2-4 candidates) | ~700 → ~280 output tokens per check |
+| `max_tokens_per_minute: 450000`, synced from `x-ratelimit-api_key-remaining-tokens` | zero 429s back to back, where there had been four 60s stalls |
+| `diff_scope = "source"` for code-behaviour checks | tests are 57% of Spark diff bytes; a 50K-char PR went from ~556K to ~356K check tokens |
+| Regex gates (`checks/diff_gates.py`) for config-docs, error-framework, plan-rules, platform, observability, build-wiring | ~1.9 checks skipped per PR over 30 PRs, no wrong skips against the PRs where reviewers raised those categories |
+| `issue-link` not asked when there is no linked issue | one ~20K-token call per such PR |
+| Input fingerprint per check (prompt + PR text + changed lines of its scoped diff) | a rebase, or a push that touches only files a check does not read, re-records the run without asking |
+
+At ~350-450K tokens for a typical PR and ~800K for one at the prompt cap,
+the 450K/minute budget reviews a typical Spark PR in about a minute, so a
+weekday's reviews fit in roughly two to three hours of gateway time, less
+with re-reviews served from the fingerprint.
+
+Bundling three checks into one call was measured and not adopted: it cut
+tokens 3x but the model answered for only one or two of the three checks,
+and dropped findings a separate check made reliably (the Windows `select`
+one on PR 60873).

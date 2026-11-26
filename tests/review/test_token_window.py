@@ -1,0 +1,151 @@
+"""The per-key tokens-per-minute budget (openai_backend.TokenWindow)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from franktheunicorn.config.models import LLMBackendConfig, OperatorConfig
+from franktheunicorn.review.backends.openai_backend import (
+    TokenWindow,
+    estimate_tokens,
+    token_window,
+)
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+class TestTokenWindow:
+    def test_fits_without_waiting(self) -> None:
+        clock = _Clock()
+        w = TokenWindow(1000, clock=clock)
+        w.reserve(400, sleep=clock.sleep)
+        w.reserve(600, sleep=clock.sleep)
+        assert clock.slept == []
+
+    def test_over_the_limit_waits_for_the_window_to_age(self) -> None:
+        clock = _Clock()
+        w = TokenWindow(1000, clock=clock)
+        w.reserve(800, sleep=clock.sleep)
+        clock.now += 10
+        w.reserve(300, sleep=clock.sleep)
+        # The 800 had to age out: 60s after it was sent, 50s from the second ask.
+        assert 49.9 <= sum(clock.slept) <= 50.2
+
+    def test_settle_replaces_the_estimate(self) -> None:
+        clock = _Clock()
+        w = TokenWindow(1000, clock=clock)
+        h = w.reserve(900, sleep=clock.sleep)
+        w.settle(h, 100)  # the gateway counted less than we feared
+        w.reserve(800, sleep=clock.sleep)
+        assert clock.slept == []
+
+    def test_a_request_larger_than_the_limit_goes_through_alone(self) -> None:
+        clock = _Clock()
+        w = TokenWindow(1000, clock=clock)
+        w.reserve(5000, sleep=clock.sleep)
+        assert clock.slept == []
+        w.reserve(10, sleep=clock.sleep)  # but the next one waits it out
+        assert sum(clock.slept) >= 59.9
+
+    def test_wait_seconds_is_zero_when_it_fits(self) -> None:
+        w = TokenWindow(1000, clock=_Clock())
+        assert w.wait_seconds(999) == 0.0
+
+
+class TestObserveRemaining:
+    def test_usage_we_did_not_make_is_booked(self) -> None:
+        clock = _Clock()
+        w = TokenWindow(1000, clock=clock)
+        w.observe_remaining(300)  # the gateway has counted 700 already
+        w.reserve(400, sleep=clock.sleep)
+        assert sum(clock.slept) >= 59.9
+
+    def test_our_own_usage_is_not_double_counted(self) -> None:
+        clock = _Clock()
+        w = TokenWindow(1000, clock=clock)
+        w.reserve(600, sleep=clock.sleep)
+        w.observe_remaining(400)  # exactly what we used
+        w.reserve(400, sleep=clock.sleep)
+        assert clock.slept == []
+
+
+class TestSharing:
+    def test_unlimited_by_default(self) -> None:
+        assert token_window(LLMBackendConfig(provider="openai")) is None
+
+    def test_one_window_per_gateway_key(self) -> None:
+        base = {"provider": "openai", "base_url": "https://tpm.test/v1", "api_key_env": "K"}
+        a = token_window(LLMBackendConfig(**base, model="a", max_tokens_per_minute=500_000))
+        b = token_window(LLMBackendConfig(**base, model="b", max_tokens_per_minute=500_000))
+        c = token_window(
+            LLMBackendConfig(**{**base, "api_key_env": "K2"}, max_tokens_per_minute=500_000)
+        )
+        assert a is b
+        assert c is not a
+
+    def test_tiers_inherit_it(self) -> None:
+        from franktheunicorn.config.model_routing import routed_backend
+
+        # As the YAML loader builds it: tiers inherit connection fields from
+        # llm_backends[0] in a before-validator over the raw mapping.
+        oc = OperatorConfig.model_validate(
+            {
+                "llm_backends": [
+                    {
+                        "provider": "openai",
+                        "model": "gemma",
+                        "base_url": "https://gw/v1",
+                        "api_key_env": "K",
+                        "max_tokens_per_minute": 500_000,
+                    }
+                ],
+                "model_routing": {"tiers": {"fast": {"model": "qwen"}}},
+            }
+        )
+        fast = routed_backend(oc, "judge")
+        assert fast is not None
+        assert fast.max_tokens_per_minute == 500_000
+
+
+def test_estimate_errs_high() -> None:
+    # 118K chars measured as ~40K prompt tokens on the gateway.
+    assert estimate_tokens("", "x" * 118_000) >= 40_000
+
+
+def test_the_call_reserves_and_settles() -> None:
+    from franktheunicorn.review.backends.openai_backend import OpenAIBackend
+
+    cfg = LLMBackendConfig(
+        provider="openai",
+        model="m",
+        base_url="https://settle.test/v1",
+        api_key_env="K",
+        max_tokens_per_minute=100_000,
+    )
+    backend = OpenAIBackend(cfg)
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content='{"findings": []}'))],
+        usage=SimpleNamespace(prompt_tokens=90, completion_tokens=10, total_tokens=100),
+    )
+    client = MagicMock()
+    raw = MagicMock()
+    raw.parse.return_value = response
+    raw.headers = {"x-ratelimit-api_key-remaining-tokens": "99900"}
+    client.chat.completions.with_raw_response.create.return_value = raw
+    window = token_window(cfg)
+    assert window is not None
+    with patch("openai.OpenAI", return_value=client):
+        backend._call_api("system", "user", "key")
+    assert sum(n for _t, n in window._entries.values()) == 100

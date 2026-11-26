@@ -65,6 +65,11 @@ class PRContext:
     # CostRecord per recursive leaf call). Optional; default None.
     project_id: int | None = None
     pr_id: int | None = None
+    # Fence nonce shared by every prompt built from this context. Empty means
+    # a fresh one per prompt. The sub-checks set one per PR so their user
+    # messages are byte-identical and the gateway's prefix cache serves every
+    # check after the first (review/checks: _relayout_for_prefix_cache).
+    prompt_nonce: str = ""
 
 
 class ReviewFinding(BaseModel):

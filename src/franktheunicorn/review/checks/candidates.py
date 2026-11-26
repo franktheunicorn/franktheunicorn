@@ -36,6 +36,7 @@ import re
 from dataclasses import dataclass, field
 
 from franktheunicorn.review.backends.base import (
+    SEVERITY_CONFIDENCE,
     ReviewFinding,
     _extract_json_blob,
     parse_llm_response,
@@ -43,25 +44,31 @@ from franktheunicorn.review.backends.base import (
 
 CANDIDATE_PROTOCOL = """
 
-Work in two steps, both in the JSON object you return.
+How to answer. List the 2 to 4 most plausible ways this change could be wrong \
+for THIS check, even the ones you are unsure about — a reviewer who lists \
+nothing has not read the diff. For each candidate give:
+- "where": file:line
+- "trigger": the concrete input, state, call order or interleaving (one short \
+sentence)
+- "outcome": what goes wrong (one short sentence)
+- "ruled_out_by": the exact line of CODE, quoted from the diff or the context \
+shown, that makes the candidate impossible — or "" if you cannot quote one. \
+A comment, docstring or PR description saying it cannot happen does not rule \
+it out: that is the claim being checked.
+- "severity": critical, important, nit or informational
+- "comment": when "ruled_out_by" is "", the comment a reviewer would post (one \
+or two sentences, in the voice described above); otherwise ""
 
-Step 1, "candidates": list the 3 to 6 most plausible ways this change could be \
-wrong for THIS check, even the ones you are unsure about. Each candidate names \
-"where" (file:line), the "trigger" (the concrete input, state, call order or \
-interleaving) and the "outcome" (what goes wrong). A reviewer who lists \
-nothing here has not read the diff.
-
-Step 2, rule each candidate in or out. Set "ruled_out_by" to the exact line of \
-CODE (quoted from the diff or the context shown) that makes the candidate \
-impossible, or "" if you cannot quote one. A comment, docstring or PR \
-description saying the problem cannot happen does not rule it out: that is \
-the claim being checked. Every candidate with an empty "ruled_out_by" also \
-goes in "findings", written as the comment a reviewer would post.
-
-Return exactly:
+Return only this JSON object, nothing else:
 {"candidates": [{"where": "path:line", "trigger": "...", "outcome": "...", \
-"ruled_out_by": "..."}], "findings": [...]}
+"ruled_out_by": "...", "severity": "...", "comment": "..."}]}
 """
+
+#: The check prompt's own output contract ("Return your review as a JSON
+#: object ... schema ... Set category"), replaced by the protocol: two output
+#: formats in one prompt made the model write every point twice, and output
+#: tokens are what a check pass spends its time on once prefill is cached.
+_OUTPUT_CONTRACT_RE = re.compile(r"Return your review as a JSON object.*\Z", re.S)
 
 #: The "nothing to say" exits the check prompts were written with. Removed for
 #: candidate-first checks because the protocol replaces them: the answer to a
@@ -85,6 +92,7 @@ def apply_candidate_protocol(system_prompt: str) -> str:
     """Strip the empty-array exits from *system_prompt* and append the protocol."""
     for pattern in _ESCAPE_PATTERNS:
         system_prompt = pattern.sub("", system_prompt)
+    system_prompt = _OUTPUT_CONTRACT_RE.sub("", system_prompt)
     return system_prompt.rstrip() + "\n" + CANDIDATE_PROTOCOL
 
 
@@ -96,6 +104,8 @@ class Candidate:
     trigger: str = ""
     outcome: str = ""
     ruled_out_by: str = ""
+    severity: str = ""
+    comment: str = ""
 
     @property
     def file_path(self) -> str:
@@ -178,13 +188,36 @@ _SELF_DISMISSAL_RE = re.compile(
 )
 
 
-def _promote(candidate: Candidate, check_name: str) -> ReviewFinding | None:
+def _promote(candidate: Candidate, check_name: str) -> tuple[ReviewFinding, bool] | None:
+    """The finding a kept candidate becomes, and whether the backstop wrote it.
+
+    The model's own ``comment`` (and severity) is used when it wrote one; that
+    is a model finding. Without one — a candidate it ruled out with a comment
+    quote, or left blank — the finding is composed from the outcome and
+    trigger, which is a promotion and never above a nit.
+    """
     outcome = " ".join(candidate.outcome.split()).rstrip(".")
     trigger = " ".join(candidate.trigger.split()).rstrip(".")
-    if not outcome or _SELF_DISMISSAL_RE.search(outcome):
+    comment = " ".join(candidate.comment.split())
+    if _SELF_DISMISSAL_RE.search(outcome) or _SELF_DISMISSAL_RE.search(comment):
+        return None
+    severity = candidate.severity.strip().lower()
+    if comment and not candidate.ruled_out_by.strip():
+        if severity not in SEVERITY_CONFIDENCE:
+            severity = "nit"
+        finding = ReviewFinding(
+            file_path=candidate.file_path,
+            line_number=candidate.line_number,
+            title=check_name,
+            body=comment,
+            severity=severity,
+            confidence=SEVERITY_CONFIDENCE[severity],
+        )
+        return finding, False
+    if not outcome:
         return None
     body = f"{outcome} — when {trigger[0].lower() + trigger[1:]}." if trigger else f"{outcome}."
-    return ReviewFinding(
+    finding = ReviewFinding(
         file_path=candidate.file_path,
         line_number=candidate.line_number,
         title=check_name,
@@ -194,6 +227,7 @@ def _promote(candidate: Candidate, check_name: str) -> ReviewFinding | None:
         severity="nit",
         confidence=0.35,
     )
+    return finding, True
 
 
 def _load_object(raw_text: str) -> dict[str, object] | None:
@@ -226,6 +260,8 @@ def parse_candidate_response(raw_text: str, check_name: str, diff: str) -> Candi
                 trigger=str(item.get("trigger") or ""),
                 outcome=str(item.get("outcome") or ""),
                 ruled_out_by=str(item.get("ruled_out_by") or ""),
+                severity=str(item.get("severity") or ""),
+                comment=str(item.get("comment") or ""),
             )
         )
     for candidate in result.candidates:
@@ -236,10 +272,12 @@ def parse_candidate_response(raw_text: str, check_name: str, diff: str) -> Candi
             result.comment_rule_outs += 1
         if _covered(candidate, result.findings):
             continue
-        promoted = _promote(candidate, check_name)
-        if promoted is not None:
-            result.findings.append(promoted)
-            result.promoted += 1
+        kept = _promote(candidate, check_name)
+        if kept is None:
+            continue
+        finding, promoted = kept
+        result.findings.append(finding)
+        result.promoted += int(promoted)
     return result
 
 
