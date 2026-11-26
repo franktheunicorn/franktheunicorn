@@ -308,6 +308,11 @@ llm_checks:
   - performance       # new per-row / per-batch / default-on cost
   - compat            # restart from older checkpoints/state, legacy flags, existing callers
   - failure-path      # catch scope, cancellation, timeouts, cleanup when something fails
+  - type-semantics    # widening, precision/scale, time zones, inferred types, type flags
+  - plan-rules        # optimizer/analyzer batch order, node traits, phase (fold vs execute)
+  - platform          # Windows/POSIX, runtime versions, inherited process state
+  - observability     # logs at an off-by-default level, metrics that count the wrong thing
+  - build-wiring      # new tests/files/entry points the module map or CI never runs
 
 # api-misuse look-up config.  Only active when "api-misuse" is in llm_checks.
 # Issues requests to Maven Central (and optionally hosted Javadoc).

@@ -49,6 +49,11 @@ classic-only packaging, or a JDK version — so it fails, or silently skips \
 itself, in a scheduled build or on a backport branch where those differ. \
 Name the configuration axis (non-ANSI, connect-only, JDK-backend, \
 branch-default conf) and how the assertion depends on it
+- The assertion depends on a setting the test does not pin: a conf whose \
+default this or another PR changes, a second flag besides the one the test \
+sets, or a timing bound derived from a default timeout — so flipping that \
+default breaks or silently weakens the test. Name the setting and the \
+assertion that reads it
 
 Name the specific test and what would have to happen for it to fail — the \
 input, branch, or assertion that should carry the change but does not. Do \

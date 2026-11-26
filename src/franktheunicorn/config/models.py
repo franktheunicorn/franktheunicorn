@@ -3747,6 +3747,7 @@ class ProjectConfig(BaseModel):
         known = {
             "api-misuse",
             "backport",
+            "build-wiring",
             "compat",
             "config-docs",
             "concurrency",
@@ -3760,8 +3761,11 @@ class ProjectConfig(BaseModel):
             "failure-path",
             "issue-link",
             "malicious-prompt",
+            "observability",
             "parity",
             "performance",
+            "plan-rules",
+            "platform",
             "pr-description",
             "red-team",
             "security",
@@ -3769,6 +3773,7 @@ class ProjectConfig(BaseModel):
             "security-disclosure",
             "simplification",
             "test-pinning",
+            "type-semantics",
         }
         for name in v:
             if name not in known:

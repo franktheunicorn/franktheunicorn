@@ -509,6 +509,26 @@ New checks, for what reviewers on recent Spark PRs raise and no check owned:
   condition the code or its error message states, and doc examples that do
   not produce what the text says.
 
+A second pass over the same comments found five more buckets no check owned,
+each now a candidate-first check:
+
+- `type-semantics` — widening, precision/scale, a representation (compact vs
+  wide) that holds only for the tested values, time-zone conversion collapsing
+  instants, types inferred from values (an empty list), type flags such as
+  null-intolerant that disagree with the code.
+- `plan-rules` — a change aimed at a shape an earlier batch already rewrote,
+  a node trait a later rule reads left at its default, work moved to another
+  phase (an error at optimization time, a strict val evaluated per copy).
+- `platform` — another supported OS (Windows `select` on a pipe), a platform
+  limit reachable in a reused worker, state inherited from the parent process.
+- `observability` — a log written at a level that is off by default, a metric
+  that counts replaced or retried work, a listener created on a query thread.
+- `build-wiring` — a new test or example no module map runs, an entry point
+  not registered beside its siblings, a CI step picking up another job's env.
+
+`test-pinning` also gained "the assertion depends on a setting the test does
+not pin" (a second flag, a default this PR changes, a timeout-derived bound).
+
 Spark's example config now also enables `test-pinning` (the largest bucket in
 both review audits), `simplification`, `config-docs`, `parity` and
 `error-framework`, which were written for it and never turned on.

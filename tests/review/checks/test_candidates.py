@@ -23,6 +23,7 @@ from franktheunicorn.review.checks import (
     _run_single_check,
     run_enabled_checks,
 )
+from franktheunicorn.review.checks.build_wiring import BuildWiringCheck
 from franktheunicorn.review.checks.candidates import (
     CANDIDATE_PROTOCOL,
     apply_candidate_protocol,
@@ -31,8 +32,12 @@ from franktheunicorn.review.checks.candidates import (
 )
 from franktheunicorn.review.checks.compat import CompatCheck
 from franktheunicorn.review.checks.failure_path import FailurePathCheck
+from franktheunicorn.review.checks.observability import ObservabilityCheck
 from franktheunicorn.review.checks.performance import PerformanceCheck
+from franktheunicorn.review.checks.plan_rules import PlanRulesCheck
+from franktheunicorn.review.checks.platform import PlatformCheck
 from franktheunicorn.review.checks.relevance import check_applies
+from franktheunicorn.review.checks.type_semantics import TypeSemanticsCheck
 from franktheunicorn.review.drafter import _derive_category
 from franktheunicorn.review.judge import JudgeVerdict
 from tests.conftest import make_pr_context
@@ -143,11 +148,24 @@ class TestPromotion:
             "This is likely safe but worth noting",
             "which is the expected cleanup path",
             "The loop exits correctly, so this is safe",
+            "The test is registered in the module map, so it should run in CI",
+            "The class is added to __all__, so it is exported correctly",
         ):
             parsed = parse_candidate_response(
                 _response([_cand("core/Worker.scala:12", outcome=outcome)], []), "x", DIFF
             )
             assert parsed.findings == [], outcome
+
+    def test_a_negated_outcome_is_still_promoted(self) -> None:
+        parsed = parse_candidate_response(
+            _response(
+                [_cand("modules.py:10", outcome="The new test is not registered in any module")],
+                [],
+            ),
+            "build-wiring",
+            DIFF,
+        )
+        assert parsed.promoted == 1
 
     def test_where_without_a_line(self) -> None:
         parsed = parse_candidate_response(
@@ -337,6 +355,11 @@ NEW_CHECKS = [
     (PerformanceCheck, "performance", "code"),
     (CompatCheck, "compat", "config"),
     (FailurePathCheck, "failure-path", "code"),
+    (TypeSemanticsCheck, "type-semantics", "code"),
+    (PlanRulesCheck, "plan-rules", "code"),
+    (PlatformCheck, "platform", "code"),
+    (ObservabilityCheck, "observability", "code"),
+    (BuildWiringCheck, "build-wiring", "config"),
 ]
 
 
@@ -367,3 +390,10 @@ class TestNewChecks:
         with caplog.at_level("WARNING"):
             ProjectConfig(owner="a", repo="b", llm_checks=["performance", "compat", "failure-path"])
         assert "Unknown llm_check" not in caplog.text
+
+
+def test_test_pinning_asks_about_unpinned_settings() -> None:
+    from franktheunicorn.review.checks.test_pinning import TestPinningCheck
+
+    system, _user = TestPinningCheck().build_prompt("+ x", make_pr_context())
+    assert "does not pin" in system

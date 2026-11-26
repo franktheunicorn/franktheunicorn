@@ -170,7 +170,10 @@ _SELF_DISMISSAL_RE = re.compile(
     r"\b(is|are|seems|looks|appears|would be|should be)\s+(likely\s+|probably\s+)?"
     r"(safe|fine|correct|consistent|intended|expected|handled|ok(ay)?)\b"
     r"|\b(the\s+)?(expected|intended|correct)\s+(behavior|behaviour|cleanup|path|result)\b"
-    r"|\bwhich matches\b|\bno (issue|problem|bug)\b|\bworth noting\b",
+    r"|\bwhich matches\b|\bno (issue|problem|bug)\b|\bworth noting\b"
+    r"|\bso it (should|will) (run|work|be)\b"
+    r"|\b(is|are) (already )?(registered|exported|covered|wired|included|mapped)\b"
+    r"|\b(exported|registered|handled|wired) correctly\b",
     re.I,
 )
 
