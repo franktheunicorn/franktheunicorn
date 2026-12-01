@@ -36,6 +36,19 @@ def _git(repo_path: Path, *args: str, timeout: int = 60) -> subprocess.Completed
     )
 
 
+def paths_at(repo_path: Path, ref: str, paths: list[str]) -> list[str] | None:
+    """The subset of *paths* that exist at *ref*, in order; None if git can't say."""
+    if not paths:
+        return []
+    if not _ensure_ref(repo_path, ref):
+        return None
+    listed = _git(repo_path, "ls-tree", "-r", "--name-only", ref, "--", *paths)
+    if listed.returncode != 0:
+        return None
+    present = set(listed.stdout.splitlines())
+    return [p for p in paths if p in present]
+
+
 def _ensure_ref(repo_path: Path, ref: str) -> bool:
     """Make sure ``ref`` (a SHA or branch) is reachable locally; fetch if not."""
     if ensure_ref_available(repo_path, ref):

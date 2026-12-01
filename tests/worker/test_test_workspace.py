@@ -114,3 +114,13 @@ def test_pr_branch_workspace_unknown_sha_raises(
     bogus = "0" * 40
     with pytest.raises(RuntimeError), pr_branch_workspace(repo, bogus):
         pass
+
+
+def test_paths_at_keeps_only_paths_in_the_commit(git_repo: tuple[Path, str, str]) -> None:
+    from franktheunicorn.worker.test_workspace import paths_at
+
+    repo, _base, head = git_repo
+    assert paths_at(repo, head, ["tests/test_main.py", "actor/test_gone.py"]) == [
+        "tests/test_main.py"
+    ]
+    assert paths_at(repo, head, []) == []

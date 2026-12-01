@@ -23,6 +23,10 @@ _TEST_FILE_PATTERNS = (
 )
 
 
+#: A repo-relative path prefix: segments of word characters, "-" and ".".
+_PATH = r"(?:[\w.-]+/)*[\w.-]*"
+
+
 def identify_tests_from_diff(changed_files: list[str]) -> list[str]:
     """Source 1: Identify test files from the PR's changed files."""
     return [
@@ -42,7 +46,9 @@ def identify_tests_from_description(body: str) -> list[str]:
     """
     tests: list[str] = []
     # Match file paths that look like test files.
-    for match in re.finditer(r"[\w/]+(?:test_\w+|_test)\.\w+", body, re.IGNORECASE):
+    # Path characters include "-" and "." (tests/sync-actor/test_x.py); a
+    # narrower class cut that to "actor/test_x.py", a path that does not exist.
+    for match in re.finditer(_PATH + r"(?:test_\w+|_test)\.\w+", body, re.IGNORECASE):
         tests.append(match.group(0))
     return tests
 
@@ -64,7 +70,7 @@ def identify_tests_from_template(body: str) -> list[str]:
             if re.match(r"#{1,3}\s", line):
                 in_test_section = False
                 continue
-            for match in re.finditer(r"[\w/]+\.\w+", line):
+            for match in re.finditer(_PATH + r"\w\.\w+", line):
                 path = match.group(0)
                 if any(re.search(pat, path, re.IGNORECASE) for pat in _TEST_FILE_PATTERNS):
                     tests.append(path)
