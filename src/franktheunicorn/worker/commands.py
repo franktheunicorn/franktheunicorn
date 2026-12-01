@@ -956,7 +956,12 @@ def _run_agents(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
 
     from franktheunicorn.config.loader import get_project_config
     from franktheunicorn.review.backends.preflight import disabled_at_boot
-    from franktheunicorn.worker.runner import process_pr
+    from franktheunicorn.worker.runner import (
+        agent_review_sources,
+        agent_threads_enabled,
+        forget_agent_runs,
+        process_pr,
+    )
 
     pr = cmd.pull_request
     project_config = get_project_config(pr.project.full_name)
@@ -991,6 +996,16 @@ def _run_agents(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
         disabled_backends=disabled_at_boot(),
     )
     summary = f"Generated {len(drafts)} finding(s)"
+    if agent_threads_enabled(operator_config):
+        # The agent reviewers have their own threads (worker_pool.agent_concurrency)
+        # and minutes per PR; this lane ran the LLM side. Leave the agents owed so
+        # the next free agent thread redoes them rather than holding this lane.
+        handed = agent_review_sources(operator_config)
+        forget_agent_runs(pr, handed)
+        if handed:
+            summary += (
+                f"; agent reviewer(s) {', '.join(sorted(handed))} queued for the agent threads"
+            )
     if log_lines:
         joined = "\n".join(log_lines[-50:])  # cap log size
         cmd.log = f"{summary}\n{joined}"

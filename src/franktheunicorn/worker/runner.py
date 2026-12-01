@@ -23,11 +23,11 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import django
 import httpx
@@ -328,6 +328,13 @@ def run_worker(argv: Sequence[str] | None = None) -> None:
         pool_concurrency - 1,
     )
 
+    # The agent-CLI reviewers' own threads (worker_pool.agent_concurrency): with
+    # them on, the review runners do the LLM side and these do the agents.
+    from franktheunicorn.worker.agent_pool import AgentPool
+
+    agent_pool = AgentPool(operator_config)
+    agent_pool.start()
+
     global _watcher
     stop_watcher = threading.Event()
     watcher_thread = _start_watcher(clients, operator_config, stop_watcher)
@@ -436,6 +443,7 @@ def run_worker(argv: Sequence[str] | None = None) -> None:
             if watcher_thread is not None:
                 watcher_thread.join(timeout=BULK_POOL_SHUTDOWN_SECONDS)
             _watcher = None
+            agent_pool.stop(timeout=0)
             stop_pool.set()
             for t in pool_threads:
                 t.join(timeout=BULK_POOL_SHUTDOWN_SECONDS)
@@ -1152,6 +1160,41 @@ class ReviewSkip:
 LLM_REVIEW_SOURCE = "llm"
 
 
+#: Which reviewers a pass over a PR is for. ``all`` is every configured
+#: reviewer; ``llm`` everything but the agent-CLI reviewers (the review runners'
+#: share when the agent threads are on); ``agents`` only the agent-CLI reviewers.
+ReviewScope = Literal["all", "llm", "agents"]
+
+
+def agent_threads_enabled(operator_config: OperatorConfig | None) -> bool:
+    """Whether the agent-CLI reviewers run on their own threads (``agent_concurrency``)."""
+    if operator_config is None:
+        return False
+    threads = getattr(operator_config.worker_pool, "agent_concurrency", 0)
+    return isinstance(threads, int) and threads > 0
+
+
+def default_review_scope(operator_config: OperatorConfig | None) -> ReviewScope:
+    """The review runners' scope: everything, or all but the agents when they have threads."""
+    return "llm" if agent_threads_enabled(operator_config) else "all"
+
+
+def agent_review_sources(operator_config: OperatorConfig | None) -> set[str]:
+    """The agent-CLI reviewers that are owed turns, by source key."""
+    if operator_config is None:
+        return set()
+    names = {rc.name for rc in resolve_agent_cli_reviewers(operator_config)}
+    return expected_review_sources(operator_config) & names
+
+
+def _scoped_sources(operator_config: OperatorConfig | None, scope: ReviewScope) -> set[str]:
+    expected = expected_review_sources(operator_config)
+    if scope == "all":
+        return expected
+    agents = agent_review_sources(operator_config)
+    return agents if scope == "agents" else expected - agents
+
+
 def llm_run_key(provider_source: str) -> str:
     """Where one provider's turn in the LLM pipeline is recorded in agent_runs."""
     return f"{LLM_REVIEW_SOURCE}:{provider_source}"
@@ -1306,6 +1349,36 @@ def record_agent_run(
         logger.debug("Could not record the %s run for PR #%d", source, pr.number, exc_info=True)
 
 
+def forget_agent_runs(pr: PullRequest, sources: Collection[str]) -> list[str]:
+    """Drop *sources*' run records from *pr*, so those reviewers are owed again.
+
+    How Force Run Agents hands the agent-CLI reviewers to the agent threads
+    when they have their own (``worker_pool.agent_concurrency``): the button
+    runs the LLM side at once and leaves these owed, and the next free agent
+    thread takes them. Returns the sources that had a record. Same targeted
+    update as :func:`record_agent_run`, so nothing else on the row is touched.
+    """
+    from django.db import transaction
+
+    from franktheunicorn.core.models import PullRequest as PullRequestModel
+
+    wanted = set(sources)
+    if not wanted:
+        return []
+    with transaction.atomic():
+        stored = (
+            PullRequestModel.objects.filter(pk=pr.pk).values_list("agent_runs", flat=True).first()
+        )
+        runs = dict(stored or {})
+        dropped = sorted(name for name in wanted if name in runs)
+        for name in dropped:
+            del runs[name]
+        if dropped:
+            PullRequestModel.objects.filter(pk=pr.pk).update(agent_runs=runs)
+    pr.agent_runs = runs
+    return dropped
+
+
 def _run_matches_head(info: object, head_sha: str, *, re_review: bool) -> bool:
     """Whether this recorded run still covers the PR's current head.
 
@@ -1328,6 +1401,7 @@ def missing_review_sources(
     operator_config: OperatorConfig | None,
     *,
     review_activity_days: int = 30,
+    scope: ReviewScope | None = None,
 ) -> set[str]:
     """Reviewers that still need a turn on *pr*'s current head.
 
@@ -1342,6 +1416,9 @@ def missing_review_sources(
 
     A push invalidates a run that recorded a different ``head_sha``. That
     re-review only happens when the PR moved within ``review_activity_days``.
+
+    *scope* narrows the answer to one side's reviewers (``ReviewScope``); the
+    default is :func:`default_review_scope`, the review runners' share.
     """
     from franktheunicorn.backends.poller import activity_is_recent
 
@@ -1354,7 +1431,8 @@ def missing_review_sources(
         for name, info in runs.items()
         if _run_matches_head(info, pr.head_sha or "", re_review=re_review)
     }
-    return expected_review_sources(operator_config) - satisfied
+    wanted = _scoped_sources(operator_config, scope or default_review_scope(operator_config))
+    return wanted - satisfied
 
 
 def settling_window_remaining(pr: PullRequest, pc: ProjectConfig) -> str:
@@ -1405,6 +1483,7 @@ def review_skip_reason(
     operator_config: OperatorConfig | None,
     *,
     force: bool,
+    scope: ReviewScope | None = None,
 ) -> ReviewSkip | None:
     """The gate that stops a review of *pr*, or None to run the pipeline.
 
@@ -1434,6 +1513,7 @@ def review_skip_reason(
         pr,
         operator_config,
         review_activity_days=getattr(pc, "review_activity_days", 30),
+        scope=scope,
     )
     if not missing and pr.review_drafts.exists():
         return ReviewSkip(
@@ -1564,6 +1644,7 @@ def process_pr(
     force: bool = False,
     log_lines: list[str] | None = None,
     decisions: Counter[str] | None = None,
+    scope: ReviewScope | None = None,
 ) -> list[ReviewDraft]:
     """Run the full review pipeline for a single PR.
 
@@ -1575,6 +1656,10 @@ def process_pr(
 
     ``decisions`` is bumped with ``"ran"`` or the skip reason, so the caller can
     print one aggregate line per cycle instead of this logging 900 of them.
+
+    *scope* (``ReviewScope``) says which reviewers this pass is for; the
+    default is :func:`default_review_scope`. ``agents`` runs only the agent-CLI
+    reviewers — the agent threads' pass — and ``llm`` everything but them.
 
     Returns the list of ReviewDraft objects created by ``draft_review``.
     """
@@ -1598,7 +1683,10 @@ def process_pr(
     if operator_config is not None and operator_config.coderabbit.enabled:
         cr_config = operator_config.coderabbit
 
-    agent_cli_reviewers = resolve_agent_cli_reviewers(operator_config)
+    if scope is None:
+        scope = default_review_scope(operator_config)
+    run_llm_side = scope != "agents"
+    agent_cli_reviewers = resolve_agent_cli_reviewers(operator_config) if scope != "llm" else []
 
     snowflake_config: SnowflakeReviewConfig | None = None
     if operator_config is not None and operator_config.snowflake_review.enabled:
@@ -1623,7 +1711,7 @@ def process_pr(
         return False
 
     try:
-        skip = review_skip_reason(pr, pc, operator_config, force=force)
+        skip = review_skip_reason(pr, pc, operator_config, force=force, scope=scope)
         if skip:
             # Counted, then logged at DEBUG. Per-PR at INFO would be 900 lines a
             # cycle on a repo the size of Spark; the aggregate the caller prints
@@ -1670,7 +1758,8 @@ def process_pr(
 
         if decisions is not None:
             decisions["ran"] += 1
-        _log(f"Starting agent run for PR #{pr.number}: {pr.title}")
+        which = " (agent-CLI reviewers only)" if scope == "agents" else ""
+        _log(f"Starting agent run{which} for PR #{pr.number}: {pr.title}")
 
         # Fetch the PR's real unified diff for the LLM pipeline. Without it,
         # draft_review falls back to a filename-only placeholder and the
@@ -1793,6 +1882,8 @@ def process_pr(
         community_ctx = ""
         jira_ctx = ""
         sentry_ctx = ""
+        # The external context feeds the LLM review only; an agents-only pass
+        # reads the checkout instead.
         try:
             from franktheunicorn.data_access.context_orchestrator import (
                 fetch_community_context,
@@ -1800,10 +1891,13 @@ def process_pr(
                 fetch_sentry_context,
             )
 
-            _log("Fetching external context (JIRA, community, Sentry)...")
-            jira_ctx = fetch_jira_context(pr, pc, http_client=diff_http)
-            community_ctx = fetch_community_context(pr, pc, operator_config, http_client=diff_http)
-            sentry_ctx = fetch_sentry_context(pr, operator_config, http_client=diff_http)
+            if run_llm_side:
+                _log("Fetching external context (JIRA, community, Sentry)...")
+                jira_ctx = fetch_jira_context(pr, pc, http_client=diff_http)
+                community_ctx = fetch_community_context(
+                    pr, pc, operator_config, http_client=diff_http
+                )
+                sentry_ctx = fetch_sentry_context(pr, operator_config, http_client=diff_http)
         except Exception:
             logger.debug("External context fetch failed for PR #%d", pr.number, exc_info=True)
 
@@ -1867,8 +1961,11 @@ def process_pr(
             pr,
             operator_config,
             review_activity_days=getattr(pc, "review_activity_days", 30),
+            scope=scope,
         )
-        if force or LLM_REVIEW_SOURCE in owed:
+        if not run_llm_side:
+            pass
+        elif force or LLM_REVIEW_SOURCE in owed:
             if not _still_open():
                 return []
             _log("Running LLM review pipeline...")
@@ -1897,7 +1994,7 @@ def process_pr(
 
         clone_url = _clone_url_for_project(pc, operator_config)
 
-        if cr_config is not None and (force or "coderabbit" in owed):
+        if run_llm_side and cr_config is not None and (force or "coderabbit" in owed):
             if not _still_open():
                 return drafts
             _log("Running CodeRabbit...")
@@ -1950,7 +2047,7 @@ def process_pr(
             _log(f"{reviewer.name}: {outcome}")
             if live_skip is not None:
                 return drafts
-        if snowflake_config is not None and (force or "snowflake" in owed):
+        if run_llm_side and snowflake_config is not None and (force or "snowflake" in owed):
             if not _still_open():
                 return drafts
             _log("Running Snowflake review...")
@@ -1966,7 +2063,9 @@ def process_pr(
             )
             _log(f"Snowflake review: {outcome}")
 
-        if (
+        if not run_llm_side:
+            pass
+        elif (
             pc.llm_checks
             and disabled_backends
             and effective_config
