@@ -193,3 +193,56 @@ def test_one_call_id_across_the_sdks_retries() -> None:
     assert first["idempotency-key"] == retry["idempotency-key"]
     assert first["x-litellm-call-id"] == retry["x-request-id"] == first["idempotency-key"]
     assert next_call["idempotency-key"] != first["idempotency-key"]
+
+
+_OVER = (
+    "Error code: 400 - litellm.ContextWindowExceededError: This model's maximum context "
+    "length is 131072 tokens. However, you requested 4096 output tokens and your prompt "
+    "contains at least 126977 input tokens, for a total of at least 131073 tokens."
+)
+
+
+def test_fit_to_context_cuts_by_the_overrun() -> None:
+    from franktheunicorn.review.backends.openai_backend import fit_to_context
+
+    user = "line of diff\n" * 30_000  # 390K chars
+    shorter = fit_to_context("system", user, _OVER)
+    assert shorter is not None
+    cpt = (len("system") + len(user)) / 126_977
+    assert len(shorter) / cpt <= 131_072 - 4096 - 1024
+    assert shorter.endswith("context window ...]")
+    assert fit_to_context("s", user, "some other 400") is None
+
+
+def test_a_context_overrun_is_retried_shorter() -> None:
+    import httpx
+    import openai
+
+    from franktheunicorn.review.backends.openai_backend import OpenAIBackend
+
+    sizes: list[int] = []
+    ok = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "{}"}}
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sizes.append(len(request.content))
+        if len(sizes) == 1:
+            return httpx.Response(400, json={"error": {"message": _OVER}})
+        return httpx.Response(200, json=ok)
+
+    real = openai.OpenAI
+
+    def client(**kwargs: object) -> openai.OpenAI:
+        return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))  # type: ignore[arg-type]
+
+    backend = OpenAIBackend(LLMBackendConfig(provider="openai", model="m", base_url="https://c/v1"))
+    with patch("openai.OpenAI", side_effect=client):
+        backend._call_api("system", "line of diff\n" * 30_000, "key")
+    assert len(sizes) == 2 and sizes[1] < sizes[0]
