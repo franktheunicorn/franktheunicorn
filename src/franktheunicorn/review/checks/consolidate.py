@@ -61,6 +61,26 @@ TOPICS: dict[str, re.Pattern[str]] = {
         r"case-insensitive|filesystem|line ending)",
         re.I,
     ),
+    "performance": re.compile(
+        r"(\bcost|\bslow|per[- ](row|batch|task|record|call|request|query|element|iteration)|"
+        r"\balloc|\bGC\b|garbage|\bmemory|overhead|quadratic|hot path|latency|\bcopies|"
+        r"\bcopy|throughput|\bcache|expensive|O\(n|\bloop|startup|round trip|Nagle|buffer)",
+        re.I,
+    ),
+    "concurrency": re.compile(
+        r"(thread|\brace|\block|concurren|synchron|atomic|volatile|interleav|deadlock|"
+        r"\bmutex|visib|happens-before|parallel|async|callback|executor service)",
+        re.I,
+    ),
+    "compat": re.compile(
+        r"(restart|checkpoint|existing|upgrad|previous|\bold\b|legacy|backward|compat|"
+        r"migrat|default|version|client|caller|user code|persist|serializ|breaking|behavior change)",
+        re.I,
+    ),
+    "test-pinning": re.compile(
+        r"(\btest|assert|suite|regress|\bcheck(s|ed)? (that|whether))", re.I
+    ),
+    "coverage": re.compile(r"(\btest|assert|suite|regress|covera|exercis|verif)", re.I),
     "build-wiring": re.compile(
         r"\b(build|maven|sbt|pom|module|dependency|classpath|ci|workflow|test "
         r"suite|registered|packag|shad|profile|artifact)",
@@ -167,9 +187,12 @@ def consolidate(
     for gi, _order, f in candidates:
         path, line = f.file_path or "", f.line_number or 0
         here = [k for k in kept if _same_spot(k, path, line)]
-        # Anywhere in the PR, a check repeating its own point is one finding:
-        # "use a registered error condition" at each of three throw sites.
-        if any(same_point(k.body, f.body) for k in here) or any(
+        # The same point is one finding: anywhere in the same file (a race on
+        # one field, reported by four checks at four lines of the method), and
+        # anywhere in the PR for one check repeating itself ("use a registered
+        # error condition" at each of three throw sites).
+        same_file = [k for k in kept if path and k.file_path == path]
+        if any(same_point(k.body, f.body) for k in same_file) or any(
             same_point(prev.body, f.body) for prev in out[gi]
         ):
             duplicate += 1

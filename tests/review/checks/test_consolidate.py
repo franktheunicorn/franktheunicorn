@@ -130,3 +130,21 @@ def test_a_check_repeating_itself_at_other_sites_is_one_finding() -> None:
     findings = [_f(b, line=100 * i) for i, b in enumerate(bodies)]
     (kept,) = consolidate([("error-framework", findings)])
     assert len(kept) == 1
+
+
+def test_one_race_reported_at_four_lines_of_a_file_is_one_finding() -> None:
+    bodies = [
+        "There's a race where `post_to_all` resets `self._sync_pending` before "
+        "`_sync_handler_thread` runs.",
+        "If several callbacks set `_sync_pending`, `post_to_all` spawns one "
+        "`_sync_handler_thread` and drops the rest.",
+    ]
+    out = consolidate(
+        [("correctness", [_f(bodies[0], line=10)]), ("concurrency", [_f(bodies[1], line=40)])]
+    )
+    assert sum(len(x) for x in out) == 1
+
+
+def test_performance_findings_must_be_about_cost() -> None:
+    assert off_topic("performance", _f("If `length` is less than 8 the offset goes negative."))
+    assert not off_topic("performance", _f("`getVariant` allocates per row in this loop."))
