@@ -184,6 +184,8 @@ _PROMPT_TOKENS_RE = re.compile(r"prompt contains at least (\d+) input tokens")
 _OUTPUT_TOKENS_RE = re.compile(r"requested (\d+) output tokens")
 #: Tokens left free after a trim, for the estimate being off.
 _CONTEXT_MARGIN = 2048
+#: Most times one call is cut and resent for the context window.
+_MAX_TRIMS = 4
 _TRIM_MARKER = "\n[... truncated to fit the model's context window ...]"
 
 
@@ -428,7 +430,7 @@ class OpenAIBackend(BaseLLMBackend):
 
         last_exc: openai.BadRequestError | None = None
         trims = 0
-        for attempt in range(4):
+        for attempt in range(_MAX_TRIMS + 3):
             compat_attempt = attempt
             try:
                 response = _create_through_outages()
@@ -438,8 +440,16 @@ class OpenAIBackend(BaseLLMBackend):
                     logger.debug("LLM call %s to %s failed: %s", call_id, self._model, exc)
                     raise
                 learn_context_limit(self._config, str(exc))
-                if trims < 2:
+                if trims < _MAX_TRIMS:
                     shorter = fit_to_context(system_prompt, user_message, str(exc))
+                    if trims and shorter is not None:
+                        # Refused again after a trim: the prompt tokenizes
+                        # denser than either estimate (a 298K-char prompt was
+                        # cut 5K at a time and gave up), so cut a quarter more.
+                        floor = int(len(user_message) * 0.75)
+                        if len(shorter) > floor:
+                            cut = user_message.rfind("\n", 0, floor)
+                            shorter = user_message[: cut if cut > 0 else floor] + _TRIM_MARKER
                     if shorter is not None:
                         logger.info(
                             "LLM call %s to %s: prompt over the context window; "

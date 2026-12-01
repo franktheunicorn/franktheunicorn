@@ -325,3 +325,41 @@ def test_a_gateway_outage_is_waited_out_with_the_same_call_id() -> None:
         backend._call_api("system", "user", "key")
     assert len(set(ids)) == 1
     assert slept == [15, 30, 60, 60]
+
+
+def test_a_dense_prompt_is_cut_harder_after_a_failed_trim() -> None:
+    import httpx
+    import openai
+
+    from franktheunicorn.review.backends.openai_backend import OpenAIBackend
+
+    sizes: list[int] = []
+    ok = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "{}"}}
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sizes.append(len(request.content))
+        # Tokenizes at ~1.5 chars/token: the server keeps reporting the floor.
+        if len(request.content) > 190_000:
+            return httpx.Response(400, json={"error": {"message": _OVER}})
+        return httpx.Response(200, json=ok)
+
+    real = openai.OpenAI
+
+    def client(**kwargs: object) -> openai.OpenAI:
+        return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))  # type: ignore[arg-type]
+
+    backend = OpenAIBackend(
+        LLMBackendConfig(provider="openai", model="dense", base_url="https://d/v1")
+    )
+    with patch("openai.OpenAI", side_effect=client):
+        backend._call_api("system", "x = y\n" * 50_000, "key")  # 300K chars
+    assert sizes[-1] <= 190_000
+    assert len(sizes) <= 5
