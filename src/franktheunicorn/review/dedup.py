@@ -237,3 +237,57 @@ def merge_source_tags_from_groups(
                 unique.append(source)
         result.append(",".join(unique) if unique else "agent")
     return result
+
+
+# --- Same point, reworded -------------------------------------------------
+#
+# Word overlap misses a model paraphrasing itself: seven drafts of one Spark
+# comment about `count == 3 || count == 4` (one per pass over the PR) scored
+# 0.11-0.75 Jaccard against each other. What a paraphrase keeps is the code it
+# names, so two comments about one spot are one point when they share most of
+# their code anchors — identifiers in backticks and camelCase / snake_case names
+# — and at least one of them is distinctive (two shared, or one long one).
+
+_TICK_RE = re.compile(r"`([^`]{1,120})`")
+_ANCHOR_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|\d+")
+_IDENT_RE = re.compile(r"\b(?:[a-z]+[A-Z]\w*|[A-Z][a-z]+[A-Z]\w*|[A-Za-z]+_\w+)\b")
+_ANCHOR_STOP = frozenset(
+    {"the", "if", "is", "a", "to", "of", "and", "or", "in", "for", "not", "new", "null", "true"}
+    | {"false", "this", "that"}
+)
+_ANCHOR_SHARE = 0.5
+_DISTINCTIVE_ANCHOR_LEN = 10
+
+
+def code_anchors(text: str) -> set[str]:
+    """The code a comment names: backticked spans (and their words) plus identifiers."""
+    anchors: set[str] = set()
+    for span in _TICK_RE.findall(text):
+        words = [w for w in _ANCHOR_WORD_RE.findall(span) if w.lower() not in _ANCHOR_STOP]
+        if words:
+            anchors.add(" ".join(words).lower())
+        anchors.update(w.lower() for w in words if len(w) >= 4)
+    anchors.update(m.lower() for m in _IDENT_RE.findall(text))
+    return anchors
+
+
+def same_point(body_a: str, body_b: str) -> bool:
+    """Whether two comments about one spot make the same point (see above)."""
+    if _jaccard_similarity(body_a, body_b) >= _JACCARD_THRESHOLD:
+        return True
+    if _is_substring_match(body_a, body_b):
+        return True
+    a, b = code_anchors(body_a), code_anchors(body_b)
+    shared = a & b
+    if not shared or len(shared) / min(len(a), len(b)) < _ANCHOR_SHARE:
+        return False
+    return len(shared) >= 2 or max(len(s) for s in shared) >= _DISTINCTIVE_ANCHOR_LEN
+
+
+def is_paraphrase(
+    file_a: str, line_a: int | None, body_a: str, file_b: str, line_b: int | None, body_b: str
+) -> bool:
+    """Same file, within ``_LINE_PROXIMITY`` lines, and :func:`same_point`."""
+    if file_a != file_b or abs((line_a or 0) - (line_b or 0)) > _LINE_PROXIMITY:
+        return False
+    return same_point(body_a, body_b)

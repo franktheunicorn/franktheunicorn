@@ -232,9 +232,12 @@ class TestCreateDraftsFromFindings:
         # Each case needs a distinct finding, not just a distinct title: the
         # already-filed gate keys on (file, line, body) exactly as the agent-CLI
         # path does, so nine findings sharing one body and line legitimately
-        # collapse to one after the first iteration files it.
+        # collapse to one after the first iteration files it. Lines 20 apart:
+        # "Body 0." and "Body 1." are one point once reworded passes are matched.
         for index, (title, expected_category) in enumerate(cases):
-            finding = self._make_finding(title=title, line_number=10 + index, body=f"Body {index}.")
+            finding = self._make_finding(
+                title=title, line_number=10 + 20 * index, body=f"Body {index}."
+            )
             drafts = create_drafts_from_findings(
                 db_pr,
                 [finding],
@@ -584,6 +587,43 @@ class TestSeverityCoercionInDrafts:
             file_path="src/main.py", line_number=10, title="x", body=body, severity="important"
         )
         assert create_drafts_from_findings(db_pr, [finding], source="agent") == []
+
+    def test_a_reworded_pass_is_not_refiled(self, db_pr) -> None:
+        """The model rewords each pass; the same point on the same spot is one draft."""
+        first = ReviewFinding(
+            file_path="src/Utils.scala",
+            line_number=104,
+            title="x",
+            body="I'm a bit concerned about the hardcoded check for `count == 3 || count == 4` "
+            "in `isStandaloneAppDir`. A different root depth breaks it.",
+            severity="important",
+        )
+        again = first.model_copy(
+            update={
+                "line_number": 103,
+                "body": "The check `(count == 3 || count == 4)` assumes a very specific "
+                "depth; a configured root with another layout is rejected.",
+            }
+        )
+        assert len(create_drafts_from_findings(db_pr, [first], source="agent")) == 1
+        assert create_drafts_from_findings(db_pr, [again], source="agent") == []
+
+    def test_a_different_point_on_the_same_spot_is_filed(self, db_pr) -> None:
+        first = ReviewFinding(
+            file_path="src/Utils.scala",
+            line_number=104,
+            title="x",
+            body="The `count == 3 || count == 4` depth check rejects other root layouts.",
+            severity="important",
+        )
+        other = first.model_copy(
+            update={
+                "body": "`relative.getName(2)` is compared with the URL-encoded "
+                "`appLeaf`, so an app id with special characters never matches."
+            }
+        )
+        create_drafts_from_findings(db_pr, [first], source="agent")
+        assert len(create_drafts_from_findings(db_pr, [other], source="agent")) == 1
 
 
 @pytest.mark.django_db

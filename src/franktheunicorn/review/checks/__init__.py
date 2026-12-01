@@ -397,6 +397,7 @@ def run_enabled_checks(
     # the precision half of the trade (it also sees the checks' findings side
     # by side, which catches two checks making one point).
     surviving = _judge_check_findings(surviving, pr, pr_context, diff, operator_config)
+    surviving = _consolidate_check_findings(surviving, pr)
 
     # Phase 3c, in config order: tone-guard, persist.
     for check_name, backend_config, findings in surviving:
@@ -436,6 +437,36 @@ def run_enabled_checks(
         all_drafts.extend(drafts)
 
     return all_drafts
+
+
+def _consolidate_check_findings(
+    surviving: list[tuple[str, LLMBackendConfig, list[ReviewFinding]]],
+    pr: PullRequest,
+) -> list[tuple[str, LLMBackendConfig, list[ReviewFinding]]]:
+    """Topic, hedge, same-spot and per-PR limits across every check (consolidate.py).
+
+    The PR's other live drafts (the main review's, written before the checks
+    run) seed the same-spot test, so a check does not repeat the review.
+    """
+    if not surviving:
+        return surviving
+    from franktheunicorn.core.models import ReviewDraft
+    from franktheunicorn.review.checks.consolidate import consolidate
+
+    existing = list(
+        ReviewDraft.objects.filter(pull_request=pr)
+        .exclude(status="rejected")
+        .exclude(backend_used__startswith="check:")
+        .values_list("file_path", "line_number", "comment_body")
+    )
+    settled = consolidate(
+        [(name, findings) for name, _b, findings in surviving], existing, pr_number=pr.number
+    )
+    return [
+        (name, backend, kept)
+        for (name, backend, _fs), kept in zip(surviving, settled, strict=True)
+        if kept
+    ]
 
 
 def _judge_check_findings(
