@@ -176,7 +176,6 @@ def _parse_confidence(raw: object) -> float | None:
 _VERDICT_TEXT_RE = re.compile(
     r"^\s*(the|this)\s+(comment|finding|concern|suggestion|question|point|issue raised)\s+"
     r"(is|are|raises|highlights|asks|points|correctly|seems|appears|remains)\b"
-    r"|\bthe diff shows\b"
     r"|\b(comment|finding) is (valid|actionable|correct|accurate|reasonable)\b",
     re.I,
 )

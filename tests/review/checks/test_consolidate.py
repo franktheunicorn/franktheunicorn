@@ -98,6 +98,8 @@ def test_verdict_text_is_not_a_comment() -> None:
     assert is_verdict_text("The comment is valid and actionable. The diff shows that X.")
     assert is_verdict_text("This concern is valid; the diff shows the guard is missing.")
     assert not is_verdict_text("The `canPush` guard misses scalar subqueries.")
+    # A real comment can say what the diff shows.
+    assert not is_verdict_text("The guide says X. However, the diff shows Y still happens.")
 
 
 def test_a_test_check_praising_a_test_is_dropped() -> None:
