@@ -1171,6 +1171,16 @@ class TestComposeGeneratorOSError:
 class TestCredentialDetectionIntegration:
     """Tests for credential detection integration in the setup wizard."""
 
+    @pytest.fixture(autouse=True)
+    def _no_ambient_tier2_credentials(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The tests patch os.environ with clear=False, so a provider key in the
+        # developer's shell (FIREWORKS_API_KEY, OLLAMA_HOST...) became another
+        # dynamic menu entry and shifted the numbered choices the tests type.
+        from franktheunicorn.config.credential_detection import TIER2_MAP
+
+        for name in TIER2_MAP:
+            monkeypatch.delenv(name, raising=False)
+
     def test_detects_anthropic_key_preselects_claude(self, tmp_path: Path) -> None:
         """When ANTHROPIC_API_KEY is in env, default choice should be '1'."""
         output_path = tmp_path / "operator.yaml"
