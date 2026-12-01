@@ -849,6 +849,33 @@ class TestReviewerOutcomeLines:
         db_pr.refresh_from_db()
         assert "claude" not in (db_pr.agent_runs or {})
 
+    def test_rate_limited_is_not_recorded_as_a_turn(self, db_pr: PullRequest) -> None:
+        """A gateway 429 is "not now": the PR stays owed for a later pass."""
+        from franktheunicorn.review.agent_cli import AgentCLIRateLimitError
+        from franktheunicorn.worker.runner import _REMOTE
+
+        with (
+            patch(
+                "franktheunicorn.worker.runner._resolve_cwd_for_tool",
+                return_value=("/remote/spark", "origin/master", _REMOTE),
+            ),
+            patch(
+                "franktheunicorn.review.agent_cli.run_agent_cli_review",
+                side_effect=AgentCLIRateLimitError("pi was rate-limited"),
+            ),
+        ):
+            outcome = _run_agent_cli_for_pr(
+                db_pr,
+                _ssh_reviewer(),
+                repo_path=None,
+                clone_url="https://example.com/a/b.git",
+                project_config=ProjectConfig(owner="apache", repo="spark"),
+            )
+
+        assert outcome.startswith("rate-limited")
+        db_pr.refresh_from_db()
+        assert "claude" not in (db_pr.agent_runs or {})
+
     def test_a_paused_reviewer_is_not_owed(self) -> None:
         oc = OperatorConfig(agent_cli_reviewers=[_ssh_reviewer()])
         assert "claude" in expected_review_sources(oc)

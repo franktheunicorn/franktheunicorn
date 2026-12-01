@@ -4056,7 +4056,11 @@ def _run_review_tool_for_pr(
     returned outcome the per-reviewer result lived only in the worker log —
     so there a skipped reviewer read exactly like a clean one.
     """
-    from franktheunicorn.review.agent_cli import AgentCLIRunError, AgentCLIUsageLimitError
+    from franktheunicorn.review.agent_cli import (
+        AgentCLIRateLimitError,
+        AgentCLIRunError,
+        AgentCLIUsageLimitError,
+    )
     from franktheunicorn.review.tool_executor import make_executor
 
     mode = getattr(remote_config, "mode", "local")
@@ -4122,6 +4126,10 @@ def _run_review_tool_for_pr(
         # Not recorded: a run recorded as failed is never retried, and this one
         # should be once the usage comes back.
         return f"paused — {exc}"
+    except AgentCLIRateLimitError as exc:
+        # Not recorded either, for the same reason: the gateway said "not now",
+        # not "never". The agent threads cool the PR and come back to it.
+        return f"rate-limited — {exc}"
     except AgentCLIRunError as exc:
         # Already logged with the detail where it happened; no traceback needed.
         record_agent_run(pr, source, status="failed")

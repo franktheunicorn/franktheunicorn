@@ -283,3 +283,30 @@ class TestAgentPool:
         pool.start()
         assert pool._threads == []
         assert "nothing to run" in caplog.text
+
+
+class TestRateLimit:
+    """A gateway 429 leaves the PR owed instead of recording a failed run."""
+
+    def test_429_from_the_gateway_is_rate_limited(self) -> None:
+        from franktheunicorn.review.agent_cli import looks_rate_limited
+        from franktheunicorn.review.tool_executor import ExecResult
+
+        stderr = (
+            '429: {"message":"Rate limit exceeded for api_key: abc. '
+            'Limit type: max_parallel_requests."}'
+        )
+        assert looks_rate_limited(ExecResult(returncode=1, stdout="", stderr=stderr))
+
+    def test_an_ordinary_failure_is_not(self) -> None:
+        from franktheunicorn.review.agent_cli import looks_rate_limited
+        from franktheunicorn.review.tool_executor import ExecResult
+
+        assert not looks_rate_limited(ExecResult(returncode=1, stdout="", stderr="boom"))
+
+    def test_a_review_that_mentions_429_is_not(self) -> None:
+        from franktheunicorn.review.agent_cli import looks_rate_limited
+        from franktheunicorn.review.tool_executor import ExecResult
+
+        review = "a.py:3: the retry loop treats HTTP 429 as fatal"
+        assert not looks_rate_limited(ExecResult(returncode=0, stdout=review, stderr=""))
