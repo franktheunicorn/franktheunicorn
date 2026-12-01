@@ -1491,6 +1491,10 @@ def review_skip_reason(
     return None
 
 
+#: Pause before re-reading a PR's state after a dropped connection.
+_STATE_RETRY_SECONDS = 2.0
+
+
 def refresh_review_state(
     pr: PullRequest, pc: ProjectConfig, forge_client: ForgeClient | None
 ) -> ReviewSkip | None:
@@ -1501,10 +1505,21 @@ def refresh_review_state(
     """
     if forge_client is None:
         return ReviewSkip("state-unavailable", "No forge client can confirm that the PR is open.")
-    try:
-        data = forge_client.get_pull_request(pc.owner, pc.repo, pr.number)
-    except Exception as exc:
-        return ReviewSkip("state-unavailable", f"Could not confirm upstream PR state: {exc}")
+    data: object = None
+    for attempt in range(2):
+        try:
+            data = forge_client.get_pull_request(pc.owner, pc.repo, pr.number)
+            break
+        except httpx.TransportError as exc:
+            # A dropped connection ("Server disconnected without sending a
+            # response") is the forge's hiccup, not an answer; one retry keeps
+            # it from costing the PR its review until the next pass.
+            if attempt == 0:
+                time.sleep(_STATE_RETRY_SECONDS)
+                continue
+            return ReviewSkip("state-unavailable", f"Could not confirm upstream PR state: {exc}")
+        except Exception as exc:
+            return ReviewSkip("state-unavailable", f"Could not confirm upstream PR state: {exc}")
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("state"), str)
@@ -4574,6 +4589,17 @@ def _fetch_dependency_changelogs_for_cycle(
             try:
                 diff = diff_fetcher.fetch(pc.owner, pc.repo, pr.number)
                 detect_and_fetch_changelogs(pr, diff, http_client, rate_limiter=rate_limiter)  # type: ignore[arg-type]
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 406:
+                    logger.exception("Error fetching dependency changelogs for PR #%d", pr.number)
+                    continue
+                # GitHub's diff endpoint answers 406 for a diff over its size
+                # limit (Spark PR 58302: 31K added lines). Not an error, and a
+                # traceback every cycle for it buried the real ones.
+                logger.info(
+                    "PR #%d: diff too large for GitHub to serve; dependency changelogs skipped.",
+                    pr.number,
+                )
             except Exception:
                 logger.exception(
                     "Error fetching dependency changelogs for PR #%d",

@@ -68,7 +68,18 @@ class GitHubRateLimiter:
             time.sleep(1.0)
 
     def update_from_headers(self, headers: httpx.Headers) -> None:
-        """Read GitHub rate-limit headers from a response and adapt."""
+        """Read GitHub rate-limit headers from a response and adapt.
+
+        Only the ``core`` budget (or a response that does not say) drives the
+        brake. GitHub keeps one budget per resource — search is 30 a minute,
+        core 5000 an hour — and this limiter used to keep whichever answered
+        last: a search reply set "29 remaining" (and a WARNING every call), and
+        an exhausted search budget made every core call sleep out the search
+        reset with thousands of core calls left.
+        """
+        resource = headers.get("x-ratelimit-resource")
+        if resource and resource != "core":
+            return
         remaining_str = headers.get("x-ratelimit-remaining")
         reset_str = headers.get("x-ratelimit-reset")
 
