@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from franktheunicorn.review.backends.base import _extract_json_blob
@@ -163,7 +164,40 @@ def _llm_verdict_for(
     verdict = str(blob.get("verdict", "")).strip()
     if verdict not in _VERDICTS:
         return None
-    return {"verdict": verdict, "reason": str(blob.get("reason", "") or ""), "source": "llm"}
+    return {
+        "verdict": verdict,
+        "reason": str(blob.get("reason", "") or ""),
+        "source": "llm",
+        # The run this verdict read: a re-run of the check on the same head is
+        # a new run (a new url) and is asked again; the same run is not.
+        "url": check.url,
+    }
+
+
+def _cached_llm_verdicts(pr: PullRequest, failing: list[CICheck]) -> dict[str, dict[str, str]]:
+    """Verdicts from the stored analysis that still describe these failing runs.
+
+    The analysis runs on every refresh of a merge candidate, and a refresh does
+    not mean CI moved: on 2026-12-01 one Spark PR whose red run had not changed
+    in four days had been asked about 808 times. A model verdict is kept while
+    the head and the check run (its url) are the ones it read.
+    """
+    stored = pr.ci_analysis if isinstance(pr.ci_analysis, dict) else {}
+    if not pr.head_sha or stored.get("sha") != pr.head_sha:
+        return {}
+    old = stored.get("verdicts")
+    if not isinstance(old, dict):
+        return {}
+    kept: dict[str, dict[str, str]] = {}
+    for check in failing:
+        verdict = old.get(check.name)
+        if (
+            isinstance(verdict, dict)
+            and verdict.get("source") == "llm"
+            and verdict.get("url", "") == check.url
+        ):
+            kept[check.name] = verdict
+    return kept
 
 
 def analyze_pr_ci(
@@ -172,8 +206,9 @@ def analyze_pr_ci(
     *,
     backend_config: LLMBackendConfig | None = None,
     use_llm: bool = False,
-    diff: str = "",
+    diff: str | Callable[[], str] = "",
     outputs: dict[str, str] | None = None,
+    refresh: bool = False,
 ) -> dict[str, Any]:
     """Analyse ``pr``'s failing checks and set ``pr.ci_analysis`` (caller saves).
 
@@ -182,6 +217,10 @@ def analyze_pr_ci(
     and a backend are given. ``outputs`` maps check name -> failure text for the
     LLM; when absent the LLM works from the name, conclusion, base status, and
     history alone. Returns the stored analysis dict (empty when nothing failed).
+
+    A model verdict already stored for the same head and check run is reused
+    rather than asked again, unless ``refresh`` (the operator's button). ``diff``
+    may be a callable so a caller only fetches it when a call is actually made.
     """
     failing = _failing_checks(pr)
     if not failing:
@@ -204,7 +243,14 @@ def analyze_pr_ci(
             "source": "base",
         }
 
-    if use_llm and backend_config is not None:
+    cached = {} if refresh else _cached_llm_verdicts(pr, failing)
+    for name, kept in cached.items():
+        verdicts.setdefault(name, kept)
+    to_ask = [c for c in failing if c.name not in verdicts]
+    if to_ask and use_llm and backend_config is None:
+        logger.debug("CI analysis for PR #%d: LLM layer on but no backend.", pr.number)
+
+    if to_ask and use_llm and backend_config is not None:
         from franktheunicorn.review.backends import get_backend
         from franktheunicorn.scoring.merge_readiness import check_history_for
 
@@ -224,14 +270,13 @@ def analyze_pr_ci(
                             "Could not fetch check outputs for %s/%s#%d", owner, repo, pr.number
                         )
             outputs = outputs or {}
-            for check in failing:
-                if check.name in verdicts:  # already explained by the base branch
-                    continue
+            diff_text = diff() if callable(diff) else diff
+            for check in to_ask:
                 verdict = _llm_verdict_for(
                     backend,
                     check,
                     outputs.get(check.name, ""),
-                    diff,
+                    diff_text,
                     base_failing=check.name in base_failing,
                     history=history.get(check.name, (0, 0)),
                     project_id=pr.project_id,
@@ -247,12 +292,14 @@ def analyze_pr_ci(
     }
     pr.ci_analysis = analysis
     logger.info(
-        "CI analysis for %s/%s#%d: %d failing, %d base-explained, %d verdict(s)",
+        "CI analysis for %s/%s#%d: %d failing, %d base-explained, %d verdict(s) "
+        "(%d reused from this head's earlier analysis)",
         owner,
         repo,
         pr.number,
         len(failing),
         len(base_failing),
         len(verdicts),
+        len(cached),
     )
     return analysis

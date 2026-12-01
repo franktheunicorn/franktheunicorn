@@ -2003,9 +2003,11 @@ def process_pr(
                     prior_comments=prior_comments,
                     force=force,
                 )
+                # Zero is logged as plainly as N: "the checks ran and the PR is
+                # clean" must not read like "the checks never ran".
+                _log(f"LLM checks: {len(check_drafts)} finding(s)")
+                logger.info("  PR #%d: %d LLM check findings", pr.number, len(check_drafts))
                 if check_drafts:
-                    _log(f"LLM checks: {len(check_drafts)} finding(s)")
-                    logger.info("  PR #%d: %d LLM check findings", pr.number, len(check_drafts))
                     # The run's drafts are the review's and the checks': a
                     # force-run that reported only the first said "Generated
                     # 0 finding(s)" over nine new check drafts.
