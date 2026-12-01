@@ -933,8 +933,11 @@ class LLMBackendConfig(BaseModel):
     #: tier on the gateway, since tiers inherit both. llm.apache.org enforces
     #: ``max_parallel_requests: 4`` per key and answers the fifth with a 429 —
     #: with concurrent reviews and concurrent checks that is the normal case, so
-    #: the worker waits for a slot instead of spending a retry on it.
-    max_parallel_requests: int = 0
+    #: the worker waits for a slot instead of spending a retry on it. Defaults
+    #: to that same 4: every reviewer runner and every check thread shares
+    #: these slots, and a gateway past its limit answers with a penalty wait
+    #: rather than more throughput.
+    max_parallel_requests: int = 4
     #: Tokens (prompt + completion) this process may send this gateway per
     #: rolling minute; 0 is unlimited. Same sharing as max_parallel_requests.
     #: llm.apache.org's LiteLLM enforces a per-key TPM (500000, reported in

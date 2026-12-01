@@ -149,3 +149,47 @@ def test_the_call_reserves_and_settles() -> None:
     with patch("openai.OpenAI", return_value=client):
         backend._call_api("system", "user", "key")
     assert sum(n for _t, n in window._entries.values()) == 100
+
+
+def test_one_call_id_across_the_sdks_retries() -> None:
+    """A 429 the SDK retries goes out again with the same call id."""
+    import httpx
+    import openai
+
+    from franktheunicorn.review.backends.openai_backend import OpenAIBackend
+
+    seen: list[dict[str, str]] = []
+    body = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": '{"findings": []}'},
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.headers))
+        if len(seen) == 1:
+            return httpx.Response(429, headers={"retry-after-ms": "1"}, json={"error": {}})
+        return httpx.Response(200, json=body)
+
+    real = openai.OpenAI
+
+    def client(**kwargs: object) -> openai.OpenAI:
+        return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))  # type: ignore[arg-type]
+
+    backend = OpenAIBackend(LLMBackendConfig(provider="openai", model="m", base_url="https://r/v1"))
+    with patch("openai.OpenAI", side_effect=client):
+        backend._call_api("system", "user", "key")
+        backend._call_api("system", "user", "key")
+    assert len(seen) == 3
+    first, retry, next_call = seen
+    assert first["idempotency-key"] == retry["idempotency-key"]
+    assert first["x-litellm-call-id"] == retry["x-request-id"] == first["idempotency-key"]
+    assert next_call["idempotency-key"] != first["idempotency-key"]

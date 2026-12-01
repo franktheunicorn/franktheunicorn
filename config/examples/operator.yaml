@@ -189,7 +189,7 @@ digest_enabled: false
 #     temperature: 0.3
 #     max_tokens: 4096
 #     # Optional: most requests this process has in flight to this gateway
-#     # (same base_url + api_key_env) at once; 0 = unlimited. Tiers inherit it,
+#     # (same base_url + api_key_env) at once; default 4, 0 = unlimited. Tiers inherit it,
 #     # so they share the slots. llm.apache.org allows 4 per key.
 #     # max_parallel_requests: 4
 #     # Optional: tokens (prompt + completion) per rolling minute to this

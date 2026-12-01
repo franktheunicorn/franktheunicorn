@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
 from typing import TYPE_CHECKING, Any, cast
 
 from franktheunicorn.review.backends.base import BaseLLMBackend
@@ -163,6 +164,20 @@ def _int_header(headers: object, name: str) -> int | None:
         return None
 
 
+#: Headers that carry one logical call's id. The SDK resends the same request
+#: options on its own retries (429, 5xx, timeouts), so a header set here is the
+#: same on every attempt: ``Idempotency-Key`` is the OpenAI-API convention for
+#: "this is a retry, not a new request"; llm.apache.org's LiteLLM takes
+#: ``x-litellm-call-id`` as the call's id and echoes it back (checked
+#: 2026-11-30, a reused id included); vLLM reads ``X-Request-Id``. One id per
+#: call means the gateway's logs show a retried call once, with its attempts.
+_CALL_ID_HEADERS = ("Idempotency-Key", "x-litellm-call-id", "X-Request-Id")
+
+
+def call_id_headers(call_id: str) -> dict[str, str]:
+    return dict.fromkeys(_CALL_ID_HEADERS, call_id)
+
+
 def estimate_tokens(system_prompt: str, user_message: str) -> int:
     return int((len(system_prompt) + len(user_message)) / _CHARS_PER_TOKEN) + _OUTPUT_RESERVE
 
@@ -229,6 +244,8 @@ class OpenAIBackend(BaseLLMBackend):
             kwargs["base_url"] = self._config.base_url
 
         client = openai.OpenAI(**kwargs)  # type: ignore[arg-type]
+        call_id = str(uuid.uuid4())
+        compat_attempt = 0
 
         def _create() -> ChatCompletion:
             effective_system = (
@@ -251,6 +268,12 @@ class OpenAIBackend(BaseLLMBackend):
                 request_kwargs["extra_body"] = dict(self._config.extra_body)
             if self._supports_json_object and self._json_output:
                 request_kwargs["response_format"] = {"type": "json_object"}
+            # Same id on the SDK's retries of this request. A compatibility
+            # retry below sends a different body, so it is a different request
+            # and gets its own id (the call's, suffixed) — an idempotency key
+            # reused on another body is a conflict, not a retry.
+            request_id = call_id if compat_attempt == 0 else f"{call_id}.{compat_attempt}"
+            request_kwargs["extra_headers"] = call_id_headers(request_id)
             # The ``**request_kwargs`` (dict[str, Any]) splat defeats overload
             # resolution, so mypy sees the return as Any; the SDK returns
             # ChatCompletion and the caller reads .choices/.usage off it.
@@ -289,11 +312,15 @@ class OpenAIBackend(BaseLLMBackend):
         # Retry once per known compatibility quirk (token-param name and
         # response_format support). Cap attempts so an unrelated 400 can't loop.
         last_exc: openai.BadRequestError | None = None
-        for _ in range(3):
+        for attempt in range(3):
+            compat_attempt = attempt
             try:
                 response = _create()
                 break
-            except openai.BadRequestError as exc:
+            except openai.APIError as exc:
+                if not isinstance(exc, openai.BadRequestError):
+                    logger.debug("LLM call %s to %s failed: %s", call_id, self._model, exc)
+                    raise
                 msg = str(exc).lower()
                 if self._supports_json_object and (
                     "response_format" in msg

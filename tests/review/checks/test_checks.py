@@ -727,10 +727,12 @@ class TestConcurrentChecks:
 
 
 class TestGatewaySlots:
-    def test_unlimited_by_default(self) -> None:
+    def test_four_by_default_and_zero_is_unlimited(self) -> None:
         from franktheunicorn.review.backends.openai_backend import gateway_slots
 
-        assert gateway_slots(LLMBackendConfig(provider="openai")) is None
+        assert LLMBackendConfig(provider="openai").max_parallel_requests == 4
+        unlimited = LLMBackendConfig(provider="openai", max_parallel_requests=0)
+        assert gateway_slots(unlimited) is None
 
     def test_tiers_on_one_gateway_share_one_limit(self) -> None:
         from franktheunicorn.review.backends.openai_backend import gateway_slots

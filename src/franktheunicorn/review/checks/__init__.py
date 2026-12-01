@@ -706,7 +706,7 @@ def _cap_diff_for_checks(diff: str, pr_context: PRContext, *, tests_first: bool 
 #: Most check calls one PR has in flight at once. The gateway limit is the real
 #: bound (see LLMBackendConfig.max_parallel_requests); this only stops one PR
 #: from parking more threads than there are checks worth waiting on.
-MAX_CONCURRENT_CHECKS = 8
+MAX_CONCURRENT_CHECKS = 4
 
 
 #: The one system prompt every check sends. The check's own instructions go at
