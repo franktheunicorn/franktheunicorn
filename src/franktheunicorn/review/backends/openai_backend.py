@@ -187,6 +187,25 @@ _CONTEXT_MARGIN = 2048
 _TRIM_MARKER = "\n[... truncated to fit the model's context window ...]"
 
 
+#: Context windows learned from servers' refusals, keyed on (base_url, model),
+#: so a later oversized prompt is cut before it is sent rather than spending
+#: its tokens on a request the server is certain to refuse.
+_context_limits: dict[tuple[str, str], int] = {}
+_context_limits_lock = threading.Lock()
+
+
+def trim_to_budget(system_prompt: str, user_message: str, budget_tokens: int) -> str | None:
+    """*user_message* cut so the whole prompt is about *budget_tokens*; None if it fits."""
+    estimated = int((len(system_prompt) + len(user_message)) / _CHARS_PER_TOKEN)
+    if estimated <= budget_tokens:
+        return None
+    keep = len(user_message) - int((estimated - budget_tokens) * _CHARS_PER_TOKEN)
+    if keep <= 0:
+        return None
+    cut = user_message.rfind("\n", 0, keep)
+    return user_message[: cut if cut > 0 else keep] + _TRIM_MARKER
+
+
 def fit_to_context(system_prompt: str, user_message: str, error: str) -> str | None:
     """*user_message* cut to fit, from a server's context-window refusal; else None.
 
@@ -194,8 +213,11 @@ def fit_to_context(system_prompt: str, user_message: str, error: str) -> str | N
     you requested 4096 output tokens and your prompt contains at least 126977
     input tokens"). The main review has no prompt cap of its own, and a Spark
     PR with a large diff plus file context ran past gemma's 131K window; the
-    call failed and the review came back empty. The cut is sized from the
-    prompt's own characters-per-token, so it is right for this tokenizer.
+    call failed and the review came back empty.
+
+    "At least" is a floor, not a count: vLLM stops counting at the window (an
+    812K-char prompt, ~290K tokens, reported 126977), so the overrun is sized
+    from whichever is larger, the reported floor or the prompt's own length.
     """
     limit = _CONTEXT_LIMIT_RE.search(error)
     prompt = _PROMPT_TOKENS_RE.search(error)
@@ -203,15 +225,28 @@ def fit_to_context(system_prompt: str, user_message: str, error: str) -> str | N
         return None
     output = _OUTPUT_TOKENS_RE.search(error)
     budget = int(limit.group(1)) - (int(output.group(1)) if output else 0) - _CONTEXT_MARGIN
-    prompt_tokens = int(prompt.group(1))
-    if budget <= 0 or prompt_tokens <= budget:
+    total_chars = len(system_prompt) + len(user_message)
+    prompt_tokens = max(int(prompt.group(1)), int(total_chars / _CHARS_PER_TOKEN))
+    if budget <= 0:
         return None
-    chars_per_token = (len(system_prompt) + len(user_message)) / prompt_tokens
+    chars_per_token = total_chars / prompt_tokens
     keep = len(user_message) - int((prompt_tokens - budget) * chars_per_token)
-    if keep <= 0:
+    if keep <= 0 or keep >= len(user_message):
         return None
     cut = user_message.rfind("\n", 0, keep)
     return user_message[: cut if cut > 0 else keep] + _TRIM_MARKER
+
+
+def learn_context_limit(config: LLMBackendConfig, error: str) -> None:
+    m = _CONTEXT_LIMIT_RE.search(error)
+    if m is not None:
+        with _context_limits_lock:
+            _context_limits[(config.base_url or "", config.model or "")] = int(m.group(1))
+
+
+def known_context_limit(config: LLMBackendConfig) -> int | None:
+    with _context_limits_lock:
+        return _context_limits.get((config.base_url or "", config.model or ""))
 
 
 def estimate_tokens(system_prompt: str, user_message: str) -> int:
@@ -347,9 +382,25 @@ class OpenAIBackend(BaseLLMBackend):
 
         # Retry once per known compatibility quirk (token-param name and
         # response_format support). Cap attempts so an unrelated 400 can't loop.
+        limit = known_context_limit(self._config)
+        if limit is not None:
+            shorter = trim_to_budget(
+                system_prompt, user_message, limit - self._config.max_tokens - _CONTEXT_MARGIN
+            )
+            if shorter is not None:
+                logger.info(
+                    "LLM call %s to %s: prompt over the %d-token window; "
+                    "user message cut from %d to %d chars before sending.",
+                    call_id,
+                    self._model,
+                    limit,
+                    len(user_message),
+                    len(shorter),
+                )
+                user_message = shorter
         last_exc: openai.BadRequestError | None = None
-        trimmed = False
-        for attempt in range(3):
+        trims = 0
+        for attempt in range(4):
             compat_attempt = attempt
             try:
                 response = _create()
@@ -358,7 +409,8 @@ class OpenAIBackend(BaseLLMBackend):
                 if not isinstance(exc, openai.BadRequestError):
                     logger.debug("LLM call %s to %s failed: %s", call_id, self._model, exc)
                     raise
-                if not trimmed:
+                learn_context_limit(self._config, str(exc))
+                if trims < 2:
                     shorter = fit_to_context(system_prompt, user_message, str(exc))
                     if shorter is not None:
                         logger.info(
@@ -370,7 +422,7 @@ class OpenAIBackend(BaseLLMBackend):
                             len(shorter),
                         )
                         user_message = shorter
-                        trimmed = True
+                        trims += 1
                         last_exc = exc
                         continue
                 msg = str(exc).lower()

@@ -203,13 +203,13 @@ _OVER = (
 
 
 def test_fit_to_context_cuts_by_the_overrun() -> None:
-    from franktheunicorn.review.backends.openai_backend import fit_to_context
+    from franktheunicorn.review.backends.openai_backend import _CHARS_PER_TOKEN, fit_to_context
 
-    user = "line of diff\n" * 30_000  # 390K chars
+    # 812K chars: far past the window, though vLLM reports only the floor.
+    user = "line of diff\n" * 62_500
     shorter = fit_to_context("system", user, _OVER)
     assert shorter is not None
-    cpt = (len("system") + len(user)) / 126_977
-    assert len(shorter) / cpt <= 131_072 - 4096 - 1024
+    assert len(shorter) / _CHARS_PER_TOKEN <= 131_072 - 4096 - 1024
     assert shorter.endswith("context window ...]")
     assert fit_to_context("s", user, "some other 400") is None
 
@@ -246,3 +246,39 @@ def test_a_context_overrun_is_retried_shorter() -> None:
     with patch("openai.OpenAI", side_effect=client):
         backend._call_api("system", "line of diff\n" * 30_000, "key")
     assert len(sizes) == 2 and sizes[1] < sizes[0]
+
+
+def test_a_learned_window_trims_before_sending() -> None:
+    import httpx
+    import openai
+
+    from franktheunicorn.review.backends.openai_backend import OpenAIBackend, _context_limits
+
+    sizes: list[int] = []
+    ok = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "{}"}}
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sizes.append(len(request.content))
+        return httpx.Response(200, json=ok)
+
+    real = openai.OpenAI
+
+    def client(**kwargs: object) -> openai.OpenAI:
+        return real(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)))  # type: ignore[arg-type]
+
+    cfg = LLMBackendConfig(provider="openai", model="learned", base_url="https://learn/v1")
+    _context_limits[("https://learn/v1", "learned")] = 131_072
+    try:
+        with patch("openai.OpenAI", side_effect=client):
+            OpenAIBackend(cfg)._call_api("system", "line of diff\n" * 62_500, "key")
+    finally:
+        _context_limits.pop(("https://learn/v1", "learned"), None)
+    assert len(sizes) == 1 and sizes[0] < 500_000
