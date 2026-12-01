@@ -6,9 +6,9 @@
 # vendored/. Hand edits to `commit` without a --sync leave vendored/ stale, and
 # `manage.py magpie_sync --check` (run in CI) will say so.
 url: https://github.com/apache/magpie.git
-commit: 5dd9a1540a563e6027deb68d830d45b415268a0c
+commit: de28e9c03f7ef19790d55371652d806f8e1d062b
 tag: ''
-commit_date: '2026-10-27'
+commit_date: '2026-12-01'
 tools: []
 vendored:
 - source: plugins/magpie-pr-management/skills/code-review/criteria/ai-generated-code-signals.md
@@ -29,7 +29,7 @@ vendored:
   - cve_match
 - source: plugins/magpie-security/skills/issue-triage/classification.md
   dest: magpie-security-triage-classification.md
-  sha256: 544c30c46e5ebb72d084a709e0bdebdbdce3bdf13a441c02fef7acbcec4ae9c8
+  sha256: c91d724d923ff9c673bdafe53ec4e8d5015fc33c3f71a10e441108528f22be27
   purpose: Security-issue-triage classification — VALID / DEFENSE-IN-DEPTH / INFO-ONLY
     / INVALID / PROBABLE-DUP / FIX-ALREADY-PUBLIC
   inject:
