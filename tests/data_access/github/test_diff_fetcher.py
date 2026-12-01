@@ -187,3 +187,40 @@ class TestDiffFetcherFallback:
         assert isinstance(result, PRDiff)
         assert result.fetched_via == FetchMethod.SCRAPE
         assert len(result.files) == 2
+
+
+_FILES = [
+    {
+        "filename": "core/A.scala",
+        "status": "modified",
+        "patch": "@@ -1,2 +1,2 @@\n-old\n+new\n ctx",
+    },
+    {"filename": "core/B.scala", "status": "added", "patch": "@@ -0,0 +1 @@\n+hello"},
+    {"filename": "big.bin", "status": "modified"},  # GitHub left this patch out
+]
+
+
+class TestTooLargeForOneDiff:
+    def test_diff_from_files_parses_back(self) -> None:
+        from franktheunicorn.data_access.github.diff_fetcher import (
+            diff_from_files,
+            parse_unified_diff,
+        )
+
+        parsed = parse_unified_diff(diff_from_files(_FILES))
+        assert [f.filename for f in parsed] == ["core/A.scala", "core/B.scala"]
+        assert parsed[1].status == "added"
+
+    def test_a_406_is_rebuilt_from_the_files_listing(
+        self, httpx_mock: HTTPXMock, diff_fetcher: DiffFetcher
+    ) -> None:
+        httpx_mock.add_response(
+            url="https://api.github.com/repos/apache/spark/pulls/59480", status_code=406
+        )
+        httpx_mock.add_response(
+            url="https://api.github.com/repos/apache/spark/pulls/59480/files?per_page=100&page=1",
+            json=_FILES,
+        )
+        result = diff_fetcher.fetch_via_api("apache", "spark", 59480)
+        assert result.fetched_via == FetchMethod.API
+        assert len(result.files) == 2

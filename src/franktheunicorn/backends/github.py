@@ -31,6 +31,7 @@ from franktheunicorn.backends.base import (
 )
 from franktheunicorn.backends.conditional_cache import CachedReply, ConditionalCache, cache_key
 from franktheunicorn.data_access.base import GITHUB_API_BASE, GITHUB_WEB_BASE
+from franktheunicorn.data_access.github.diff_fetcher import DIFF_TOO_LARGE, diff_from_files
 
 if TYPE_CHECKING:
     from franktheunicorn.data_access.rate_limiter import GitHubRateLimiter
@@ -362,6 +363,11 @@ class GitHubClient(ForgeClient):
         """Fetch the diff for a PR."""
         url = f"/repos/{owner}/{repo}/pulls/{pr_number}"
         response = self._get(url, headers={"Accept": "application/vnd.github.v3.diff"})
+        if response.status_code == DIFF_TOO_LARGE:
+            # Too large for GitHub to render as one diff; the files listing
+            # still carries each file's patch. Without this a large PR's
+            # review and checks got no diff at all.
+            return diff_from_files(self.get_pull_request_files(owner, repo, pr_number))
         response.raise_for_status()
         return response.text
 
