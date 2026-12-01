@@ -451,3 +451,118 @@ both now fixed and tested:
 
 
 
+
+## Why the checks went quiet, and candidate-first (2026-11-25)
+
+Two weeks of apache/spark reviews: every code-review check ran on ~585 PRs and
+returned findings on 0-4% of them (correctness 12 PRs, concurrency 5, edge-case
+12, security 0) while the main review returned findings on ~40%. There were no
+parse failures and no empty completions — the model was answering
+`{"findings": []}`. Replaying the exact prompts against gemma4-26b:
+
+| Variant | Result on 5 PRs that drew 5-27 inline comments from other reviewers |
+|---|---|
+| As shipped (full ~119K prompt) | 0 findings, every check, 0.5-3s per call |
+| One file, 20K diff, no prior comments | 0 findings, 0.3-0.8s — not a size problem |
+| `response_format` off | concurrency 3/3 on one PR, 0 elsewhere |
+| "analysis" field before findings | reasons, then talks itself out of every finding |
+| **candidates, then rule each out** | findings on most PRs, 5-30s per call |
+
+A sub-second answer to a 30K-token prompt is the model taking the exit the
+prompt offered ("If the change looks correct, return an empty findings
+array"). The candidate list showed the second failure: it names the real
+problem (a field written by `send` and read by a kill thread with no lock) and
+"rules it out" by quoting the code's own comment ("used from one thread at a
+time") — the claim a reviewer is there to check.
+
+What changed (`review/checks/candidates.py`):
+
+- A check with `candidate_first = True` loses its empty-array exits and must
+  list 3-6 candidates (`where`, `trigger`, `outcome`, `ruled_out_by`) before
+  its findings. A candidate with no quoted line against it, or with only a
+  comment or docstring quoted against it, is promoted to a `nit` finding
+  unless a model finding within 5 lines covers it; an outcome that dismisses
+  itself ("so this is safe") is not promoted.
+- The judge now screens check findings too, once per PR across all checks.
+  Calibration and the judge took 23-27 raw findings per PR down to ~4.
+- `agent_runs["check:<name>"]["candidates"]` records how many candidates a
+  check considered, so `findings: 0, candidates: 4` (looked, ruled each out)
+  reads differently from a check that never engaged.
+- When a diff is truncated, source files go first, then docs/config, then
+  tests (`tests_first` reverses that for `coverage` and `test-pinning`).
+  Diffs are in path order, so `python/` tests used to push
+  `sql/core/src/main` past the cap.
+
+New checks, for what reviewers on recent Spark PRs raise and no check owned:
+
+- `performance` — per-row / per-batch cost the base branch did not pay, a
+  value rebuilt on every access inside a loop, new default-on work, a round
+  trip or heavy import moved onto a hot path.
+- `compat` — restart from a checkpoint or state an earlier release wrote, a
+  legacy flag a touched path ignores, existing callers getting a different
+  exception or result, mixed-version client/server.
+- `failure-path` — catch scope widened or narrowed against the base branch,
+  a cancellation surfacing as a failure, a timeout that cannot fire, cleanup
+  missing or doubled on the failure path.
+- `doc-accuracy` gained three cases: wording that is true now and backwards
+  after merge ("master", "before this change"), user docs dropping a
+  condition the code or its error message states, and doc examples that do
+  not produce what the text says.
+
+A second pass over the same comments found five more buckets no check owned,
+each now a candidate-first check:
+
+- `type-semantics` — widening, precision/scale, a representation (compact vs
+  wide) that holds only for the tested values, time-zone conversion collapsing
+  instants, types inferred from values (an empty list), type flags such as
+  null-intolerant that disagree with the code.
+- `plan-rules` — a change aimed at a shape an earlier batch already rewrote,
+  a node trait a later rule reads left at its default, work moved to another
+  phase (an error at optimization time, a strict val evaluated per copy).
+- `platform` — another supported OS (Windows `select` on a pipe), a platform
+  limit reachable in a reused worker, state inherited from the parent process.
+- `observability` — a log written at a level that is off by default, a metric
+  that counts replaced or retried work, a listener created on a query thread.
+- `build-wiring` — a new test or example no module map runs, an entry point
+  not registered beside its siblings, a CI step picking up another job's env.
+
+`test-pinning` also gained "the assertion depends on a setting the test does
+not pin" (a second flag, a default this PR changes, a timeout-derived bound).
+
+Spark's example config now also enables `test-pinning` (the largest bucket in
+both review audits), `simplification`, `config-docs`, `parity` and
+`error-framework`, which were written for it and never turned on.
+
+Cost: a candidate-first check takes 10-30s instead of under a second, and the
+gateway allows 4 calls in flight per key, so a PR's check pass now takes
+minutes rather than seconds. Trim `llm_checks` per project if that matters
+more than recall.
+
+## Throughput: reviewing a day's PRs in a few hours (2026-11-26)
+
+The gateway key's limits (from LiteLLM's response headers on llm.apache.org):
+4 requests in flight, 120 requests/minute, and **500K tokens/minute counting
+cached prompt tokens**. A burst over the token limit is answered 429 with a
+60s Retry-After, which is why a 25-check pass on a large PR took 130-190s.
+The token budget, not latency, sets how many PRs a day frank can review:
+Spark runs ~80-125 distinct PRs and ~120-180 main reviews a weekday.
+
+| Change | Effect (measured) |
+|---|---|
+| Check instructions after the PR, one fence nonce per PR, one warm-up call per diff scope | second and later checks reuse the prefill: 0.6s instead of 3.5s on a 40K-token PR |
+| Compact candidate protocol (comment and severity on the candidate; no second findings array; 2-4 candidates) | ~700 → ~280 output tokens per check |
+| `max_tokens_per_minute: 450000`, synced from `x-ratelimit-api_key-remaining-tokens` | zero 429s back to back, where there had been four 60s stalls |
+| `diff_scope = "source"` for code-behaviour checks | tests are 57% of Spark diff bytes; a 50K-char PR went from ~556K to ~356K check tokens |
+| Regex gates (`checks/diff_gates.py`) for config-docs, error-framework, plan-rules, platform, observability, build-wiring | ~1.9 checks skipped per PR over 30 PRs, no wrong skips against the PRs where reviewers raised those categories |
+| `issue-link` not asked when there is no linked issue | one ~20K-token call per such PR |
+| Input fingerprint per check (prompt + PR text + changed lines of its scoped diff) | a rebase, or a push that touches only files a check does not read, re-records the run without asking |
+
+At ~350-450K tokens for a typical PR and ~800K for one at the prompt cap,
+the 450K/minute budget reviews a typical Spark PR in about a minute, so a
+weekday's reviews fit in roughly two to three hours of gateway time, less
+with re-reviews served from the fingerprint.
+
+Bundling three checks into one call was measured and not adopted: it cut
+tokens 3x but the model answered for only one or two of the three checks,
+and dropped findings a separate check made reliably (the Windows `select`
+one on PR 60873).

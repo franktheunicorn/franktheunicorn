@@ -26,6 +26,7 @@ from franktheunicorn.worker.test_image import resolve_image
 from franktheunicorn.worker.test_workspace import (
     _ensure_ref,
     base_cherry_pick_workspace,
+    paths_at,
     pr_branch_workspace,
 )
 
@@ -258,6 +259,22 @@ class TestRunner:
                 pr.number,
             )
             return None
+
+        # A path from the PR description or template need not exist (or may
+        # be mis-read), and one that doesn't fails the base overlay and so
+        # the whole run. Both runs use the same filtered list, so dropping
+        # it here cannot skew the verdict.
+        present = paths_at(repo_path, pr.head_sha, test_scope)
+        if present is not None and len(present) != len(test_scope):
+            logger.info(
+                "PR #%d: %d identified test path(s) not in the PR head, skipped: %s",
+                pr.number,
+                len(test_scope) - len(present),
+                ", ".join(sorted(set(test_scope) - set(present))[:5]),
+            )
+            test_scope = present
+            if not test_scope and not pr.likely_ai_generated:
+                return None
 
         # The poll loop calls this for every open PR every cycle — skip heads
         # we've already produced a *result* for so unchanged PRs don't burn a

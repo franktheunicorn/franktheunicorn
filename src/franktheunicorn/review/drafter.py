@@ -29,6 +29,7 @@ from franktheunicorn.review.backends.base import (
 from franktheunicorn.review.context_builder import build_context_strings
 from franktheunicorn.review.dedup import (
     deduplicate_findings_with_groups,
+    is_paraphrase,
     merge_source_tags_from_groups,
 )
 from franktheunicorn.review.prior_comments import seen_keys_from_drafts
@@ -293,6 +294,14 @@ def _derive_category(title: str) -> str:
         "config-docs",
         "error-framework",
         "simplification",
+        "performance",
+        "failure-path",
+        "compat",
+        "type-semantics",
+        "plan-rules",
+        "platform",
+        "observability",
+        "build-wiring",
         "architectural",
         "design",
         "naming",
@@ -303,6 +312,10 @@ def _derive_category(title: str) -> str:
     ):
         if cat in lowered:
             return cat
+    # The coverage check's candidate findings are titled with the check's name
+    # ("coverage"), not the category its prompt names.
+    if "coverage" in lowered:
+        return "test-coverage"
     return "other"
 
 
@@ -481,6 +494,8 @@ def create_drafts_from_findings(
                 duplicate = _find_existing_draft(
                     existing_drafts, finding.model_copy(update={"body": plus_one_body})
                 )
+            if duplicate is None:
+                duplicate = _find_paraphrased_draft(existing_drafts, finding)
             if duplicate is not None:
                 logger.debug(
                     "Skipping %s finding '%s' — already filed as draft #%d",
@@ -892,6 +907,31 @@ def _find_existing_draft(existing: list[ReviewDraft], finding: ReviewFinding) ->
             draft.file_path == finding.file_path
             and draft.line_number == finding.line_number
             and draft.comment_body == finding.body
+        ):
+            return draft
+    return None
+
+
+def _find_paraphrased_draft(
+    existing: list[ReviewDraft], finding: ReviewFinding
+) -> ReviewDraft | None:
+    """An already-filed draft making the same point about the same spot, reworded.
+
+    The exact gate above never fires for an LLM source: it rewords every pass,
+    so each Force Run Agents (or re-review on a push) filed another copy — seven
+    of one comment on one Spark PR. This is narrower than
+    ``dedup.is_duplicate_finding``: proximity alone never matches, the bodies
+    must share their point (``dedup.same_point``), and the old draft wins, so
+    whatever the operator already did with it (edited, rejected) stands.
+    """
+    for draft in existing:
+        if is_paraphrase(
+            draft.file_path,
+            draft.line_number,
+            draft.comment_body,
+            finding.file_path,
+            finding.line_number,
+            finding.body,
         ):
             return draft
     return None

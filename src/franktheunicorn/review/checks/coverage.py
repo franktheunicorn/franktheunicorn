@@ -49,6 +49,8 @@ class CoverageCheck(BaseCheck):
     """Evaluates whether a PR's changes have adequate test coverage."""
 
     name = "coverage"
+    candidate_first = True
+    tests_first = True
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         test_exp = ""

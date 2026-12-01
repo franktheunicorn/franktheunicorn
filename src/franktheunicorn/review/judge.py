@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -168,6 +169,23 @@ def _parse_confidence(raw: object) -> float | None:
     return max(0.0, min(1.0, value)) if math.isfinite(value) else None
 
 
+#: A "revised" body that is the judge's verdict about the comment rather than a
+#: comment: "The comment is valid and actionable. The diff shows ...". gemma
+#: writes its reason into "revised" often enough (29 drafts in a week) that
+#: posting the revision as-is would put the judge's notes on the PR.
+_VERDICT_TEXT_RE = re.compile(
+    r"^\s*(the|this)\s+(comment|finding|concern|suggestion|question|point|issue raised)\s+"
+    r"(is|are|raises|highlights|asks|points|correctly|seems|appears|remains)\b"
+    r"|\b(comment|finding) is (valid|actionable|correct|accurate|reasonable)\b",
+    re.I,
+)
+
+
+def is_verdict_text(text: str) -> bool:
+    """Whether *text* reads as a verdict on a comment rather than a comment."""
+    return bool(_VERDICT_TEXT_RE.search(text))
+
+
 def _parse_severity(raw: object) -> str | None:
     """A canonical severity string, or None if *raw* isn't one."""
     if not isinstance(raw, str):
@@ -249,7 +267,7 @@ def _parse_batch_verdicts(raw: str, n: int) -> list[JudgeVerdict] | None:
         if not isinstance(idx, int) or not (0 <= idx < n):
             continue
         revised = _coerce_prose(str(item.get("revised", "") or "")).strip()
-        if _is_nonsense_body(revised):
+        if _is_nonsense_body(revised) or is_verdict_text(revised):
             revised = ""
         verdicts[idx] = JudgeVerdict(
             keep=bool(item.get("keep", True)),
@@ -307,7 +325,7 @@ def _judge_one(
     if not isinstance(blob, dict):
         return JudgeVerdict(keep=True, reason="unparseable per-finding", tier="one")
     revised = _coerce_prose(str(blob.get("revised", "") or "")).strip()
-    if _is_nonsense_body(revised):
+    if _is_nonsense_body(revised) or is_verdict_text(revised):
         revised = ""
     return JudgeVerdict(
         keep=bool(blob.get("keep", True)),

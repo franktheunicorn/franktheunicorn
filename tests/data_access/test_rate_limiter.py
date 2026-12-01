@@ -36,6 +36,31 @@ class TestGitHubRateLimiter:
         )
         assert limiter.is_rate_limited() is True
 
+    def test_an_exhausted_search_budget_does_not_brake_core_calls(
+        self, limiter: GitHubRateLimiter
+    ) -> None:
+        future_reset = str(int(time.time()) + 60)
+        limiter.update_from_headers(
+            httpx.Headers(
+                {
+                    "x-ratelimit-resource": "search",
+                    "x-ratelimit-remaining": "0",
+                    "x-ratelimit-reset": future_reset,
+                }
+            )
+        )
+        assert limiter.is_rate_limited() is False
+        limiter.update_from_headers(
+            httpx.Headers(
+                {
+                    "x-ratelimit-resource": "core",
+                    "x-ratelimit-remaining": "0",
+                    "x-ratelimit-reset": future_reset,
+                }
+            )
+        )
+        assert limiter.is_rate_limited() is True
+
     def test_clears_after_reset_time(self, limiter: GitHubRateLimiter) -> None:
         past_reset = str(int(time.time()) - 10)
         limiter.update_from_headers(

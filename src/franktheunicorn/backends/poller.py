@@ -1487,7 +1487,6 @@ def _run_ci_analysis(
 
     use_llm = project_config.merge_readiness.ci_analysis_llm
     backend_cfg = None
-    diff = ""
     if use_llm:
         from franktheunicorn.config.loader import get_operator_config
         from franktheunicorn.config.model_routing import routed_backend
@@ -1496,19 +1495,21 @@ def _run_ci_analysis(
         backend_cfg = routed_backend(oc, "ci_analysis") or (
             oc.llm_backends[0] if oc.llm_backends else None
         )
+
+    def _diff() -> str:
         # The LLM layer compares a failure against the changed code, so it needs
-        # the diff. The manual worker path fetches it; the poll path must too, or
-        # every prompt says the PR's code is unavailable (best-effort — a failed
-        # fetch just falls back to name/conclusion/history).
-        if backend_cfg is not None:
-            try:
-                diff = client.get_pull_request_diff(
-                    pr_obj.project.owner, pr_obj.project.repo, pr_obj.number
-                )
-            except Exception:
-                diff = ""
+        # the diff — fetched only when a check is actually asked about (a
+        # verdict for the same run is reused). Best-effort: a failed fetch just
+        # falls back to name/conclusion/history.
+        try:
+            return client.get_pull_request_diff(
+                pr_obj.project.owner, pr_obj.project.repo, pr_obj.number
+            )
+        except Exception:
+            return ""
+
     try:
-        analyze_pr_ci(pr_obj, client, backend_config=backend_cfg, use_llm=use_llm, diff=diff)
+        analyze_pr_ci(pr_obj, client, backend_config=backend_cfg, use_llm=use_llm, diff=_diff)
     except Exception:
         logger.debug("CI analysis failed for PR #%d", pr_obj.number, exc_info=True)
 

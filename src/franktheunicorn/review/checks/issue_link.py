@@ -59,6 +59,11 @@ class IssueLinkCheck(BaseCheck):
 
     name = "issue-link"
 
+    def skip_reason(self, pr_context: PRContext, diff: str) -> str:
+        if pr_context.linked_issues_context or pr_context.jira_context:
+            return ""
+        return "no linked GitHub issue or JIRA ticket content to compare the PR against"
+
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         issue_parts: list[str] = []
         if pr_context.linked_issues_context:

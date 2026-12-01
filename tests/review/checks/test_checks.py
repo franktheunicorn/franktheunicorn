@@ -643,18 +643,29 @@ class TestConcurrentChecks:
     def test_calls_overlap_and_results_land_in_config_order(self, db_pr: PullRequest) -> None:
         import threading
 
-        names = ["coverage", "design", "correctness"]
+        names = ["coverage", "design", "correctness", "edge-case", "concurrency"]
         config = ProjectConfig(owner="apache", repo="spark", llm_checks=names)
         op_config = OperatorConfig(llm_backends=[LLMBackendConfig(provider="stub")])
-        # All three must be inside dispatch together to get past the barrier;
-        # run one after another, it times out and every check fails.
-        barrier = threading.Barrier(len(names), timeout=5)
+        # The first check of each diff scope runs first to warm the gateway's
+        # prefix cache (coverage: full diff, design: source only); the other
+        # three must be inside dispatch together to get past the barrier —
+        # run one after another, it times out and they fail.
+        warmups = {"coverage", "design"}
+        barrier = threading.Barrier(len(names) - len(warmups), timeout=5)
+        order: list[str] = []
+        caller = threading.get_ident()
 
         def fake_dispatch(check: BaseCheck, *args: object) -> list[ReviewFinding]:
+            order.append(check.name)
+            # Never on the caller's thread: the pool wrapper closes the
+            # thread's DB connection afterwards.
+            assert threading.get_ident() != caller
+            if check.name in warmups:
+                if check.name == "design":
+                    msg = "gateway fell over"
+                    raise RuntimeError(msg)
+                return []
             barrier.wait()
-            if check.name == "design":
-                msg = "gateway fell over"
-                raise RuntimeError(msg)
             return []
 
         recorded: list[tuple[str, str]] = []
@@ -669,10 +680,13 @@ class TestConcurrentChecks:
             run_enabled_checks(db_pr, "+ x\n", project_config=config, operator_config=op_config)
 
         assert not barrier.broken
+        assert set(order[:2]) == warmups
         assert recorded == [
             ("check:coverage", "ok"),
             ("check:design", "failed"),
             ("check:correctness", "ok"),
+            ("check:edge-case", "ok"),
+            ("check:concurrency", "ok"),
         ]
 
     @pytest.mark.django_db
@@ -713,10 +727,12 @@ class TestConcurrentChecks:
 
 
 class TestGatewaySlots:
-    def test_unlimited_by_default(self) -> None:
+    def test_four_by_default_and_zero_is_unlimited(self) -> None:
         from franktheunicorn.review.backends.openai_backend import gateway_slots
 
-        assert gateway_slots(LLMBackendConfig(provider="openai")) is None
+        assert LLMBackendConfig(provider="openai").max_parallel_requests == 4
+        unlimited = LLMBackendConfig(provider="openai", max_parallel_requests=0)
+        assert gateway_slots(unlimited) is None
 
     def test_tiers_on_one_gateway_share_one_limit(self) -> None:
         from franktheunicorn.review.backends.openai_backend import gateway_slots

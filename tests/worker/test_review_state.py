@@ -65,6 +65,20 @@ class TestRefreshReviewState:
         pr.refresh_from_db()
         assert pr.state == "open"
 
+    def test_a_dropped_connection_is_retried_once(self) -> None:
+        import httpx
+
+        pr = PullRequestFactory()
+        pc = ProjectConfig(owner=pr.project.owner, repo=pr.project.repo)
+        client = MagicMock(spec=ForgeClient)
+        client.get_pull_request.side_effect = [
+            httpx.RemoteProtocolError("Server disconnected without sending a response."),
+            {"state": "open"},
+        ]
+        with patch("franktheunicorn.worker.runner._STATE_RETRY_SECONDS", 0):
+            assert refresh_review_state(pr, pc, client) is None
+        assert client.get_pull_request.call_count == 2
+
     def test_read_failure_defers_review_without_closing_row(self) -> None:
         pr = PullRequestFactory()
         pc = ProjectConfig(owner=pr.project.owner, repo=pr.project.repo)
@@ -187,3 +201,26 @@ def test_stale_object_with_newly_merged_database_row_cannot_be_forced() -> None:
     type(pr).objects.filter(pk=pr.pk).update(merged_at=timezone.now())
     skip = review_skip_reason(pr, pc, _operator(), force=True)
     assert skip is not None and skip.reason == "closed"
+
+
+@pytest.mark.django_db
+def test_an_oversized_diff_skips_changelogs_without_a_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    import httpx
+
+    from franktheunicorn.worker.runner import _fetch_dependency_changelogs_for_cycle
+
+    pr = PullRequestFactory(changed_files=["requirements.txt"])
+    pc = ProjectConfig(owner=pr.project.owner, repo=pr.project.repo)
+    fetcher = MagicMock()
+    request = httpx.Request("GET", "https://api.github.com/repos/o/r/pulls/1")
+    fetcher.fetch.side_effect = httpx.HTTPStatusError(
+        "406", request=request, response=httpx.Response(406, request=request)
+    )
+    with caplog.at_level(logging.INFO, logger="franktheunicorn.worker.runner"):
+        _fetch_dependency_changelogs_for_cycle([pr], {pr.pk: pc}, fetcher, MagicMock())
+    assert "too large" in caplog.text
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]

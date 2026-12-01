@@ -59,6 +59,8 @@ class ConcurrencyCheck(BaseCheck):
     """Evaluates concurrency, memory, and resource-lifetime problems."""
 
     name = "concurrency"
+    candidate_first = True
+    diff_scope = "source"
 
     def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
         system_prompt = _SYSTEM_PROMPT.format(

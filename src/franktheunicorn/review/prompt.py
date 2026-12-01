@@ -254,7 +254,7 @@ def build_user_message(diff: str, ctx: PRContext, nonce: str = "") -> str:
     from the checkout or its own state do not. ``nonce`` is for tests; every
     real call gets a fresh one.
     """
-    nonce = nonce or fresh_nonce()
+    nonce = nonce or ctx.prompt_nonce or fresh_nonce()
     header_parts = [
         f"PR #{ctx.pr_number}: {ctx.pr_title}",
         f"Author: {ctx.pr_author}",

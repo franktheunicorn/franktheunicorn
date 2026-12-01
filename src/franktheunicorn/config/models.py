@@ -933,8 +933,20 @@ class LLMBackendConfig(BaseModel):
     #: tier on the gateway, since tiers inherit both. llm.apache.org enforces
     #: ``max_parallel_requests: 4`` per key and answers the fifth with a 429 —
     #: with concurrent reviews and concurrent checks that is the normal case, so
-    #: the worker waits for a slot instead of spending a retry on it.
-    max_parallel_requests: int = 0
+    #: the worker waits for a slot instead of spending a retry on it. Defaults
+    #: to that same 4: every reviewer runner and every check thread shares
+    #: these slots, and a gateway past its limit answers with a penalty wait
+    #: rather than more throughput.
+    max_parallel_requests: int = 4
+    #: Tokens (prompt + completion) this process may send this gateway per
+    #: rolling minute; 0 is unlimited. Same sharing as max_parallel_requests.
+    #: llm.apache.org's LiteLLM enforces a per-key TPM (500000, reported in
+    #: ``x-litellm-key-tpm-limit``) and counts prompt tokens even when its
+    #: prefix cache serves them; a burst over it is answered 429 with a 60s
+    #: Retry-After, which parks every thread that hit it for a full minute. A
+    #: check pass is ~25 calls over the same 20-40K-token PR, so without pacing
+    #: the second half of every large PR waited out that penalty.
+    max_tokens_per_minute: int = 0
     # Only consulted when ``provider == "claude-code"``: talks to a local
     # Claude Code agent instead of calling the Anthropic API, so no API key
     # is needed (billed via the agent's own logged-in auth). ``transport``
@@ -2739,6 +2751,7 @@ TIER_INHERITED_FIELDS: tuple[str, ...] = (
     "cli_timeout_seconds",
     "reviewer",
     "max_parallel_requests",
+    "max_tokens_per_minute",
 )
 
 
@@ -3747,6 +3760,8 @@ class ProjectConfig(BaseModel):
         known = {
             "api-misuse",
             "backport",
+            "build-wiring",
+            "compat",
             "config-docs",
             "concurrency",
             "correctness",
@@ -3756,9 +3771,14 @@ class ProjectConfig(BaseModel):
             "doc-accuracy",
             "edge-case",
             "error-framework",
+            "failure-path",
             "issue-link",
             "malicious-prompt",
+            "observability",
             "parity",
+            "performance",
+            "plan-rules",
+            "platform",
             "pr-description",
             "red-team",
             "security",
@@ -3766,6 +3786,7 @@ class ProjectConfig(BaseModel):
             "security-disclosure",
             "simplification",
             "test-pinning",
+            "type-semantics",
         }
         for name in v:
             if name not in known:

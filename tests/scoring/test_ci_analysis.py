@@ -221,3 +221,85 @@ class TestAnalyzePrCI:
             )
         assert out["verdicts"]["sql"]["verdict"] == "real-pr"
         assert out["verdicts"]["sql"]["source"] == "llm"
+
+
+@pytest.mark.django_db
+class TestAnalyzePrCIReusesVerdicts:
+    """A refresh is not a CI change: the same red run is not asked about twice."""
+
+    def _pr(self, url: str = "https://github.com/o/r/runs/1") -> Any:
+        project = ProjectFactory(owner="apache", repo="spark")
+        return PullRequestFactory(
+            project=project,
+            head_sha="head1",
+            base_sha="base1",
+            ci_checks=[{**_fail("Build"), "url": url}],
+            ci_checks_sha="head1",
+        )
+
+    def _run(self, pr: Any, *, refresh: bool = False) -> tuple[dict[str, Any], int, int]:
+        from unittest.mock import patch
+
+        from franktheunicorn.config.models import LLMBackendConfig
+
+        calls = {"llm": 0, "diff": 0}
+
+        class _Backend:
+            def metered_call(self, *a: Any, **k: Any) -> str:
+                calls["llm"] += 1
+                return '{"verdict": "flake", "reason": "runner died"}'
+
+        def _diff() -> str:
+            calls["diff"] += 1
+            return "+ code"
+
+        with patch("franktheunicorn.review.backends.get_backend", return_value=_Backend()):
+            out = analyze_pr_ci(
+                pr,
+                _FakeClient([]),
+                backend_config=LLMBackendConfig(provider="openai", model="m"),
+                use_llm=True,
+                diff=_diff,
+                refresh=refresh,
+            )
+        return out, calls["llm"], calls["diff"]
+
+    def test_same_head_and_run_reuses_the_verdict(self) -> None:
+        pr = self._pr()
+        first, llm1, diff1 = self._run(pr)
+        assert (llm1, diff1) == (1, 1)
+        assert first["verdicts"]["Build"]["url"] == "https://github.com/o/r/runs/1"
+        second, llm2, diff2 = self._run(pr)
+        assert (llm2, diff2) == (0, 0)
+        assert second["verdicts"]["Build"]["verdict"] == "flake"
+
+    def test_a_rerun_of_the_check_is_asked_again(self) -> None:
+        pr = self._pr()
+        self._run(pr)
+        pr.ci_checks = [{**_fail("Build"), "url": "https://github.com/o/r/runs/2"}]
+        _out, llm, _diff = self._run(pr)
+        assert llm == 1
+
+    def test_a_new_head_is_asked_again(self) -> None:
+        pr = self._pr()
+        self._run(pr)
+        pr.head_sha = "head2"
+        pr.ci_checks_sha = "head2"
+        _out, llm, _diff = self._run(pr)
+        assert llm == 1
+
+    def test_a_verdict_stored_without_a_run_url_is_asked_once_more(self) -> None:
+        pr = self._pr()
+        pr.ci_analysis = {
+            "sha": "head1",
+            "base_failing": [],
+            "verdicts": {"Build": {"verdict": "flake", "reason": "x", "source": "llm"}},
+        }
+        _out, llm, _diff = self._run(pr)
+        assert llm == 1
+
+    def test_refresh_asks_again(self) -> None:
+        pr = self._pr()
+        self._run(pr)
+        _out, llm, _diff = self._run(pr, refresh=True)
+        assert llm == 1

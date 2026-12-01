@@ -300,6 +300,19 @@ llm_checks:
   - issue-link        # flags PRs missing a SPARK-xxxxx reference
   - api-misuse        # deprecated/complex API calls (needs network; see below)
   - security-disclosure  # title/description naming a security fix before the advisory (ASF policy)
+  - test-pinning      # tests that stay green if the change is reverted (the most common review ask)
+  - simplification    # code the change made redundant; lockstep edits; re-implemented utils
+  - config-docs       # since-version / docs / migration note for configs the PR adds or changes
+  - parity            # classic vs connect, JVM vs Python, Arrow vs non-Arrow kept in step
+  - error-framework   # error conditions registry and typed errors
+  - performance       # new per-row / per-batch / default-on cost
+  - compat            # restart from older checkpoints/state, legacy flags, existing callers
+  - failure-path      # catch scope, cancellation, timeouts, cleanup when something fails
+  - type-semantics    # widening, precision/scale, time zones, inferred types, type flags
+  - plan-rules        # optimizer/analyzer batch order, node traits, phase (fold vs execute)
+  - platform          # Windows/POSIX, runtime versions, inherited process state
+  - observability     # logs at an off-by-default level, metrics that count the wrong thing
+  - build-wiring      # new tests/files/entry points the module map or CI never runs
 
 # api-misuse look-up config.  Only active when "api-misuse" is in llm_checks.
 # Issues requests to Maven Central (and optionally hosted Javadoc).

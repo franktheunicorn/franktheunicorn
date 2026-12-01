@@ -195,6 +195,19 @@ class TestGitHubClient:
         result = client.get_pull_request_diff("org", "repo", 42)
         assert "diff --git" in result
 
+    def test_a_diff_too_large_to_render_comes_from_the_files_listing(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(
+            url="https://api.github.test/repos/org/repo/pulls/42", status_code=406
+        )
+        httpx_mock.add_response(
+            url="https://api.github.test/repos/org/repo/pulls/42/files?per_page=100&page=1",
+            json=[{"filename": "a.py", "status": "modified", "patch": "@@ -1 +1 @@\n-a\n+b"}],
+        )
+        result = client.get_pull_request_diff("org", "repo", 42)
+        assert "diff --git a/a.py b/a.py" in result and "+b" in result
+
     def test_get_commit_diff(self, httpx_mock: HTTPXMock, client: GitHubClient) -> None:
         httpx_mock.add_response(
             url="https://api.github.test/repos/org/repo/commits/abc1234",

@@ -63,3 +63,18 @@ class TestIdentifyTestScope:
         body = "Tests: tests/test_a.py"
         result = identify_test_scope(files, body)
         assert result.count("tests/test_a.py") == 1
+
+
+def test_paths_with_hyphens_and_dots_are_kept_whole() -> None:
+    from franktheunicorn.worker.test_identifier import (
+        identify_tests_from_description,
+        identify_tests_from_template,
+    )
+
+    body = "Ran tests/sync-actor/test_local_ray_boot.py and fhi.app/tests/test_api.py."
+    assert identify_tests_from_description(body) == [
+        "tests/sync-actor/test_local_ray_boot.py",
+        "fhi.app/tests/test_api.py",
+    ]
+    template = "## Test plan\n- [x] tests/sync-actor/test_sqlite_shared_file.py\n"
+    assert identify_tests_from_template(template) == ["tests/sync-actor/test_sqlite_shared_file.py"]

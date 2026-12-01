@@ -402,7 +402,9 @@ class Command(BaseCommand):
 
         if self._docker_mode:
             self._generate_ollama_compose(model)
-            self.stdout.write("  Model will be pulled automatically by Docker Compose.\n")
+            self.stdout.write(
+                "  The model is pulled when you launch with ./scripts/launch.sh --local-inference.\n"
+            )
         else:
             self.stdout.write(f"\n  To download the model, run:\n    ollama pull {model}\n")
             generate = self._ask(
@@ -457,7 +459,7 @@ class Command(BaseCommand):
         self.stdout.write(
             "  Run with Docker:\n"
             "    docker compose -f compose.yaml -f compose.ollama.yaml up\n"
-            "    # or: ./scripts/launch.sh\n"
+            "    # or: ./scripts/launch.sh --local-inference\n"
         )
 
     def _generate_llama_cpp_compose(self, model: str) -> None:
@@ -486,7 +488,7 @@ class Command(BaseCommand):
         self.stdout.write(
             "  Run with Docker:\n"
             "    docker compose -f compose.yaml -f compose.llama-cpp.yaml up\n"
-            "    # or: ./scripts/launch.sh\n"
+            "    # or: ./scripts/launch.sh --local-inference\n"
         )
 
     def _generate_vllm_compose(self, model: str) -> None:
@@ -515,7 +517,7 @@ class Command(BaseCommand):
         self.stdout.write(
             "  Run with Docker:\n"
             "    docker compose -f compose.yaml -f compose.vllm.yaml up\n"
-            "    # or: ./scripts/launch.sh\n"
+            "    # or: ./scripts/launch.sh --local-inference\n"
         )
 
     def _configure_llama_cpp(self, llm_config: dict[str, object]) -> dict[str, object]:

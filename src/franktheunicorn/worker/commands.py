@@ -1064,7 +1064,7 @@ def _analyze_pr_ci(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
             diff = ""
 
     analysis = analyze_pr_ci(
-        pr, client, backend_config=backend, use_llm=backend is not None, diff=diff
+        pr, client, backend_config=backend, use_llm=backend is not None, diff=diff, refresh=True
     )
     pr.save(update_fields=["ci_analysis"])
     refresh_merge_readiness(pr, project_config, operator_config.github_username or "")

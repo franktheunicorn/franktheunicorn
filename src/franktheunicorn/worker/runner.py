@@ -1249,8 +1249,21 @@ def _reviewed_this_head(pr: PullRequest, source: str) -> bool:
     )
 
 
-def record_agent_run(pr: PullRequest, source: str, *, status: str, findings: int = 0) -> None:
+def record_agent_run(
+    pr: PullRequest,
+    source: str,
+    *,
+    status: str,
+    findings: int = 0,
+    candidates: int | None = None,
+    extra: dict[str, object] | None = None,
+) -> None:
     """Note that *source* had a turn on *pr*, whatever came of it.
+
+    ``candidates`` is a candidate-first check's count of problems it
+    considered (review/checks/candidates.py); stored only when given, so
+    ``findings: 0, candidates: 0`` reads as "never engaged" and ``findings: 0,
+    candidates: 4`` as "looked and ruled each out".
 
     Never raises: losing this bookkeeping is worth a log line, not a failed
     review. Written with a targeted ``update`` on the JSON column so it can't
@@ -1276,12 +1289,17 @@ def record_agent_run(pr: PullRequest, source: str, *, status: str, findings: int
                 .first()
             )
             runs = dict(stored or {})
-            runs[source] = {
+            entry: dict[str, object] = {
                 "at": timezone.now().isoformat(),
                 "status": status,
                 "findings": findings,
                 "head_sha": pr.head_sha or "",
             }
+            if candidates is not None:
+                entry["candidates"] = candidates
+            if extra:
+                entry.update(extra)
+            runs[source] = entry
             PullRequestModel.objects.filter(pk=pr.pk).update(agent_runs=runs)
         pr.agent_runs = runs
     except Exception:
@@ -1473,6 +1491,10 @@ def review_skip_reason(
     return None
 
 
+#: Pause before re-reading a PR's state after a dropped connection.
+_STATE_RETRY_SECONDS = 2.0
+
+
 def refresh_review_state(
     pr: PullRequest, pc: ProjectConfig, forge_client: ForgeClient | None
 ) -> ReviewSkip | None:
@@ -1483,10 +1505,21 @@ def refresh_review_state(
     """
     if forge_client is None:
         return ReviewSkip("state-unavailable", "No forge client can confirm that the PR is open.")
-    try:
-        data = forge_client.get_pull_request(pc.owner, pc.repo, pr.number)
-    except Exception as exc:
-        return ReviewSkip("state-unavailable", f"Could not confirm upstream PR state: {exc}")
+    data: object = None
+    for attempt in range(2):
+        try:
+            data = forge_client.get_pull_request(pc.owner, pc.repo, pr.number)
+            break
+        except httpx.TransportError as exc:
+            # A dropped connection ("Server disconnected without sending a
+            # response") is the forge's hiccup, not an answer; one retry keeps
+            # it from costing the PR its review until the next pass.
+            if attempt == 0:
+                time.sleep(_STATE_RETRY_SECONDS)
+                continue
+            return ReviewSkip("state-unavailable", f"Could not confirm upstream PR state: {exc}")
+        except Exception as exc:
+            return ReviewSkip("state-unavailable", f"Could not confirm upstream PR state: {exc}")
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("state"), str)
@@ -1968,10 +2001,17 @@ def process_pr(
                     repo_path=repo_path,
                     forge_client=forge_client,
                     prior_comments=prior_comments,
+                    force=force,
                 )
+                # Zero is logged as plainly as N: "the checks ran and the PR is
+                # clean" must not read like "the checks never ran".
+                _log(f"LLM checks: {len(check_drafts)} finding(s)")
+                logger.info("  PR #%d: %d LLM check findings", pr.number, len(check_drafts))
                 if check_drafts:
-                    _log(f"LLM checks: {len(check_drafts)} finding(s)")
-                    logger.info("  PR #%d: %d LLM check findings", pr.number, len(check_drafts))
+                    # The run's drafts are the review's and the checks': a
+                    # force-run that reported only the first said "Generated
+                    # 0 finding(s)" over nine new check drafts.
+                    drafts = [*drafts, *check_drafts]
             except Exception:
                 logger.exception("Error in LLM checks for PR #%d", pr.number)
 
@@ -4551,6 +4591,17 @@ def _fetch_dependency_changelogs_for_cycle(
             try:
                 diff = diff_fetcher.fetch(pc.owner, pc.repo, pr.number)
                 detect_and_fetch_changelogs(pr, diff, http_client, rate_limiter=rate_limiter)  # type: ignore[arg-type]
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 406:
+                    logger.exception("Error fetching dependency changelogs for PR #%d", pr.number)
+                    continue
+                # GitHub's diff endpoint answers 406 for a diff over its size
+                # limit (Spark PR 58302: 31K added lines). Not an error, and a
+                # traceback every cycle for it buried the real ones.
+                logger.info(
+                    "PR #%d: diff too large for GitHub to serve; dependency changelogs skipped.",
+                    pr.number,
+                )
             except Exception:
                 logger.exception(
                     "Error fetching dependency changelogs for PR #%d",
