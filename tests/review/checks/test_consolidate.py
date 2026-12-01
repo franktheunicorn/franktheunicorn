@@ -56,7 +56,17 @@ def test_the_main_review_already_said_it() -> None:
 
 
 def test_cap_keeps_the_most_severe() -> None:
-    findings = [_f(f"Distinct `thing{i}Value` problem number {i}.", line=i * 100) for i in range(8)]
+    bodies = [
+        "`estimatedBytes` overflows past Long.MaxValue and bypasses the guard.",
+        "A close racing `next()` leaves the reader holding a released buffer.",
+        "The executor directory leaks when `createDirs` throws halfway.",
+        "Rows come back reordered once the subquery is pushed under LIMIT.",
+        "Timestamps parsed without a zone shift by the session offset.",
+        "Non-UTF8 file names are rejected by `isStandaloneAppDir`.",
+        "Negative zero groups separately from positive zero in the sketch.",
+        "Retrying the fetch re-registers the shuffle output twice.",
+    ]
+    findings = [_f(b, line=i * 100) for i, b in enumerate(bodies)]
     findings.append(_f("`criticalPath` loses data on retry.", line=5000, severity="critical"))
     (kept,) = consolidate([("correctness", findings)])
     assert len(kept) == MAX_CHECK_FINDINGS
@@ -88,3 +98,35 @@ def test_verdict_text_is_not_a_comment() -> None:
     assert is_verdict_text("The comment is valid and actionable. The diff shows that X.")
     assert is_verdict_text("This concern is valid; the diff shows the guard is missing.")
     assert not is_verdict_text("The `canPush` guard misses scalar subqueries.")
+
+
+def test_a_test_check_praising_a_test_is_dropped() -> None:
+    from franktheunicorn.review.checks.consolidate import is_praise
+
+    assert is_praise(
+        "test-pinning",
+        "The `repeated queries do not re-traverse the graph` test specifically asserts "
+        "that `dfsCalls` remains constant, pinning the memoization behaviour.",
+    )
+    assert is_praise(
+        "test-pinning",
+        "The `diamond graph` test covers this by asserting the returned sets.",
+    )
+    assert not is_praise(
+        "test-pinning",
+        "The assertion only verifies that Catalyst is preferred; it would not catch a regression.",
+    )
+    assert not is_praise("correctness", "The `diamond graph` test covers this.")
+
+
+def test_a_check_repeating_itself_at_other_sites_is_one_finding() -> None:
+    bodies = [
+        "We should use a registered error condition instead of raising "
+        "`UnsupportedOperationException` with an inline message here.",
+        "This error path should use a registered error condition rather than a raw "
+        "exception with an inline message.",
+        "Let's use a registered error condition here instead of a raw exception.",
+    ]
+    findings = [_f(b, line=100 * i) for i, b in enumerate(bodies)]
+    (kept,) = consolidate([("error-framework", findings)])
+    assert len(kept) == 1

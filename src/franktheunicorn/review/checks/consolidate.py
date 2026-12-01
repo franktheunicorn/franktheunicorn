@@ -25,7 +25,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from franktheunicorn.review.backends.base import ReviewFinding
+from franktheunicorn.review.backends.base import ReviewFinding, _is_affirmation_body
 from franktheunicorn.review.dedup import same_point
 
 logger = logging.getLogger(__name__)
@@ -80,6 +80,37 @@ _HEDGE_RE = re.compile(
 )
 
 
+#: A test check describing a test that already does its job: "The X test
+#: covers this by asserting ...", "... asserts `dfsCalls` stays constant,
+#: pinning the memoization". The general praise filter misses these because
+#: they say what *would* go wrong ("would fail if the cached values were wrong").
+_TEST_AFFIRMATION_RE = re.compile(
+    r"\b(covers? (this|that|it)|is covered by|already (covers|tests|asserts|pins|checks)"
+    r"|(specifically |explicitly |directly )?(asserts|verifies|pins)\b.*\b(which|so it) would"
+    r"|would (fail|catch (it|this|that|a regression))\b"
+    r"|pinning the)",
+    re.I,
+)
+#: ... unless it also doubts the test.
+_TEST_DOUBT_RE = re.compile(
+    r"\?|\b(but|however|only|not|n't|never|missing|without|instead|unless|weak|loose)\b",
+    re.I,
+)
+_TEST_CHECKS = frozenset({"test-pinning", "coverage"})
+
+
+def is_praise(check_name: str, body: str) -> bool:
+    """A finding that only confirms the change (or its test) is right."""
+    if _is_affirmation_body(body):
+        return True
+    prose = re.sub(r"`[^`]*`", "", body)  # a test named "... do not ..." is not doubt
+    return (
+        check_name in _TEST_CHECKS
+        and bool(_TEST_AFFIRMATION_RE.search(prose))
+        and not _TEST_DOUBT_RE.search(prose)
+    )
+
+
 @dataclass
 class _Kept:
     file_path: str
@@ -117,7 +148,7 @@ def consolidate(
     off, hedged = 0, 0
     for gi, (name, findings) in enumerate(groups):
         for order, f in enumerate(findings):
-            if off_topic(name, f):
+            if off_topic(name, f) or is_praise(name, f.body):
                 off += 1
                 continue
             if is_hedge(f.body) and _SEVERITY_RANK.get(f.severity, 1) > _SEVERITY_RANK["nit"]:
@@ -136,7 +167,11 @@ def consolidate(
     for gi, _order, f in candidates:
         path, line = f.file_path or "", f.line_number or 0
         here = [k for k in kept if _same_spot(k, path, line)]
-        if any(same_point(k.body, f.body) for k in here):
+        # Anywhere in the PR, a check repeating its own point is one finding:
+        # "use a registered error condition" at each of three throw sites.
+        if any(same_point(k.body, f.body) for k in here) or any(
+            same_point(prev.body, f.body) for prev in out[gi]
+        ):
             duplicate += 1
             continue
         if path and sum(k.from_check for k in here) >= MAX_PER_REGION:
@@ -150,7 +185,7 @@ def consolidate(
         total += 1
     if off or hedged or duplicate or crowded or capped:
         logger.debug(
-            "PR #%d: check findings kept %d; dropped %d off-topic, %d repeating a kept "
+            "PR #%d: check findings kept %d; dropped %d off-topic or praise, %d repeating a kept "
             "point, %d over the per-spot limit, %d over the cap; %d hedges made nits.",
             pr_number,
             total,
@@ -169,5 +204,6 @@ __all__ = [
     "TOPICS",
     "consolidate",
     "is_hedge",
+    "is_praise",
     "off_topic",
 ]
