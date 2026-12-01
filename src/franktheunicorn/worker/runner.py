@@ -1991,6 +1991,10 @@ def process_pr(
                 if check_drafts:
                     _log(f"LLM checks: {len(check_drafts)} finding(s)")
                     logger.info("  PR #%d: %d LLM check findings", pr.number, len(check_drafts))
+                    # The run's drafts are the review's and the checks': a
+                    # force-run that reported only the first said "Generated
+                    # 0 finding(s)" over nine new check drafts.
+                    drafts = [*drafts, *check_drafts]
             except Exception:
                 logger.exception("Error in LLM checks for PR #%d", pr.number)
 

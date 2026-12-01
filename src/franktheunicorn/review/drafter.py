@@ -311,6 +311,10 @@ def _derive_category(title: str) -> str:
     ):
         if cat in lowered:
             return cat
+    # The coverage check's candidate findings are titled with the check's name
+    # ("coverage"), not the category its prompt names.
+    if "coverage" in lowered:
+        return "test-coverage"
     return "other"
 
 

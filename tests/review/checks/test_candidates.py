@@ -716,3 +716,13 @@ class TestInputReuse:
         PullRequest.objects.filter(pk=db_pr.pk).update(agent_runs=runs)
         db_pr.refresh_from_db()
         assert self._run(db_pr, self.BASE) == ["correctness"]
+
+
+def test_every_candidate_first_check_has_a_category() -> None:
+    """A candidate finding is titled with its check's name; that name must map back."""
+    from franktheunicorn.review.checks import _get_registry
+
+    for name, cls in _get_registry().items():
+        if cls.candidate_first:
+            assert _derive_category(name) != "other", name
+    assert _derive_category("coverage") == "test-coverage"
