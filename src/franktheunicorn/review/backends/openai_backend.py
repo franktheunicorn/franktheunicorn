@@ -249,6 +249,11 @@ def known_context_limit(config: LLMBackendConfig) -> int | None:
         return _context_limits.get((config.base_url or "", config.model or ""))
 
 
+#: Waits between resends of one call while the gateway answers 5xx or cannot
+#: be reached: about 2.75 minutes in all, after the SDK's own quick retries.
+_OUTAGE_WAITS: tuple[int, ...] = (15, 30, 60, 60)
+
+
 def estimate_tokens(system_prompt: str, user_message: str) -> int:
     return int((len(system_prompt) + len(user_message)) / _CHARS_PER_TOKEN) + _OUTPUT_RESERVE
 
@@ -273,6 +278,10 @@ class OpenAIBackend(BaseLLMBackend):
     def __init__(self, config: LLMBackendConfig) -> None:
         super().__init__(config)
         self._load_fallback_state()
+
+    @staticmethod
+    def _sleep(seconds: float) -> None:
+        time.sleep(seconds)
 
     def _load_fallback_state(self) -> None:
         """Load persisted compatibility flags from DB into instance attributes."""
@@ -398,12 +407,31 @@ class OpenAIBackend(BaseLLMBackend):
                     len(shorter),
                 )
                 user_message = shorter
+
+        def _create_through_outages() -> ChatCompletion:
+            # The SDK's own retries span a few seconds; a gateway restart or a
+            # proxy 503 lasts minutes (two, on 2026-12-01, which failed every
+            # check of every PR in flight). Same request, same call id.
+            for wait in _OUTAGE_WAITS:
+                try:
+                    return _create()
+                except (openai.InternalServerError, openai.APIConnectionError) as exc:
+                    logger.info(
+                        "LLM call %s to %s: %s; retrying in %ds.",
+                        call_id,
+                        self._model,
+                        type(exc).__name__,
+                        wait,
+                    )
+                    self._sleep(wait)
+            return _create()
+
         last_exc: openai.BadRequestError | None = None
         trims = 0
         for attempt in range(4):
             compat_attempt = attempt
             try:
-                response = _create()
+                response = _create_through_outages()
                 break
             except openai.APIError as exc:
                 if not isinstance(exc, openai.BadRequestError):

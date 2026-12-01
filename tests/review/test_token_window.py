@@ -282,3 +282,46 @@ def test_a_learned_window_trims_before_sending() -> None:
     finally:
         _context_limits.pop(("https://learn/v1", "learned"), None)
     assert len(sizes) == 1 and sizes[0] < 500_000
+
+
+def test_a_gateway_outage_is_waited_out_with_the_same_call_id() -> None:
+    import httpx
+    import openai
+
+    from franktheunicorn.review.backends.openai_backend import OpenAIBackend
+
+    ids: list[str] = []
+    ok = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "{}"}}
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ids.append(request.headers["x-litellm-call-id"])
+        if len(ids) <= 4:  # first call and the SDK's retries: the proxy's 503 page
+            return httpx.Response(503, text="<!DOCTYPE HTML><title>503</title>")
+        return httpx.Response(200, json=ok)
+
+    real = openai.OpenAI
+
+    def client(**kwargs: object) -> openai.OpenAI:
+        return real(
+            **kwargs,  # type: ignore[arg-type]
+            http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+            max_retries=0,
+        )
+
+    slept: list[float] = []
+    backend = OpenAIBackend(LLMBackendConfig(provider="openai", model="m", base_url="https://o/v1"))
+    with (
+        patch("openai.OpenAI", side_effect=client),
+        patch.object(OpenAIBackend, "_sleep", side_effect=slept.append),
+    ):
+        backend._call_api("system", "user", "key")
+    assert len(set(ids)) == 1
+    assert slept == [15, 30, 60, 60]
