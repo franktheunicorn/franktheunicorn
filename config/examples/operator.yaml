@@ -107,11 +107,22 @@ poll_interval_seconds: 300
 # PRs, the ones you reviewed, and the ones you're mentioned, assigned or
 # requested on (default 10; it also runs at the start of every cycle). Only
 # the PRs that changed since their last refresh are re-fetched.
+#
+# agent_concurrency gives the agent-CLI reviewers (agent_cli_reviewers below)
+# threads of their own (default 0: they run inside each PR's review, holding a
+# review runner for the minutes a coding agent takes). With N > 0 the review
+# runners, the backfill and Force Run Agents do the LLM side only, and N agent
+# threads (checkout lanes agent-0..) each take the next open PR that still
+# owes an agent review — your own first, then the most recently updated — and
+# run just those reviewers on it. A PR a gate turns away (settling, conflicted,
+# wip) waits agent_retry_minutes or a push before it is looked at again.
 # worker_pool:
 #   concurrency: 3
 #   review_concurrency: 10
 #   refresh_concurrency: 4
 #   operator_scan_minutes: 10
+#   agent_concurrency: 0
+#   agent_retry_minutes: 30
 
 # --- Watching for change ---
 # A thread beside the poll cycle that, every interval_seconds, asks each
@@ -494,7 +505,23 @@ digest_enabled: false
 #   - name: "pi"
 #     prompt_mode: "flag"
 #     prompt_arg: "-p"
-#     # readonly_args: ["--tools", "read,grep,find,ls"] is seeded
+#     # readonly_args: ["--tools", "read,grep,find,ls", "--no-context-files"]
+#     # is seeded
+#
+# pi on OpenAI-compatible gateways, one reviewer per gateway. pi reads its
+# providers from $PI_CODING_AGENT_DIR/models.json, so a config directory of
+# frank's own keeps these out of your personal ~/.pi/agent; copy
+# config/examples/pi-agent/models.json into it. The keys are read from the
+# environment by name ("$LLMAO_KEY"), so the worker needs them set. `env` in
+# the command still counts as the pi binary for its seeded flags.
+#   - name: "pi-asf"
+#     command: "env PI_CODING_AGENT_DIR=/path/to/franktheunicorn/config/active/pi-agent PI_OFFLINE=1 pi"
+#     enabled: true
+#     model: "asf/gemma4-26b"
+#   - name: "pi-luna"
+#     command: "env PI_CODING_AGENT_DIR=/path/to/franktheunicorn/config/active/pi-agent PI_OFFLINE=1 pi"
+#     enabled: true
+#     model: "luna/deepseek-4.1-flash"
 #   - name: "cursor-agent"           # the binary is cursor-agent, not cursor
 #     enabled: false                # fallback-only; Codex names it above
 #     prompt_mode: "flag"

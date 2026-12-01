@@ -506,7 +506,15 @@ CODEX_READONLY_ARGS: tuple[str, ...] = ("-s", "read-only", "--ignore-user-config
 #: extensions may be what supplies their model provider, and the checkout's
 #: ``.pi/`` (extensions *and* packages, which ``--no-extensions`` would not
 #: stop) is kept away by the agent guard instead.
-PI_READONLY_ARGS: tuple[str, ...] = ("--tools", "read,grep,find,ls")
+#:
+#: ``--no-context-files``: pi reads ``AGENTS.md``/``CLAUDE.md`` from the working
+#: directory *and every parent* into its system prompt. The checkout's copy is
+#: the PR author's text (a prompt the guard doesn't move, since it is a tracked
+#: file the review may need to read as code), and a clone under frank's own data
+#: directory also picked up frank's 40K-token CLAUDE.md — measured 2026-12-01, a
+#: one-line question on LunaRoute ran past five minutes with it and answered in
+#: seconds without. The agent can still ``read`` either file as a file.
+PI_READONLY_ARGS: tuple[str, ...] = ("--tools", "read,grep,find,ls", "--no-context-files")
 
 #: Cortex Code (``cortex exec``, "coco") with exactly Read, Grep and Glob, no MCP
 #: servers and no saved history. ``--allowed`` is variadic and swallows the
@@ -2835,6 +2843,22 @@ class WorkerPoolConfig(BaseModel):
     #: secondary-rate-limit comfort zone: the review runners make forge calls too.
     #: 1 restores the old serial refresh.
     refresh_concurrency: int = 4
+
+    #: Threads that run the agent-CLI reviewers (``agent_cli_reviewers``), apart
+    #: from the review runners. 0, the default, runs them inside each PR's review
+    #: as before. A coding agent in a checkout takes minutes per PR where the LLM
+    #: review takes seconds, so inline they held a review runner — and the cycle
+    #: behind it — for the whole run. With N > 0 the cycle, the backfill and Force
+    #: Run Agents do the LLM side only and leave the agent reviewers owed; N agent
+    #: threads (checkout lanes ``agent-0``..) each take the next open PR that still
+    #: owes an agent review — the operator's own first, then most recently
+    #: updated — and run only those reviewers on it. A PR the gates turn away
+    #: (settling, conflicted, wip, policy) is not asked about again for
+    #: ``agent_retry_minutes`` unless its head moves.
+    agent_concurrency: int = 0
+
+    #: See ``agent_concurrency``.
+    agent_retry_minutes: int = 30
 
     #: How often, in minutes, a running cycle re-searches for the operator's own
     #: PRs, the ones they reviewed, and the ones they're mentioned/assigned/
