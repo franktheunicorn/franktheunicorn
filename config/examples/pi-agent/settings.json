@@ -1,0 +1,12 @@
+{
+  "retry": {
+    "enabled": true,
+    "maxRetries": 6,
+    "baseDelayMs": 5000,
+    "maxAgentDelayMs": 60000,
+    "provider": {
+      "maxRetries": 4,
+      "maxRetryDelayMs": 60000
+    }
+  }
+}

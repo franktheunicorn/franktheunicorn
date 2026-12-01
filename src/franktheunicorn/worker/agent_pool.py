@@ -180,6 +180,7 @@ class AgentPool:
 
     def review(self, pr: PullRequest, pc: ProjectConfig) -> None:
         """Run the agent-CLI reviewers *pr* owes, then release it."""
+        from franktheunicorn.core.models import ReviewDraft
         from franktheunicorn.review.backends.preflight import disabled_at_boot
         from franktheunicorn.worker.commands import _resolve_repo_path
         from franktheunicorn.worker.runner import missing_review_sources, process_pr
@@ -189,7 +190,10 @@ class AgentPool:
         try:
             decisions: Counter[str] = Counter()
             started = time.monotonic()
-            drafts = process_pr(
+            # Counted off the table: process_pr returns the LLM review's drafts,
+            # and an agents-only pass files its drafts inside the agent turns.
+            drafts_before = ReviewDraft.objects.filter(pull_request=pr).count()
+            process_pr(
                 pr,
                 pc,
                 oc,
@@ -209,7 +213,7 @@ class AgentPool:
                 pc.full_name,
                 pr.number,
                 time.monotonic() - started,
-                len(drafts),
+                ReviewDraft.objects.filter(pull_request=pr).count() - drafts_before,
                 outcome,
                 f"; still owed: {', '.join(sorted(owed))}" if still_owed else "",
             )

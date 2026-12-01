@@ -276,6 +276,33 @@ class AgentCLIUsageLimitError(AgentCLIRunError):
     """The account behind the CLI is out of usage, so every reviewer on it is."""
 
 
+class AgentCLIRateLimitError(AgentCLIRunError):
+    """The model gateway turned the CLI away for now (a 429): try this PR again later.
+
+    Not a usage limit: nothing about the account is exhausted, so the command is
+    not paused. Seen 2026-12-01 from pi on llm.apache.org, whose key allows four
+    requests in flight and 429s the fifth ("Limit type: max_parallel_requests")
+    while frank's own review calls held the other four.
+    """
+
+
+#: Markers of a gateway saying "not now" on a run that produced no review.
+_RATE_LIMIT_MARKERS = ("rate limit exceeded", "too many requests", "429:", "429 ", "ratelimit")
+
+
+def looks_rate_limited(result: ExecResult) -> bool:
+    """Whether a run that produced no review was turned away by a rate limit."""
+    from franktheunicorn.review.tool_executor import agent_stderr
+
+    stdout = (result.stdout or "").strip()
+    if result.ok and stdout:
+        return False
+    if any(b.file_path for b in parse_prompt_only_output(stdout)):
+        return False
+    text = f"{agent_stderr(result.stderr)} {stdout[:300]}".lower()
+    return any(m in text for m in _RATE_LIMIT_MARKERS)
+
+
 #: cursor-agent exits 1 with "ActionRequiredError: You've reached your monthly
 #: usage limit ..." on stderr, once per reviewer per PR, forever.
 _USAGE_LIMIT_MARKERS = ("usage limit", "spend limit")
@@ -537,6 +564,14 @@ def run_agent_cli_review(
         raise AgentCLIRunError(f"{cmd[0]} returned nothing after {elapsed:.0f}s")
     if note_usage_limit(config, result):
         raise AgentCLIUsageLimitError(f"{cmd[0]} is out of usage")
+    if looks_rate_limited(result):
+        logger.warning(
+            "%s was rate-limited by its model gateway; the PR stays owed and is tried "
+            "again later: %s",
+            config.name,
+            agent_stderr(result.stderr)[:300] or (result.stdout or "")[:300],
+        )
+        raise AgentCLIRateLimitError(f"{cmd[0]} was rate-limited")
     if not result.ok:
         from franktheunicorn.review.tool_executor import (
             looks_like_workspace_trust_refusal,
