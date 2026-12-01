@@ -7122,3 +7122,14 @@ def hardening_idea_confirm(request: HttpRequest, idea_id: int) -> HttpResponse:
     else:
         messages.info(request, "A re-check for this idea is already queued or running.")
     return redirect("dashboard:hardening_idea_detail", idea_id=idea_id)
+
+
+def health(request: HttpRequest) -> HttpResponse:
+    """Liveness probe: 200 with no database query and no template.
+
+    The container healthcheck used to fetch ``/``, the full index view — on a
+    Spark-sized install a page of PR rows and queue counts every five seconds,
+    and a slow or locked database read failed the probe and restarted a web
+    process that was fine. Readiness (k8s) still uses ``/``.
+    """
+    return HttpResponse("ok", content_type="text/plain")
