@@ -23,7 +23,9 @@ from franktheunicorn.review.tool_executor import (
     LocalExecutor,
     RemoteSSHExecutor,
     _git_verbosity_flag,
+    final_agent_text,
     make_executor,
+    run_agent,
 )
 
 # ---------------------------------------------------------------------------
@@ -2509,3 +2511,79 @@ class TestLocalChildrenAtShutdown:
             _run_local(guard_agent_argv(["sleep", "60"]), str(repo), 120, None)
 
         assert _snapshot(repo) == before
+
+
+# ---------------------------------------------------------------------------
+# final_agent_text — cursor-agent stream-json
+# ---------------------------------------------------------------------------
+
+
+def _stream(*events: dict[str, Any]) -> str:
+    return "\n".join(json.dumps(e) for e in events) + "\n"
+
+
+def _said(text: str) -> dict[str, Any]:
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+
+
+#: The shape of a real ``cursor-agent --output-format stream-json`` run (2026-12-03):
+#: narration, a file read, then the answer. Text output printed "STARTDONE.".
+_TRANSCRIPT = _stream(
+    {"type": "system", "subtype": "init", "model": "Auto"},
+    {"type": "user", "message": {"content": [{"type": "text", "text": "the prompt"}]}},
+    _said("> Auto routed to Claude Sonnet 5.5\n\nSTART"),
+    {"type": "tool_call", "subtype": "started", "call_id": "1"},
+    {"type": "tool_call", "subtype": "completed", "call_id": "1"},
+    _said("DONE."),
+    {"type": "result", "subtype": "success", "result": "STARTDONE."},
+)
+
+
+class TestFinalAgentText:
+    def test_each_message_is_its_own_paragraph(self) -> None:
+        """Text output printed "STARTDONE."; the routing banner is not the answer."""
+        assert final_agent_text(_TRANSCRIPT) == "START\n\nDONE."
+
+    def test_findings_before_a_last_tool_call_survive(self) -> None:
+        block = "m.py:4 - [Critical] correctness: Loop skips the first element\n\nbody"
+        out = _stream(
+            {"type": "system", "subtype": "init"},
+            _said(f"> Auto routed to X\n\n{block}"),
+            {"type": "tool_call", "subtype": "completed"},
+            _said("Review completed"),
+        )
+        assert final_agent_text(out) == f"{block}\n\nReview completed"
+
+    def test_a_line_that_is_not_an_event_is_skipped(self) -> None:
+        assert final_agent_text(_TRANSCRIPT + '{"type": "assist') == "START\n\nDONE."
+
+    def test_a_failed_run_says_so(self) -> None:
+        out = _stream(
+            {"type": "system", "subtype": "init"},
+            _said("partial"),
+            {"type": "result", "subtype": "error", "is_error": True, "result": "usage limit"},
+        )
+        assert final_agent_text(out) == "partial\n\nusage limit"
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            "Review completed\n",
+            "",
+            "> Auto routed to X\n\nnot a stream",
+            '{"type": "finding", "file": "a.py"}\n',  # a text-mode answer that is JSON
+        ],
+    )
+    def test_anything_else_passes_through(self, stdout: str) -> None:
+        assert final_agent_text(stdout) == stdout
+
+    def test_run_agent_guards_and_cuts(self) -> None:
+        class _Recorder:
+            def run(self, cmd: list[str], cwd: str, timeout: int = 0, stdin: str | None = None):
+                self.cmd = cmd
+                return ExecResult(0, _TRANSCRIPT, "")
+
+        executor = _Recorder()
+        result = run_agent(executor, ["cursor-agent", "-p", "x"], cwd=".", timeout=5)  # type: ignore[arg-type]
+        assert result is not None and result.stdout == "START\n\nDONE."
+        assert executor.cmd[:2] == ["sh", "-c"] and executor.cmd[-3:] == ["cursor-agent", "-p", "x"]

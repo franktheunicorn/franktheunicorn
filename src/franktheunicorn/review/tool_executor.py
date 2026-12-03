@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import json
 import logging
 import os
 import re
@@ -450,6 +451,68 @@ def guard_agent_argv(argv: list[str], stdin: bool = False) -> list[str]:
     the remote the shell's stdin is the delivery stream.
     """
     return ["sh", "-c", _guard_script(stdin=stdin), _GUARD_NAME, *argv]
+
+
+def run_agent(
+    executor: ToolExecutor,
+    argv: list[str],
+    *,
+    cwd: str,
+    timeout: int,
+    stdin: str | None = None,
+) -> ExecResult | None:
+    """Run a coding-agent CLI under the guard, its stdout cut to the final answer."""
+    result = executor.run(
+        guard_agent_argv(argv, stdin=stdin is not None), cwd=cwd, timeout=timeout, stdin=stdin
+    )
+    if result is not None:
+        result.stdout = final_agent_text(result.stdout)
+    return result
+
+
+#: cursor-agent's Auto model opens its first message with this, flush against the
+#: answer; in front of a finding block the parser read that block as prose.
+_AUTO_ROUTED_BANNER = re.compile(r"\A\s*> Auto routed to [^\n]*\n+")
+
+
+def _stream_event(line: str) -> dict[str, object] | None:
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) else None
+
+
+def final_agent_text(stdout: str) -> str:
+    """The assistant's messages from a cursor-agent stream-json transcript, one
+    paragraph each; any other output as is.
+
+    Recognised by its opening ``system``/``init`` event, so a text-mode agent whose
+    answer is itself JSON passes through. A failed run's ``result`` is appended so
+    the usage- and rate-limit checks still see it.
+    """
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    first = _stream_event(lines[0]) if lines else None
+    if first is None or (first.get("type"), first.get("subtype")) != ("system", "init"):
+        return stdout
+    said: list[str] = []
+    error = ""
+    # A line that is not an event (a stray warning, a write cut off by a kill) is skipped.
+    for event in filter(None, map(_stream_event, lines)):
+        match event.get("type"):
+            case "assistant":
+                message = event.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                text = "".join(
+                    str(part.get("text") or "")
+                    for part in (content if isinstance(content, list) else [])
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+                if text.strip():
+                    said.append(_AUTO_ROUTED_BANNER.sub("", text, count=1) if not said else text)
+            case "result" if event.get("is_error"):
+                error = str(event.get("result") or "")
+    return "\n\n".join([*said, error] if error else said)
 
 
 def unwrap_guarded(argv: list[str]) -> list[str]:

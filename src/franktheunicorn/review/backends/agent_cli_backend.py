@@ -210,6 +210,7 @@ class AgentCLIBackend(BaseLLMBackend):
 
         from franktheunicorn.review.tool_executor import (
             auth_failure_advice,
+            final_agent_text,
             looks_like_auth_failure,
             looks_like_workspace_trust_refusal,
             make_executor,
@@ -244,6 +245,8 @@ class AgentCLIBackend(BaseLLMBackend):
             else reviewer.timeout_seconds
         )
         result = executor.run(argv, cwd=cwd, timeout=timeout)
+        if result is not None:
+            result.stdout = final_agent_text(result.stdout)
 
         if result is None:
             logger.error(

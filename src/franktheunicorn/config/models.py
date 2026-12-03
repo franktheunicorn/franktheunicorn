@@ -380,6 +380,9 @@ class AgentCLIReviewerConfig(BaseModel):
     #: startup. The security verifier and the ``agent-cli`` LLM backend borrow a
     #: reviewer entry through ``build_invocation``, so they inherit the flags too.
     readonly_args: list[str] = Field(default_factory=list)
+    #: Flags that pick the output format frank reads. Seeded for cursor-agent
+    #: (``CURSOR_OUTPUT_ARGS``); ``tool_executor.final_agent_text`` reads it.
+    output_args: list[str] = Field(default_factory=list)
     #: A headless agent reviewing a real diff reads files, greps, and thinks; five
     #: minutes was optimistic and the symptom was indistinguishable from a broken
     #: ssh_command, because a timeout and an unreachable host both come back as
@@ -443,7 +446,11 @@ class AgentCLIReviewerConfig(BaseModel):
         readonly = (
             [] if _contains_run(self.extra_args, self.readonly_args) else list(self.readonly_args)
         )
-        fixed = [*self.trust_args, *readonly, *self.extra_args]
+        # An operator who picks their own format (--output-format) gets it, alone.
+        output = self.output_args
+        if output and output[0] in self.extra_args:
+            output = []
+        fixed = [*self.trust_args, *readonly, *output, *self.extra_args]
         if self.prompt_mode == "subcommand":
             return [self.prompt_arg, *model_part, *fixed, prompt]
         return [*model_part, *fixed, self.prompt_arg, prompt]
@@ -482,6 +489,10 @@ CLAUDE_READONLY_ARGS: tuple[str, ...] = (
 #: having "access to all tools, including write and shell". It was in the seed's
 #: ``extra_args``, where an operator's ``extra_args`` override replaced it.
 CURSOR_READONLY_ARGS: tuple[str, ...] = ("--mode", "ask")
+
+#: cursor-agent's text output glues assistant messages together ("START"+"DONE." prints
+#: "STARTDONE."); the event stream keeps them apart for ``final_agent_text``.
+CURSOR_OUTPUT_ARGS: tuple[str, ...] = ("--output-format", "stream-json")
 
 #: ``codex exec`` in its read-only sandbox, without the operator's
 #: ``$CODEX_HOME/config.toml``. The config file is where codex's MCP servers
@@ -589,6 +600,7 @@ def _default_agent_cli_reviewers() -> list[AgentCLIReviewerConfig]:
             prompt_arg="-p",
             trust_args=["--trust"],
             readonly_args=list(CURSOR_READONLY_ARGS),
+            output_args=list(CURSOR_OUTPUT_ARGS),
         ),
         # Cortex Code ("coco"). Off, not auto: it is a paid reviewer on every PR, and
         # the reason to name it is usually as somebody's ``fallback`` or a

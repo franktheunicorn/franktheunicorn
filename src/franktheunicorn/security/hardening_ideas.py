@@ -364,8 +364,8 @@ def mine_report(report: SecurityReport, operator_config: OperatorConfig) -> Mine
 
     from franktheunicorn.review.tool_executor import (
         agent_stderr,
-        guard_agent_argv,
         guard_refusal,
+        run_agent,
     )
 
     commit = _checkout(executor, cwd, branch, fresh=config.fresh_worktree)
@@ -380,7 +380,7 @@ def mine_report(report: SecurityReport, operator_config: OperatorConfig) -> Mine
 
     started = time.monotonic()
     run.agent = reviewer.name
-    result = executor.run(guard_agent_argv(argv), cwd=cwd, timeout=config.timeout_seconds)
+    result = run_agent(executor, argv, cwd=cwd, timeout=config.timeout_seconds)
     run.duration_seconds = time.monotonic() - started
 
     # Agent/infra failures leave the report unstamped so the next press retries.
@@ -469,7 +469,7 @@ def confirm_idea(idea: HardeningIdea, operator_config: OperatorConfig) -> str:
     if not commit:
         return f"could not check out origin/{branch}"
 
-    from franktheunicorn.review.tool_executor import guard_agent_argv
+    from franktheunicorn.review.tool_executor import run_agent
 
     prompt = CONFIRM_TEMPLATE.format(
         project=project.full_name,
@@ -479,7 +479,7 @@ def confirm_idea(idea: HardeningIdea, operator_config: OperatorConfig) -> str:
         description=idea.description or "(none)",
     )
     argv = [*reviewer.cli_argv, *_invocation(reviewer, config, verifier.model, prompt)]
-    result = executor.run(guard_agent_argv(argv), cwd=cwd, timeout=config.timeout_seconds)
+    result = run_agent(executor, argv, cwd=cwd, timeout=config.timeout_seconds)
     if result is None:
         return "agent produced no result"
     output = result.stdout or ""
