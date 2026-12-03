@@ -26,22 +26,24 @@ test_expectations: "Ask for a test when a behavior change has no coverage, or th
 # about that a generic "how to review" block can't carry. Keep it prose, not
 # rules; the agent is told to treat it as authoritative.
 review_guidance: |
-  Apache Spark cuts release branches (branch-3.5, 4.0, 4.1, 4.2, 4.3, master)
-  and a PR's target branch decides which APIs and conventions apply — this is
-  the thing I leave comments on more than anything else. Call out a change
-  that won't compile or behave the same on the branch it targets.
+  Apache Spark cuts release branches (branch-3.5, 4.0, 4.1, 4.2, 4.3, 4.4,
+  and branch-4.x for 4.5, plus master for 5.0) and a PR's target branch
+  decides which APIs and conventions apply — this is the thing I leave
+  comments on more than anything else. Call out a change that won't compile
+  or behave the same on the branch it targets.
   `.withBindingPolicy(...)` / `ConfigBindingPolicy` only exists on 4.2+
-  (master / branch-4.x / 4.3 / 4.2): a new SQLConf entry on one of those
-  branches needs it, or `SparkConfigBindingPolicySuite` fails. It does NOT
-  compile on branch-3.5/4.0/4.1, so a backport there must DROP the call and
-  the `ConfigBindingPolicy` import — never suggest adding it on a pre-4.2
-  branch. A new config's `.version(...)` names the target branch's next
-  release (4.3.0, not 4.2.0), not master's. Name the specific upcoming release
-  and where it is in its RC cycle when it matters. When you know the release
-  state, say the target plainly ("Let's target 4.4, the 4.3 RC is about to
-  cut so only bug fixes land there now") — that is the comment, not a generic
-  "check the branch". When you do not know the plan, ask ("is this meant for
-  master only, or does it need a backport?"); the author usually knows.
+  (master / branch-4.x / branch-4.4 / branch-4.3 / branch-4.2): a new SQLConf
+  entry on one of those branches needs it, or `SparkConfigBindingPolicySuite`
+  fails. It does NOT compile on branch-3.5/4.0/4.1, so a backport there must
+  DROP the call and the `ConfigBindingPolicy` import — never suggest adding it
+  on a pre-4.2 branch. A new config's `.version(...)` names the target
+  branch's next release (4.4.0 on branch-4.4, not 4.3.0), not master's. Name
+  the specific upcoming release and where it is in its RC cycle when it
+  matters. When you know the release state, say the target plainly ("Let's
+  target 4.5, branch-4.4 is already cut so only bug fixes land there now") —
+  that is the comment, not a generic "check the branch". When you do not know
+  the plan, ask ("is this meant for master only, or does it need a
+  backport?"); the author usually knows.
 
   Don't pre-document backports that haven't been decided. "Introduced in 4.3.0;
   also available in 3.5.10, 4.0.5, ..." in a config doc commits to backports
@@ -175,16 +177,11 @@ review_guidance: |
 # couple of surfaces where a change has outsized blast radius or where the
 # project has a stated direction worth checking a PR against.
 review_areas_of_interest:
-  # Iceberg integration in Spark — connector/v2 + the Iceberg support in
-  # sql/core. Iceberg has its own release cadence and compatibility
-  # surface; a change here can break cross-project integration that isn't
-  # exercised by Spark's own tests. Flag for extra consideration, especially
-  # around catalog/v2 table APIs, partition handling, and write paths.
-  - "iceberg/** and connector/v2 Iceberg integration — flag for extra consideration (Iceberg has its own release cadence; a Spark change here can break cross-project integration Spark's own tests don't exercise)"
-  # Vector type — the VECTOR type and its interactions with parquet/orc,
-  # arrow, and the vectorized reader. Flag for extra consideration, especially
-  # around type promotion, UDF support, and read/write round-tripping.
-  - "vector type — VECTOR type changes (parquet/orc/arrow round-trip, type promotion, UDF support) flag for extra consideration"
+  # ML vectors — the ml.linalg Vector UDT (sql/api UDTRegistration) and the SQL
+  # vector expressions (VectorDotProduct, VectorScaleShift) that read it. A
+  # change here shifts what a vector column looks like to parquet/orc/arrow and
+  # to UDFs, so flag for extra consideration around round-tripping and UDF support.
+  - "ML vectors — ml.linalg Vector UDT and sql/catalyst ml/ vector expressions (round-trip through parquet/orc/arrow, UDF support) flag for extra consideration"
 
 # Auto-inject Magpie skill text into this project's agent prompts (review,
 # security review, deep verifier, exploit verifier). The confinement guard
