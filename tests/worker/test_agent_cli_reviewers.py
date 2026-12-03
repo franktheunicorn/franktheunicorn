@@ -876,6 +876,12 @@ class TestReviewerOutcomeLines:
         db_pr.refresh_from_db()
         assert "claude" not in (db_pr.agent_runs or {})
 
+    def test_no_llm_backends_owes_no_llm_review(self) -> None:
+        """Owing it meant StubBackend's canned comments on real lines."""
+        oc = OperatorConfig(agent_cli_reviewers=[_ssh_reviewer()])
+        assert "llm" not in expected_review_sources(oc)
+        assert "llm" in expected_review_sources(oc.model_copy(update={"mock_mode": True}))
+
     def test_a_paused_reviewer_is_not_owed(self) -> None:
         oc = OperatorConfig(agent_cli_reviewers=[_ssh_reviewer()])
         assert "claude" in expected_review_sources(oc)

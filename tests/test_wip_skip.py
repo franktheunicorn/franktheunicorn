@@ -10,7 +10,7 @@ import pytest
 
 from franktheunicorn.backends.mock import MockGitHubClient
 from franktheunicorn.backends.poller import _route_pr_to_queue, poll_project
-from franktheunicorn.config.models import ProjectConfig
+from franktheunicorn.config.models import OperatorConfig, ProjectConfig
 from franktheunicorn.core.models import PullRequest
 from franktheunicorn.scoring.moderation import is_wip_title
 from tests.factories import PullRequestFactory
@@ -173,6 +173,13 @@ class TestWipPollerIntegration:
         assert prs[0].queue != "wip"
 
 
+def _mock_config() -> OperatorConfig:
+    """None loads this machine's config/active, whose backends decide whether the review runs."""
+    oc = OperatorConfig(mock_mode=True)
+    oc._resolved_agent_cli_reviewers = []
+    return oc
+
+
 @pytest.mark.django_db
 class TestProcessPrSkipsWip:
     def test_process_pr_skips_wip_queue(self) -> None:
@@ -200,7 +207,7 @@ class TestProcessPrSkipsWip:
             process_pr(
                 pr,
                 config,
-                operator_config=None,
+                operator_config=_mock_config(),
                 force=True,
                 forge_client=MockGitHubClient(tmp_path),
             )

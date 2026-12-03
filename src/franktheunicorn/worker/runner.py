@@ -593,6 +593,13 @@ def _check_backends(operator_config: OperatorConfig) -> frozenset[int]:
                 "have no model. security_triage.llm_backend is set, so triage still "
                 "works — add an llm_backends entry if you want the review path too."
             )
+        elif agents := [rc.name for rc in resolve_agent_cli_reviewers(operator_config)]:
+            logger.warning(
+                "No llm_backends configured: the LLM review, and any llm_check without a "
+                "model_routing tier, is skipped; the agent-CLI reviewers (%s) still review "
+                "PRs. Add an llm_backends entry for the rest.",
+                ", ".join(agents),
+            )
         else:
             logger.error(
                 "No llm_backends configured in operator.yaml. Every agent run will finish "
@@ -1200,6 +1207,15 @@ def llm_run_key(provider_source: str) -> str:
     return f"{LLM_REVIEW_SOURCE}:{provider_source}"
 
 
+def stub_only(operator_config: OperatorConfig | None) -> bool:
+    """No usable llm_backends outside mock_mode: the LLM side would be StubBackend's canned text."""
+    return (
+        operator_config is not None
+        and not operator_config.llm_backends
+        and not operator_config.mock_mode
+    )
+
+
 def expected_review_sources(operator_config: OperatorConfig | None) -> set[str]:
     """Every reviewer that should get a turn on a PR, by source key.
 
@@ -1207,9 +1223,9 @@ def expected_review_sources(operator_config: OperatorConfig | None) -> set[str]:
     happens to be on the PR, so enabling a new reviewer makes every already-seen
     PR eligible for it instead of only the ones opened afterwards.
     """
-    sources = {LLM_REVIEW_SOURCE}
     if operator_config is None:
-        return sources
+        return {LLM_REVIEW_SOURCE}
+    sources = set() if stub_only(operator_config) else {LLM_REVIEW_SOURCE}
     from franktheunicorn.review.agent_cli import usage_paused
 
     # A paused reviewer with no free fallback isn't owed a turn yet; leaving it out
@@ -1965,6 +1981,10 @@ def process_pr(
         )
         if not run_llm_side:
             pass
+        elif stub_only(operator_config):
+            # The configured set, not the effective one: that is what owed reads, and
+            # a skip here records nothing. Said once at boot.
+            logger.debug("PR #%d: LLM review skipped — no llm_backends configured.", pr.number)
         elif force or LLM_REVIEW_SOURCE in owed:
             if not _still_open():
                 return []
@@ -2067,15 +2087,17 @@ def process_pr(
             pass
         elif (
             pc.llm_checks
-            and disabled_backends
-            and effective_config
-            and not effective_config.llm_backends
+            and stub_only(effective_config)
             and not any(routed_backend(effective_config, f"check:{name}") for name in pc.llm_checks)
         ):
             # Without this the checks fall back to the stub and file canned drafts.
-            logger.warning(
-                "PR #%d: llm_checks skipped — every llm_backends entry failed preflight.",
+            # Never configured is said once at boot; a failed preflight is news.
+            (logger.warning if disabled_backends else logger.debug)(
+                "PR #%d: llm_checks skipped — %s.",
                 pr.number,
+                "every llm_backends entry failed preflight"
+                if disabled_backends
+                else "no llm_backends configured",
             )
         elif pc.llm_checks:
             if not _still_open():

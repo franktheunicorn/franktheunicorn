@@ -66,6 +66,25 @@ class TestEnsureRepo:
         assert result is not None
         assert (result / ".git").is_dir()
 
+    def test_a_clone_in_progress_is_not_at_the_repo_path(self, tmp_path: Path) -> None:
+        """Readers test is_dir(); a half-written clone there passed it."""
+        from unittest.mock import patch
+
+        repos_dir = tmp_path / "repos"
+        seen: list[bool] = []
+
+        def fake_clone(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            seen.append((repos_dir / "org" / "repo").exists())
+            Path(cmd[-1], ".git").mkdir(parents=True)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with patch("franktheunicorn.worker.repo_manager.subprocess.run", side_effect=fake_clone):
+            result = ensure_repo(repos_dir, "org", "repo")
+        assert seen == [False]
+        assert result == repos_dir / "org" / "repo"
+        assert (result / ".git").is_dir()
+        assert not (repos_dir / "org" / "repo.cloning").exists()
+
     def test_fetches_existing_repo(self, tmp_path: Path, bare_repo: Path) -> None:
         repos_dir = tmp_path / "repos"
         repos_dir.mkdir()

@@ -13,8 +13,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from franktheunicorn.config.models import ProjectConfig
+from franktheunicorn.config.models import OperatorConfig, ProjectConfig
 from tests.factories import PullRequestFactory
+
+#: None would load the machine's config/active, whose backends decide whether
+#: draft_review runs at all.
+_MOCK = OperatorConfig(mock_mode=True)
+_MOCK._resolved_agent_cli_reviewers = []  # [] in the field is reseeded from PATH
 
 
 def _capture_diff() -> tuple[dict[str, Any], Any]:
@@ -42,7 +47,7 @@ class TestProcessPrForgeAwareDiff:
 
         captured, fake_draft_review = _capture_diff()
         with patch("franktheunicorn.review.drafter.draft_review", side_effect=fake_draft_review):
-            process_pr(pr, config, operator_config=None, force=True, forge_client=forge_client)
+            process_pr(pr, config, operator_config=_MOCK, force=True, forge_client=forge_client)
 
         # The diff came from the project's forge client, keyed on its own coords.
         forge_client.get_pull_request_diff.assert_called_once_with(
@@ -63,7 +68,7 @@ class TestProcessPrForgeAwareDiff:
             patch("franktheunicorn.review.drafter.draft_review", side_effect=fake_draft_review),
             patch("franktheunicorn.worker.commands._forge_client_for", return_value=client),
         ):
-            process_pr(pr, config, operator_config=None, force=True)
+            process_pr(pr, config, operator_config=_MOCK, force=True)
         assert captured["diff"] == "DIFF-FROM-CONFIGURED-FORGE"
         client.close.assert_called_once()
 
@@ -79,7 +84,7 @@ class TestProcessPrForgeAwareDiff:
 
         captured, fake_draft_review = _capture_diff()
         with patch("franktheunicorn.review.drafter.draft_review", side_effect=fake_draft_review):
-            process_pr(pr, config, operator_config=None, force=True, forge_client=forge_client)
+            process_pr(pr, config, operator_config=_MOCK, force=True, forge_client=forge_client)
 
         # Fetch raised → empty diff; draft_review still runs on the placeholder.
         assert captured["diff"] == ""
@@ -150,6 +155,30 @@ def test_llm_checks_skip_when_every_backend_is_disabled() -> None:
         )
 
     checks.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mock_mode", [False, True])
+def test_no_llm_backends_runs_no_stub_review(mock_mode: bool) -> None:
+    """Never configured, outside mock_mode: the stub filed canned drafts on real lines."""
+    from franktheunicorn.worker.runner import process_pr
+
+    pr = PullRequestFactory(state="open")
+    config = ProjectConfig(owner=pr.project.owner, repo=pr.project.repo, llm_checks=["security"])
+    op = OperatorConfig(mock_mode=mock_mode)
+    op._resolved_agent_cli_reviewers = []
+    forge_client = MagicMock()
+    forge_client.get_pull_request.return_value = {"state": "open", "merged": False}
+    forge_client.get_pull_request_diff.return_value = "diff"
+
+    with (
+        patch("franktheunicorn.review.drafter.draft_review", return_value=[]) as review,
+        patch("franktheunicorn.review.checks.run_enabled_checks", return_value=[]) as checks,
+    ):
+        process_pr(pr, config, operator_config=op, force=True, forge_client=forge_client)
+
+    assert review.called is mock_mode
+    assert checks.called is mock_mode
 
 
 @pytest.mark.django_db

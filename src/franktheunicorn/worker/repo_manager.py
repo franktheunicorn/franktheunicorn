@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -61,21 +62,34 @@ def ensure_repo(
         clone_url = f"https://github.com/{owner}/{repo}.git"
 
     repo_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        subprocess.run(
-            ["git", "clone", clone_url, str(repo_path)],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=300,
-        )
-        logger.info("Cloned %s/%s to %s", owner, repo, repo_path)
-        return repo_path
-    except subprocess.CalledProcessError as exc:
-        logger.warning("git clone failed for %s/%s: %s", owner, repo, exc.stderr[:200])
-        return None
-    except subprocess.TimeoutExpired:
-        logger.warning("git clone timed out for %s/%s", owner, repo)
+    with _fetch_lock(repo_path):
+        if (repo_path / ".git").is_dir():  # another thread cloned it while we waited
+            return repo_path
+        if repo_path.exists() and any(repo_path.iterdir()):
+            logger.warning("%s exists but is not a git clone; not cloning over it", repo_path)
+            return None
+        # Cloned beside and renamed in: readers test is_dir(), and a half-written clone
+        # passes — copypasta scanned an empty tree and recorded the head as clean.
+        staging = repo_path.with_name(repo_path.name + ".cloning")
+        shutil.rmtree(staging, ignore_errors=True)
+        try:
+            subprocess.run(
+                ["git", "clone", clone_url, str(staging)],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=300,
+            )
+            staging.rename(repo_path)
+            logger.info("Cloned %s/%s to %s", owner, repo, repo_path)
+            return repo_path
+        except subprocess.CalledProcessError as exc:
+            logger.warning("git clone failed for %s/%s: %s", owner, repo, exc.stderr[:200])
+        except subprocess.TimeoutExpired:
+            logger.warning("git clone timed out for %s/%s", owner, repo)
+        except OSError as exc:
+            logger.warning("Could not move the clone of %s/%s into place: %s", owner, repo, exc)
+        shutil.rmtree(staging, ignore_errors=True)
         return None
 
 

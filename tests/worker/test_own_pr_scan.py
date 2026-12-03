@@ -652,10 +652,24 @@ class TestBackendPreflightReporting:
 
     def test_no_backends_at_all_is_an_error(self, caplog: Any) -> None:
         with caplog.at_level(logging.INFO):
-            runner._check_backends(OperatorConfig(llm_backends=[]))
+            oc = OperatorConfig(llm_backends=[])
+            oc._resolved_agent_cli_reviewers = []  # [] in the field is reseeded
+            runner._check_backends(oc)
 
         assert any(r.levelno >= logging.ERROR for r in caplog.records)
         assert "No llm_backends configured" in caplog.text
+
+    def test_no_backends_with_agent_clis_is_a_warning(self, caplog: Any) -> None:
+        """The agents still review; "nothing to show" was wrong."""
+        from franktheunicorn.config.models import AgentCLIReviewerConfig
+
+        oc = OperatorConfig()
+        oc._resolved_agent_cli_reviewers = [AgentCLIReviewerConfig(name="claude")]
+        with caplog.at_level(logging.INFO):
+            runner._check_backends(oc)
+
+        assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+        assert "the agent-CLI reviewers (claude) still review" in caplog.text
 
     def test_a_stub_backend_is_named_not_skipped_silently(self, caplog: Any) -> None:
         """A stub reviewer produces canned text, which is exactly the state where
@@ -724,6 +738,7 @@ class TestRescanningPrsNoAgentCovered:
         """
         from franktheunicorn.config.models import (
             AgentCLIReviewerConfig,
+            LLMBackendConfig,
             _default_agent_cli_reviewers,
         )
 
@@ -732,6 +747,7 @@ class TestRescanningPrsNoAgentCovered:
         # silently widen expected_review_sources underneath these assertions.
         return OperatorConfig(
             github_username="holdenk",
+            llm_backends=[LLMBackendConfig(provider="openai", model="m")],
             agent_cli_reviewers=[
                 AgentCLIReviewerConfig(name=seed.name, enabled=seed.name in enabled)
                 for seed in _default_agent_cli_reviewers()

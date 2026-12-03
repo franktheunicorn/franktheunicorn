@@ -538,6 +538,7 @@ class TestReviewRegressions:
 
         config = OperatorConfig()
         config.llm_backends = []
+        config._resolved_agent_cli_reviewers = []  # else whatever is on PATH reviews
         config.security_triage.llm_backend = None
 
         with caplog.at_level(logging.ERROR):
