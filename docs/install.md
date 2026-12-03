@@ -120,7 +120,9 @@ make serve    # terminal 1 — dashboard at http://localhost:7742 (falls back to
 make worker   # terminal 2 — background poller
 ```
 
-`make setup` creates the virtualenv and installs dependencies.
+`make setup` creates the virtualenv and installs dependencies. If `.env` is
+missing it first walks you through the GitHub token and an LLM key, with links
+for getting each (Enter skips any of them). Re-run that part with `make env`.
 
 Other useful targets:
 

@@ -11,28 +11,8 @@ set -euo pipefail
 
 # --- Helpers ----------------------------------------------------------------
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-CYAN='\033[0;36m'
-BOLD='\033[1m'
-NC='\033[0m' # No Color
-
-info()  { printf "${CYAN}%s${NC}\n" "$*"; }
-ok()    { printf "${GREEN}%s${NC}\n" "$*"; }
-warn()  { printf "${YELLOW}%s${NC}\n" "$*"; }
-err()   { printf "${RED}%s${NC}\n" "$*" >&2; }
-
-ask() {
-    local prompt="$1" default="${2:-}"
-    if [ -n "$default" ]; then
-        printf "${BOLD}%s${NC} [%s] " "$prompt" "$default" > /dev/tty
-    else
-        printf "${BOLD}%s${NC} " "$prompt" > /dev/tty
-    fi
-    read -r answer < /dev/tty || answer=""
-    echo "${answer:-$default}"
-}
+# shellcheck source=scripts/setup_env.sh
+source "$(dirname "$0")/setup_env.sh"
 
 portable_sed_i() {
     # macOS BSD sed requires -i '' while GNU sed uses -i alone.
@@ -56,81 +36,6 @@ set_yaml_value() {
         cat "$file" >> "$tmpfile" 2>/dev/null || true
         mv "$tmpfile" "$file"
     fi
-}
-
-set_env() {
-    # Safely set a key=value in .env without sed pattern injection.
-    local key="$1" value="$2" file="${3:-.env}"
-    local tmpfile
-    tmpfile=$(mktemp "${file}.XXXXXX")
-    grep -v "^${key}=" "$file" > "$tmpfile" 2>/dev/null || true
-    printf '%s=%s\n' "$key" "$value" >> "$tmpfile"
-    mv "$tmpfile" "$file"
-}
-
-validate_github_token() {
-    # Validate a GitHub token by hitting GET /user and checking PR-listing scopes.
-    local token="$1"
-    if ! command -v curl &>/dev/null; then
-        warn "curl not found — skipping GitHub token validation"
-        return 0
-    fi
-
-    local response_headers
-    response_headers=$(curl -sI \
-        -H "Authorization: token ${token}" \
-        -H "Accept: application/vnd.github+json" \
-        https://api.github.com/user 2>/dev/null) || {
-        warn "Could not reach api.github.com — skipping token validation"
-        return 0
-    }
-
-    local http_code
-    http_code=$(echo "$response_headers" | grep -i "^HTTP/" | tail -1 | awk '{print $2}')
-
-    if [ "$http_code" != "200" ]; then
-        err "GitHub token validation failed (HTTP $http_code)"
-        err "Check that the token is correct and not expired."
-        err "Create a new token at: https://github.com/settings/tokens/new"
-        err "Required scopes: public_repo (public repos) or repo (private repos), read:org"
-        return 1
-    fi
-
-    # Check granted scopes from X-OAuth-Scopes header (classic PATs only;
-    # fine-grained PATs omit this header — skip scope check if absent).
-    local granted_scopes
-    granted_scopes=$(echo "$response_headers" | grep -i "^X-OAuth-Scopes:" | sed 's/^[^:]*: *//' | tr -d '\r')
-
-    if [ -n "$granted_scopes" ]; then
-        # Verify at least one of: repo, public_repo
-        if ! echo "$granted_scopes" | grep -qE '(^|, )(repo|public_repo)(,|$)'; then
-            err "Token is valid but lacks the scope needed to list pull requests."
-            err "Granted scopes: ${granted_scopes:-'(none)'}"
-            err "Add 'public_repo' (public repos) or 'repo' (private repos) at:"
-            err "  https://github.com/settings/tokens"
-            return 1
-        fi
-        ok "GitHub token is valid (scopes: ${granted_scopes})"
-    else
-        # Fine-grained PAT — no X-OAuth-Scopes header; can't verify scopes here.
-        ok "GitHub token is valid (fine-grained PAT — ensure 'Pull requests: Read' permission is set)"
-    fi
-    return 0
-}
-
-infer_github_username() {
-    # Extract the login from GET /user. Prints the username on stdout.
-    local token="$1"
-    if ! command -v curl &>/dev/null; then
-        return 1
-    fi
-    local response
-    response=$(curl -s \
-        -H "Authorization: token ${token}" \
-        -H "Accept: application/vnd.github+json" \
-        https://api.github.com/user 2>/dev/null) || return 1
-    # Extract login using grep+sed (avoids jq dependency)
-    echo "$response" | grep -o '"login":"[^"]*"' | head -1 | sed 's/"login":"//;s/"//'
 }
 
 # --- Parse flags ------------------------------------------------------------
@@ -307,13 +212,7 @@ if [ "$MODE" = "docker" ]; then
 
     info "Setting up with Docker Compose..."
 
-    # Create .env for secrets if missing
-    if [ ! -f .env ]; then
-        cp .env.example .env
-        ok "Created .env from .env.example (secrets only)"
-    else
-        ok ".env already exists, keeping it"
-    fi
+    setup_env_file
 
     # Create operator config if missing
     mkdir -p config/active/projects
@@ -337,72 +236,17 @@ if [ "$MODE" = "docker" ]; then
         esac
     fi
 
+    save_shell_llm_keys
     if [ "$MOCK_MODE" != "true" ]; then
-
-        # Check for existing FRANK_GITHUB_TOKEN in .env
-        existing_gh_token=$(grep "^FRANK_GITHUB_TOKEN=" .env 2>/dev/null | cut -d= -f2-) || true
-        if [ -z "$existing_gh_token" ]; then
-            for var in GITHUB_TOKEN GH_TOKEN; do
-                val="${!var:-}"
-                if [ -n "$val" ]; then
-                    preview="${val:0:4}****"
-                    ok "Found $var = $preview (usable for GitHub integration)"
-                    set_env "FRANK_GITHUB_TOKEN" "$val"
-                    ok "Auto-populated FRANK_GITHUB_TOKEN from $var"
-                    existing_gh_token="$val"
-                    break
-                fi
-            done
-        fi
-
-        if [ -z "$existing_gh_token" ]; then
-            echo ""
-            info "For real PR ingestion, you need a GitHub personal access token."
-            info "Create one at: https://github.com/settings/tokens/new"
-            info "Required scopes: repo, read:org"
-            echo ""
-            token=$(ask "GitHub token (or press Enter to skip):" "")
-            if [ -n "$token" ]; then
-                set_env "FRANK_GITHUB_TOKEN" "$token"
-                ok "Saved token to .env (referenced as \${FRANK_GITHUB_TOKEN} in operator.yaml)"
-                existing_gh_token="$token"
-            else
-                warn "Skipped. Set FRANK_GITHUB_TOKEN in .env before starting containers."
-            fi
-        else
-            ok "GitHub token already set in .env"
-        fi
-
-        # Validate the token if we have one
-        if [ -n "$existing_gh_token" ]; then
-            validate_github_token "$existing_gh_token" || \
-                warn "Continuing setup — fix the token in .env before starting containers."
-            # Auto-detect GitHub username from token
-            inferred_username=$(infer_github_username "$existing_gh_token" || true)
-            if [ -n "$inferred_username" ]; then
-                ok "Detected GitHub username: $inferred_username"
-            fi
-        fi
+        prompt_github_token
     fi
-
-    # --- Persist environment LLM keys to .env (survive across sessions) --------
 
     # Source .env so docker compose can resolve ${VAR} references and
     # setup_llm can detect API keys.
-    if [ -f .env ]; then
-        set -a
-        # shellcheck disable=SC1091
-        source .env
-        set +a
-    fi
-
-    for var in ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_API_KEY; do
-        val="${!var:-}"
-        existing_val=$(grep "^${var}=" .env 2>/dev/null | cut -d= -f2-)
-        if [ -n "$val" ] && [ -z "$existing_val" ]; then
-            set_env "$var" "$val"
-        fi
-    done
+    set -a
+    # shellcheck disable=SC1091
+    source .env
+    set +a
 
     # --- LLM backend configuration (via Docker container) ---------------------
 
@@ -471,12 +315,7 @@ echo ""
 
 # --- Secrets file (before make setup, so it doesn't warn) ------------------
 
-if [ ! -f .env ]; then
-    cp .env.example .env
-    ok "Created .env from .env.example (secrets only)"
-else
-    ok ".env already exists, keeping it"
-fi
+setup_env_file
 
 # --- Virtualenv + dependencies via Make ------------------------------------
 
@@ -545,66 +384,9 @@ if [ -z "$MOCK_MODE" ]; then
     esac
 fi
 
+save_shell_llm_keys
 if [ "$MOCK_MODE" = "false" ]; then
-
-    # ------------------------------------------------------------------
-    # GitHub token (auto-detect from environment or prompt)
-    # ------------------------------------------------------------------
-
-    # Check for existing GitHub tokens in environment
-    existing_gh_token=$(grep "^FRANK_GITHUB_TOKEN=" .env 2>/dev/null | cut -d= -f2-) || true
-    if [ -z "$existing_gh_token" ]; then
-        for var in GITHUB_TOKEN GH_TOKEN; do
-            val="${!var:-}"
-            if [ -n "$val" ]; then
-                preview="${val:0:4}****"
-                ok "  Found $var = $preview (usable for GitHub integration)"
-                set_env "FRANK_GITHUB_TOKEN" "$val"
-                ok "  Auto-populated FRANK_GITHUB_TOKEN from $var"
-                existing_gh_token="$val"
-                break
-            fi
-        done
-    fi
-
-    if [ -z "$existing_gh_token" ]; then
-        echo ""
-        info "GitHub Personal Access Token"
-        info "Create one at: https://github.com/settings/tokens/new"
-        info "Required scopes: repo, read:org"
-        echo ""
-        token=$(ask "GitHub token (paste here):" "")
-        if [ -n "$token" ]; then
-            set_env "FRANK_GITHUB_TOKEN" "$token"
-            ok "Saved GitHub token to .env"
-            existing_gh_token="$token"
-        else
-            warn "Skipped. Set FRANK_GITHUB_TOKEN in .env later for real PR ingestion."
-        fi
-    else
-        ok "GitHub token set in .env"
-    fi
-
-    # Validate the token if we have one
-    if [ -n "$existing_gh_token" ]; then
-        validate_github_token "$existing_gh_token" || \
-            warn "Continuing setup — fix the token in .env before running the worker."
-        # Auto-detect GitHub username from token
-        inferred_username=$(infer_github_username "$existing_gh_token" || true)
-        if [ -n "$inferred_username" ]; then
-            ok "Detected GitHub username: $inferred_username"
-        fi
-    fi
-
-    # Persist any env-sourced LLM keys (ANTHROPIC_API_KEY etc.) to .env
-    # so they survive across shell sessions.
-    for var in ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_API_KEY; do
-        val="${!var:-}"
-        existing_val=$(grep "^${var}=" .env 2>/dev/null | cut -d= -f2-)
-        if [ -n "$val" ] && [ -z "$existing_val" ]; then
-            set_env "$var" "$val"
-        fi
-    done
+    prompt_github_token
 fi
 
 echo ""

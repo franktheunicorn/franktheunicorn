@@ -32,7 +32,7 @@ cp -r config/examples/projects/ config/active/projects/
 # Edit config/active/operator.yaml — set github_username, llm_backends, mock_mode, etc.
 
 # Secrets
-cp .env.example .env           # add API keys here
+make env                       # walks you through the API keys (make setup runs it too)
 ```
 
 ### 3. Run it

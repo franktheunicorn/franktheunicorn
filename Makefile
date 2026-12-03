@@ -9,7 +9,7 @@ ifeq ($(wildcard $(VENV)/bin/python),)
   ACTIVATE_MSG := "(run 'make venv' first or 'make setup')"
 endif
 
-.PHONY: help venv setup test lint format typecheck check serve worker worker-debug migrate up down up-status clear-fallbacks check-migrations docker-up docker-build clean magpie-check magpie-sync
+.PHONY: help venv env setup test lint format typecheck check serve worker worker-debug migrate up down up-status clear-fallbacks check-migrations docker-up docker-build clean magpie-check magpie-sync
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
@@ -22,7 +22,14 @@ $(VENV)/bin/python:
 
 venv: $(VENV)/bin/python ## Create virtual environment if it doesn't exist
 
-setup: venv ## One-time local development setup (creates venv + installs deps)
+# No prerequisite on .env.example: a newer example must not clobber your secrets.
+.env:
+	@./scripts/setup_env.sh
+
+env: ## (Re)walk through the secrets in .env, prompting only for what's missing
+	@./scripts/setup_env.sh
+
+setup: venv .env ## One-time local development setup (creates venv + .env, installs deps)
 	$(PIP) install -e ".[dev]"
 	$(PYTHON) manage.py migrate
 
