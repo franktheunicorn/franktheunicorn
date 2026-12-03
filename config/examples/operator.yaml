@@ -61,6 +61,13 @@ github_username: "holdenk"
 #   approvers: []        # forge logins; empty means github_username alone
 #   track_ci: true       # read CI for queued PRs so "pending CI" has an answer
 
+# My Team: the dashboard's "My Team" tab lists open PRs (in configured
+# projects) authored by these forge logins, most recently updated first. The
+# watcher also refreshes a teammate's PR within a minute of it moving rather
+# than at the next poll. Empty means the tab stays empty.
+# team:
+#   members: ["teammate-one", "teammate-two"]
+
 # Default review style/tone for draft comments
 review_style: "direct but kind"
 

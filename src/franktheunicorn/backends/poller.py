@@ -1161,18 +1161,23 @@ class RecentSync:
 
 
 def _is_watched_involvement(
-    pr_data: dict[str, Any], known: Mapping[str, object] | None, watched: frozenset[str]
+    pr_data: dict[str, Any],
+    known: Mapping[str, object] | None,
+    watched: frozenset[str],
+    team: frozenset[str] = frozenset(),
 ) -> bool:
     """Whether a moved PR is one somebody watched is waiting on.
 
     From the listing (free): authored by, review requested of, or assigned to a
-    watched user. From the stored row: the operator's own, already mentioned,
-    already approved or a merge candidate, or a PR we asked to rebase. A mention
-    in a fresh comment is not visible in either — that is the notifications'
-    and the search's job.
+    watched user, or authored by a ``team.members`` login (author only: a
+    teammate's review requests are theirs to follow, and on a busy project
+    would spend the per-check refresh budget). From the stored row: the
+    operator's own, already mentioned, already approved or a merge candidate, or
+    a PR we asked to rebase. A mention in a fresh comment is not visible in
+    either — that is the notifications' and the search's job.
     """
     author = str((pr_data.get("user") or {}).get("login", "")).lower()
-    if author in watched:
+    if author in watched or author in team:
         return True
     for key in ("requested_reviewers", "assignees"):
         for person in pr_data.get(key) or []:
@@ -1215,6 +1220,7 @@ def sync_recent_pull_requests(
     since: datetime | None,
     *,
     watched_users: Sequence[str] = (),
+    team_members: Sequence[str] = (),
     repo_path: Path | None = None,
     merge_intent: MergeIntentConfig | None = None,
     concurrency: int = 1,
@@ -1224,7 +1230,7 @@ def sync_recent_pull_requests(
     """Act on what changed in a project since *since*: the watcher's one listing.
 
     New (or reopened) PRs are ingested, closed and merged ones closed, and moved
-    PRs a watched user is involved in refreshed — at most *max_refreshes* of
+    PRs a watched user is involved in (or a teammate authored) refreshed — at most *max_refreshes* of
     those two together, newest first. Anything else that moved is counted as
     deferred and left to the cycle's poll: on Spark, refreshing every PR the
     moment a bot comments on it would spend most of the hourly quota.
@@ -1255,6 +1261,7 @@ def sync_recent_pull_requests(
     open_items = [i for i in items if i.get("state") == "open"]
     known = _known_rows(project, [i["number"] for i in open_items])
     watched = frozenset(u.lower() for u in [operator_username, *watched_users] if u)
+    team = frozenset(u.lower() for u in team_members if u)
     new_numbers: set[int] = set()
     to_refresh: list[dict[str, Any]] = []
     for pr_data in open_items:
@@ -1272,7 +1279,7 @@ def sync_recent_pull_requests(
             row, pr_data, project_config.poll_refresh_hours, timer=False
         ):
             continue
-        if not is_new and not _is_watched_involvement(pr_data, row, watched):
+        if not is_new and not _is_watched_involvement(pr_data, row, watched, team):
             result.deferred += 1
             continue
         if refresh_in_progress(project, pr_data["number"]):

@@ -1994,6 +1994,35 @@ class TestSyncRecentPullRequests:
         assert result.new == []
         assert client.detail_calls == [1]
 
+    def test_a_moved_pr_a_teammate_authored_is_refreshed_now(self, tmp_path: Path) -> None:
+        from franktheunicorn.backends.poller import sync_recent_pull_requests
+
+        client = self._polled(tmp_path, 1)
+        client.changed = [_listed_pr(1, updated_at=_LATER) | {"user": {"login": "Teammate"}}]
+
+        result = sync_recent_pull_requests(
+            self._config(), client, "holdenk", _SINCE, team_members=["teammate"]
+        )
+
+        assert [pr.number for pr in result.refreshed] == [1]
+        assert client.detail_calls == [1]
+
+    def test_a_teammate_only_requested_as_reviewer_waits_for_the_poll(self, tmp_path: Path) -> None:
+        """Team is author-only: a busy reviewer must not spend the refresh budget."""
+        from franktheunicorn.backends.poller import sync_recent_pull_requests
+
+        client = self._polled(tmp_path, 1)
+        client.changed = [
+            _listed_pr(1, updated_at=_LATER) | {"requested_reviewers": [{"login": "teammate"}]}
+        ]
+
+        result = sync_recent_pull_requests(
+            self._config(), client, "holdenk", _SINCE, team_members=["teammate"]
+        )
+
+        assert result.deferred == 1
+        assert result.refreshed == []
+
     def test_the_stored_row_can_say_it_is_involved(self, tmp_path: Path) -> None:
         """A mention found earlier is on the row, not in the listing."""
         from franktheunicorn.backends.poller import sync_recent_pull_requests

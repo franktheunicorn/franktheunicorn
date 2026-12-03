@@ -2706,6 +2706,39 @@ class MergeIntentConfig(BaseModel):
         return [operator_username] if operator_username else []
 
 
+class TeamConfig(BaseModel):
+    """The "My Team" tab: open PRs authored by the people you work with.
+
+    A filter, not a routing queue — a teammate's PR stays in whatever queues it
+    was routed to and also shows here, most recently updated first. Only PRs in
+    configured projects can appear; frank never lists anything else.
+
+    Listing someone is the whole opt-in. The watcher then treats a PR they
+    authored as one somebody watched is waiting on and refreshes it within a
+    minute of it moving (bounded by ``watch.max_refreshes_per_check``), instead
+    of leaving it to the next poll. It costs nothing until one of their PRs
+    moves, and their searches and notifications are not read: put them in
+    ``watch.users`` for that.
+    """
+
+    #: Forge logins. Matched case-insensitively against the PR author; a
+    #: leading ``@`` is dropped. The operator is not added — "Your PRs" is
+    #: theirs — but may be listed.
+    members: list[str] = Field(default_factory=list)
+
+    @field_validator("members")
+    @classmethod
+    def members_normalised(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        members: list[str] = []
+        for raw in v:
+            login = raw.strip().lstrip("@")
+            if login and login.lower() not in seen:
+                seen.add(login.lower())
+                members.append(login)
+        return members
+
+
 class JudgeConfig(BaseModel):
     """Second-level review judge (review/judge.py), opt-in.
 
@@ -3017,6 +3050,7 @@ class OperatorConfig(BaseModel):
     mergeability_triage: MergeabilityTriageConfig = Field(default_factory=MergeabilityTriageConfig)
     review_worthiness: ReviewWorthinessConfig = Field(default_factory=ReviewWorthinessConfig)
     merge_intent: MergeIntentConfig = Field(default_factory=MergeIntentConfig)
+    team: TeamConfig = Field(default_factory=TeamConfig)
     # Multiple LLM backends can run in parallel. Each produces findings
     # independently; results are combined and deduped via anti-patterns.
     llm_backends: list[LLMBackendConfig] = Field(default_factory=list)
