@@ -15,7 +15,10 @@ after the judge:
 - **one point per spot** — a finding about the same lines as one already kept
   (by the main review or a check ahead of it) and saying much the same thing is
   dropped, and no spot carries more than :data:`MAX_PER_REGION` check findings;
-- **a cap** — at most :data:`MAX_CHECK_FINDINGS` per PR, best first.
+- **a cap** — at most :data:`MAX_CHECK_FINDINGS` per PR, best first;
+- **praise apart** — a finding that only says the change (or its test) is
+  right is kept as ``kind="praise"`` at ``informational``, after every issue,
+  under its own :data:`MAX_PRAISE_FINDINGS` cap (review/finding_kind.py).
 """
 
 from __future__ import annotations
@@ -25,13 +28,17 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from franktheunicorn.review.backends.base import ReviewFinding, _is_affirmation_body
+from franktheunicorn.review.backends.base import ReviewFinding
 from franktheunicorn.review.dedup import same_point
+from franktheunicorn.review.finding_kind import PRAISE, PRAISE_SEVERITY, is_praise_body
 
 logger = logging.getLogger(__name__)
 
 #: Most check findings one PR's run persists.
 MAX_CHECK_FINDINGS = 6
+#: Most praise findings one PR's run persists, on top of MAX_CHECK_FINDINGS —
+#: a "this test pins the fix" never takes the slot of something to fix.
+MAX_PRAISE_FINDINGS = 3
 #: Most check findings about one spot (same file, within REGION_LINES).
 MAX_PER_REGION = 2
 REGION_LINES = 5
@@ -100,35 +107,9 @@ _HEDGE_RE = re.compile(
 )
 
 
-#: A test check describing a test that already does its job: "The X test
-#: covers this by asserting ...", "... asserts `dfsCalls` stays constant,
-#: pinning the memoization". The general praise filter misses these because
-#: they say what *would* go wrong ("would fail if the cached values were wrong").
-_TEST_AFFIRMATION_RE = re.compile(
-    r"\b(covers? (this|that|it)|is covered by|already (covers|tests|asserts|pins|checks)"
-    r"|(specifically |explicitly |directly )?(asserts|verifies|pins)\b.*\b(which|so it) would"
-    r"|would (fail|catch (it|this|that|a regression))\b"
-    r"|pinning the)",
-    re.I,
-)
-#: ... unless it also doubts the test.
-_TEST_DOUBT_RE = re.compile(
-    r"\?|\b(but|however|only|not|n't|never|missing|without|instead|unless|weak|loose)\b",
-    re.I,
-)
-_TEST_CHECKS = frozenset({"test-pinning", "coverage"})
-
-
 def is_praise(check_name: str, body: str) -> bool:
     """A finding that only confirms the change (or its test) is right."""
-    if _is_affirmation_body(body):
-        return True
-    prose = re.sub(r"`[^`]*`", "", body)  # a test named "... do not ..." is not doubt
-    return (
-        check_name in _TEST_CHECKS
-        and bool(_TEST_AFFIRMATION_RE.search(prose))
-        and not _TEST_DOUBT_RE.search(prose)
-    )
+    return is_praise_body(body, check_name=check_name)
 
 
 @dataclass
@@ -168,7 +149,11 @@ def consolidate(
     off, hedged = 0, 0
     for gi, (name, findings) in enumerate(groups):
         for order, f in enumerate(findings):
-            if off_topic(name, f) or is_praise(name, f.body):
+            if is_praise(name, f.body) or f.kind == PRAISE:
+                f = f.model_copy(update={"kind": PRAISE, "severity": PRAISE_SEVERITY})
+                candidates.append((gi, order, f))
+                continue
+            if off_topic(name, f):
                 off += 1
                 continue
             if is_hedge(f.body) and _SEVERITY_RANK.get(f.severity, 1) > _SEVERITY_RANK["nit"]:
@@ -177,14 +162,22 @@ def consolidate(
             candidates.append((gi, order, f))
 
     # Best first: severity, then confidence, then config order (stable).
-    candidates.sort(key=lambda c: (-_SEVERITY_RANK.get(c[2].severity, 1), -c[2].confidence))
+    # Praise after every issue, whatever its confidence.
+    candidates.sort(
+        key=lambda c: (
+            c[2].kind == PRAISE,
+            -_SEVERITY_RANK.get(c[2].severity, 1),
+            -c[2].confidence,
+        )
+    )
 
     kept: list[_Kept] = [
         _Kept(path or "", line or 0, body, from_check=False) for path, line, body in existing
     ]
     out: list[list[ReviewFinding]] = [[] for _ in groups]
-    total = duplicate = crowded = capped = 0
+    total = praised = duplicate = crowded = capped = 0
     for gi, _order, f in candidates:
+        is_praise_finding = f.kind == PRAISE
         path, line = f.file_path or "", f.line_number or 0
         here = [k for k in kept if _same_spot(k, path, line)]
         # The same point is one finding: anywhere in the same file (a race on
@@ -200,18 +193,25 @@ def consolidate(
         if path and sum(k.from_check for k in here) >= MAX_PER_REGION:
             crowded += 1
             continue
-        if total >= MAX_CHECK_FINDINGS:
+        if is_praise_finding:
+            if praised >= MAX_PRAISE_FINDINGS:
+                capped += 1
+                continue
+            praised += 1
+        elif total >= MAX_CHECK_FINDINGS:
             capped += 1
             continue
+        else:
+            total += 1
         kept.append(_Kept(path, line, f.body, from_check=True))
         out[gi].append(f)
-        total += 1
-    if off or hedged or duplicate or crowded or capped:
+    if off or hedged or duplicate or crowded or capped or praised:
         logger.debug(
-            "PR #%d: check findings kept %d; dropped %d off-topic or praise, %d repeating a kept "
-            "point, %d over the per-spot limit, %d over the cap; %d hedges made nits.",
+            "PR #%d: check findings kept %d (+%d praise); dropped %d off-topic, %d repeating a "
+            "kept point, %d over the per-spot limit, %d over the cap; %d hedges made nits.",
             pr_number,
             total,
+            praised,
             off,
             duplicate,
             crowded,
@@ -224,6 +224,7 @@ def consolidate(
 __all__ = [
     "MAX_CHECK_FINDINGS",
     "MAX_PER_REGION",
+    "MAX_PRAISE_FINDINGS",
     "TOPICS",
     "consolidate",
     "is_hedge",

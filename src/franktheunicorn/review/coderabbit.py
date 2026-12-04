@@ -20,6 +20,7 @@ from franktheunicorn.review.antipattern import (
     check_against_anti_patterns,
     record_anti_pattern_matches,
 )
+from franktheunicorn.review.finding_kind import kind_fields
 
 if TYPE_CHECKING:
     from franktheunicorn.config.models import CodeRabbitConfig
@@ -252,7 +253,7 @@ def create_drafts_from_coderabbit(
             comment_body=finding.body,
             suggestion=finding.suggestion,
             confidence=confidence,
-            severity=_coerce_severity(finding.severity, finding.title),
+            **kind_fields(finding.body, _coerce_severity(finding.severity, finding.title)),
             category=_derive_category(finding.title),
             status="pending",
             sources=["coderabbit"],

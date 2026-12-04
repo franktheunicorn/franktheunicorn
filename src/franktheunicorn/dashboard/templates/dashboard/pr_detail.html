@@ -397,10 +397,26 @@
     {% if run_in_flight %}
     <p>Queued for Run/Eval — the worker will generate findings.</p>
     <p class="faint" style="font-size: 0.85rem;">Last agent run: <strong>{{ last_agent_command.status }}</strong>{% if last_agent_command.created_at %} · queued {{ last_agent_command.created_at|timesince }} ago{% endif %}. Reload in a minute or two.</p>
+    {% elif praise_drafts %}
+    <p>No findings that need a change.</p>
     {% else %}
     <p>No review findings yet.</p>
     {% endif %}
 </div>
+{% endif %}
+
+{% if praise_drafts %}
+<details style="margin-top: 1.5rem;" open>
+    <summary class="faint" style="cursor: pointer; font-size: 0.9rem;">
+        Looks Good ({{ praise_drafts|length }})
+        <span class="faint" style="font-size: 0.75rem;">&mdash; findings that say the code is right and ask for no change; approve one to post it with the review</span>
+    </summary>
+    <div class="draft-list praise" data-praise-section style="margin-top: 0.5rem;">
+        {% for draft in praise_drafts %}
+        {% include "dashboard/_draft_item.html" %}
+        {% endfor %}
+    </div>
+</details>
 {% endif %}
 
 {% if suppressed_drafts %}

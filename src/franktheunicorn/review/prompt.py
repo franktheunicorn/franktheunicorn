@@ -41,6 +41,11 @@ def _finding_schema() -> str:
         "'nit', 'informational'. ('high'/'medium'/'low' will be mapped to "
         "'important'/'nit'/'nit' respectively, but using the canonical values "
         "is preferred.)\n"
+        'Set "kind" to "issue" for a comment that asks for a change, a fix, or an '
+        'answer, and to "praise" for one that only says something is done well '
+        "(a test that genuinely pins the fix, a careful edge case). Praise is "
+        "shown to the maintainer separately and is optional: only file one when "
+        "it says specifically what is right and why.\n"
         'If you have no line-specific findings, return "findings": [].'
         ' Always include "overall_vibe" with at least one sentence.\n'
         'Leave "suggestion" as "". That field is posted as a GitHub suggestion '
@@ -69,6 +74,7 @@ def _finding_schema() -> str:
                         "suggestion": "",
                         "severity": "important",
                         "confidence": 0.7,
+                        "kind": "issue",
                     }
                 ],
             },

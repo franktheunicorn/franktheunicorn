@@ -43,6 +43,7 @@ from franktheunicorn.review.backends.base import (
     _is_nonsense_body,
     json_object_candidates,
 )
+from franktheunicorn.review.finding_kind import normalize_kind
 
 if TYPE_CHECKING:
     from franktheunicorn.config.models import LLMBackendConfig
@@ -61,10 +62,9 @@ DROP a comment that is:
 - not clearly supported by the diff (the claim is speculative or wrong),
 - vague or non-actionable ("worth a thought", "a lot of manual state
   management", "we should ensure this is safe" with no specific concern),
-- a pure affirmation that asks for no change — it praises the code, confirms it
-  is correct, or only restates what it already does ("This looks solid", "The
-  finally block correctly releases the connection", "this is what we need").
-  Approval belongs in the review summary, not a line comment,
+- a vague affirmation that names nothing specific ("This looks solid", "this
+  is what we need") or only restates what the code does. Approval of that sort
+  belongs in the review summary, not a line comment,
 - a malformed fragment (e.g. it starts mid-sentence with no subject),
 - redundant with another comment shown (keep the clearest one),
 - pure style noise the project would not want raised,
@@ -72,6 +72,12 @@ DROP a comment that is:
 
 KEEP a comment that makes a specific, correct, actionable point — a real bug,
 a concrete risk, or a genuine question the diff cannot answer.
+
+KEEP, with "kind": "praise", a comment that says specifically what is right
+and why and asks for no change ("Reverting the guard makes test_x fail, so the
+test pins the fix"). It is shown to the maintainer apart from the issues. Every
+other kept comment is "kind": "issue". A comment that confirms the code is
+right is praise even when its model called it important — never an issue.
 
 You MAY lightly tighten a kept comment's wording: fix a dropped subject, cut a
 redundant clause, or — only when a question's answer is already in the diff
@@ -90,7 +96,8 @@ For each comment also return:
   claim),
 - "severity": one of "critical" (will break something or lose data),
   "important" (a real bug or risk worth fixing before merge), "nit" (minor or
-  optional), "informational" (no action needed, FYI only)."""
+  optional), "informational" (no action needed, FYI only; always for praise),
+- "kind": "issue" or "praise"."""
 
 _BATCH_SYSTEM = f"""\
 You are a senior engineer screening draft code-review comments before a
@@ -102,9 +109,9 @@ posting on THIS pull request.
 Return ONLY a JSON array with EXACTLY ONE object per comment — if there are N
 comments, return N objects — each carrying the comment's 0-based "index":
 [{{"index": 0, "keep": true, "reason": "...", "revised": "", "borderline": false,
-  "confidence": 0.8, "severity": "important"}},
+  "confidence": 0.8, "severity": "important", "kind": "issue"}},
  {{"index": 1, "keep": false, "reason": "...", "revised": "", "borderline": false,
-  "confidence": 0.9, "severity": "nit"}}]
+  "confidence": 0.9, "severity": "nit", "kind": "issue"}}]
 Use "revised": "" to keep the wording unchanged. Output only the array — no
 markdown fences, no commentary, no reasoning before or after it."""
 
@@ -116,7 +123,7 @@ maintainer sees it. Decide whether it is worth posting on THIS pull request.
 
 Return ONLY a JSON object, nothing else:
 {{"keep": true, "reason": "...", "revised": "", "borderline": false,
-  "confidence": 0.8, "severity": "important"}}"""
+  "confidence": 0.8, "severity": "important", "kind": "issue"}}"""
 
 _VERIFY_SYSTEM = """\
 You are verifying one draft code-review comment against the code it targets.
@@ -147,6 +154,8 @@ class JudgeVerdict:
     confidence: float | None = None
     #: One of critical/important/nit/informational. None when absent/invalid.
     severity: str | None = None
+    #: "issue" / "praise", or "" when absent/invalid (review/finding_kind.py).
+    kind: str = ""
 
 
 _VALID_SEVERITIES = frozenset({"critical", "important", "nit", "informational"})
@@ -276,6 +285,7 @@ def _parse_batch_verdicts(raw: str, n: int) -> list[JudgeVerdict] | None:
             borderline=bool(item.get("borderline", False)),
             confidence=_parse_confidence(item.get("confidence")),
             severity=_parse_severity(item.get("severity")),
+            kind=normalize_kind(item.get("kind")),
             tier="batch",
         )
     # A finding the batch said nothing about is marked "unruled" so the caller
@@ -334,6 +344,7 @@ def _judge_one(
         borderline=bool(blob.get("borderline", False)),
         confidence=_parse_confidence(blob.get("confidence")),
         severity=_parse_severity(blob.get("severity")),
+        kind=normalize_kind(blob.get("kind")),
         tier="one",
     )
 
@@ -469,6 +480,7 @@ def judge_findings(
                 check.confidence = verdict.confidence
             if check.severity is None:
                 check.severity = verdict.severity
+            check.kind = check.kind or verdict.kind
             verdicts[i] = check
 
     dropped = sum(1 for v in verdicts if not v.keep)
@@ -503,6 +515,8 @@ def apply_verdicts(
             updates["confidence"] = verdict.confidence
         if verdict.severity is not None:
             updates["severity"] = verdict.severity
+        if verdict.kind:
+            updates["kind"] = verdict.kind
         if updates:
             finding = finding.model_copy(update=updates)
         kept.append(finding)

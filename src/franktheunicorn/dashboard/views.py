@@ -852,6 +852,18 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
         ReviewDraft.objects.filter(
             pull_request=pr,
             is_auto_suppressed=False,
+            kind="issue",
+        )
+        .select_related("pull_request")
+        .order_by("file_path", "line_number")
+    )
+    # Findings that say the code is right (review/finding_kind.py): their own
+    # section, below the issues.
+    praise_drafts = (
+        ReviewDraft.objects.filter(
+            pull_request=pr,
+            is_auto_suppressed=False,
+            kind="praise",
         )
         .select_related("pull_request")
         .order_by("file_path", "line_number")
@@ -941,6 +953,7 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
             "candidate": candidate,
             "merge_intent_reviewer": _merge_intent_reviewer(pr, project_config),
             "drafts": drafts,
+            "praise_drafts": praise_drafts,
             "suppressed_drafts": suppressed_drafts,
             "agent_vibes": agent_vibes,
             "dep_changes": dep_changes,
@@ -1662,6 +1675,32 @@ def reject_draft(request: HttpRequest, draft_id: int) -> HttpResponse:
 
 
 @require_POST
+def reclassify_draft(request: HttpRequest, draft_id: int) -> HttpResponse:
+    """Mark a finding as needing a change or as praise; the operator's call is final.
+
+    Praise drops to informational and an issue gets its old severity back
+    (``ReviewDraft.set_kind``). The backfill command never re-runs a row the
+    operator classified.
+    """
+    draft = get_object_or_404(ReviewDraft, pk=draft_id)
+    kind = request.POST.get("kind", "")
+    if kind not in ("issue", "praise"):
+        return HttpResponse("Unknown kind.", status=400)
+    before = draft.kind
+    changed = draft.set_kind(kind, "operator")
+    if changed:
+        draft.save(update_fields=[*changed, "updated_at"])
+    if before != kind:
+        OperatorAction.objects.create(
+            action_type="reclassify_draft",
+            review_draft=draft,
+            pull_request=draft.pull_request,
+            notes=f"{before} -> {kind}",
+        )
+    return render(request, "dashboard/_draft_item.html", {"draft": draft, "reclassified": True})
+
+
+@require_POST
 def edit_draft(request: HttpRequest, draft_id: int) -> HttpResponse:
     """Edit a draft finding's body."""
     draft = get_object_or_404(ReviewDraft, pk=draft_id)
@@ -1880,7 +1919,10 @@ def compose_feedback(request: HttpRequest, pr_id: int) -> HttpResponse:
     from franktheunicorn.review.feedback_formatter import format_feedback_markdown
 
     pr = get_object_or_404(PullRequest.objects.select_related("project"), pk=pr_id)
-    drafts = ReviewDraft.objects.filter(pull_request=pr).order_by("file_path", "line_number")
+    # "needs-work" feedback lists what to fix; praise is not a work item.
+    drafts = ReviewDraft.objects.filter(pull_request=pr, kind="issue").order_by(
+        "file_path", "line_number"
+    )
     test_runs = TestRun.objects.filter(pull_request=pr).order_by("-created_at")
 
     feedback_body = format_feedback_markdown(pr, drafts, test_runs, "needs-work")

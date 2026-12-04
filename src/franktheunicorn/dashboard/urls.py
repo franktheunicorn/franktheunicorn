@@ -19,6 +19,7 @@ urlpatterns = [
     path("draft/<int:draft_id>/approve/", views.approve_draft, name="approve_draft"),
     path("draft/<int:draft_id>/reject/", views.reject_draft, name="reject_draft"),
     path("draft/<int:draft_id>/edit/", views.edit_draft, name="edit_draft"),
+    path("draft/<int:draft_id>/reclassify/", views.reclassify_draft, name="reclassify_draft"),
     path("draft/<int:draft_id>/recall/", views.recall_draft, name="recall_draft"),
     path("pr/<int:pr_id>/post/", views.post_review, name="post_review"),
     path("pr/<int:pr_id>/run-agents/", views.run_agents, name="run_agents"),

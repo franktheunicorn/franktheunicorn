@@ -414,6 +414,21 @@ class ReviewDraft(models.Model):
     # Finding metadata (§3.2)
     category = models.CharField(max_length=50, choices=CATEGORY_CHOICES, default="other")
     severity = models.CharField(max_length=20, choices=SEVERITY_CHOICES, default="nit")
+
+    # Does the finding ask for a change, or say the code is good?
+    # (review/finding_kind.py). Praise is kept but apart: lowered to
+    # informational, listed below the issues, left out of the line-finding
+    # count, posted only when approved like everything else.
+    KIND_CHOICES = [
+        ("issue", "Needs change"),
+        ("praise", "Looks good"),
+    ]
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default="issue")
+    #: "model" / "heuristic" / "operator" — an operator's call is never re-run.
+    kind_source = models.CharField(max_length=20, blank=True, default="")
+    #: The severity praise replaced, so marking it an issue again restores it.
+    severity_before_praise = models.CharField(max_length=20, blank=True, default="")
+
     reasoning_trace = models.TextField(blank=True, default="")
     tone_guard_applied = models.BooleanField(default=False)
     backend_used = models.CharField(max_length=100, blank=True, default="")
@@ -461,7 +476,32 @@ class ReviewDraft(models.Model):
             line_number__isnull=False,
             is_auto_suppressed=False,
             status__in=cls.LINE_FINDING_STATUSES,
+            kind="issue",
         )
+
+    def set_kind(self, kind: str, source: str) -> list[str]:
+        """Set kind (and the severity that goes with it); return changed fields.
+
+        Praise drops to informational and remembers what it was; an issue that
+        was praise gets that severity back (or ``nit`` if none was recorded).
+        """
+        changed: list[str] = []
+        if kind == "praise" and self.kind != "praise":
+            if self.severity != "informational":
+                self.severity_before_praise = self.severity
+                self.severity = "informational"
+                changed += ["severity_before_praise", "severity"]
+        elif kind == "issue" and self.kind == "praise":
+            self.severity = self.severity_before_praise or "nit"
+            self.severity_before_praise = ""
+            changed += ["severity", "severity_before_praise"]
+        if self.kind != kind:
+            self.kind = kind
+            changed.append("kind")
+        if self.kind_source != source:
+            self.kind_source = source
+            changed.append("kind_source")
+        return changed
 
     @classmethod
     def wipe_for_regenerate(cls, pull_request: PullRequest) -> int:
@@ -600,6 +640,7 @@ class OperatorAction(models.Model):
         ("accept_draft", "Accept Draft"),
         ("reject_draft", "Reject Draft"),
         ("edit_draft", "Edit Draft"),
+        ("reclassify_draft", "Reclassify Draft (issue / praise)"),
         ("dismiss_pr", "Dismiss PR"),
         ("flag_anti_pattern", "Flag Anti-Pattern"),
         # Shepherding actions (v2 — §2.3)

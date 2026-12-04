@@ -102,7 +102,7 @@ def test_verdict_text_is_not_a_comment() -> None:
     assert not is_verdict_text("The guide says X. However, the diff shows Y still happens.")
 
 
-def test_a_test_check_praising_a_test_is_dropped() -> None:
+def test_a_test_check_praising_a_test_is_praise() -> None:
     from franktheunicorn.review.checks.consolidate import is_praise
 
     assert is_praise(

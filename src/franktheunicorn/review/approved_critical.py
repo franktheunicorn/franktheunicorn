@@ -55,7 +55,7 @@ def update_approved_critical(pr: PullRequest, pc: ProjectConfig) -> bool:
         )
         if approvers:
             drafts = ReviewDraft.objects.filter(
-                pull_request=pr, severity__in=FLAG_SEVERITIES
+                pull_request=pr, severity__in=FLAG_SEVERITIES, kind="issue"
             ).exclude(status="rejected")
             draft_ids = list(drafts.values_list("pk", flat=True))
             if draft_ids:

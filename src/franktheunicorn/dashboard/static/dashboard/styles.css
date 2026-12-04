@@ -148,6 +148,8 @@ a.back-link { font-size: 0.85rem; color: var(--muted); }
 .source-badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 3px; margin-left: 0.3rem; font-weight: 600; vertical-align: middle; }
 .source-coderabbit { background: var(--purple); color: #fff; }
 .source-agent { background: var(--green); color: #fff; }
+/* A finding that says the code is right (ReviewDraft.kind == "praise"). */
+.kind-praise-badge { background: var(--code-bg); color: var(--green); border: 1px solid var(--green); }
 
 .action-btn { font-size: 0.75rem; padding: 0.2rem 0.5rem; border: 1px solid var(--border); border-radius: 3px; cursor: pointer; background: var(--card); color: var(--text); margin-right: 0.3rem; }
 .action-btn:hover { background: var(--border); }

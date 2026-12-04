@@ -1,10 +1,13 @@
 {% load markdown_filters %}
-<div class="draft-item {{ draft.status }}" id="draft-{{ draft.pk }}" data-draft-id="{{ draft.pk }}" data-severity="{{ draft.severity }}">
+<div class="draft-item {{ draft.status }} kind-{{ draft.kind }}" id="draft-{{ draft.pk }}" data-draft-id="{{ draft.pk }}" data-severity="{{ draft.severity }}" data-kind="{{ draft.kind }}">
     <strong>{% if draft.file_path %}<a href="{{ draft.github_diff_url }}" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor;">{{ draft.file_path }}{% if draft.line_number %}:{{ draft.line_number }}{% endif %}{% if draft.line_end %}-{{ draft.line_end }}{% endif %}</a>{% endif %}</strong>
     {% if "coderabbit" in draft.sources %}
     <span class="source-badge source-coderabbit">CodeRabbit</span>
     {% else %}
     <span class="source-badge source-agent">Agent</span>
+    {% endif %}
+    {% if draft.kind == "praise" %}
+    <span class="source-badge kind-praise-badge" title="Says the code is good; asks for no change{% if draft.kind_source %} ({{ draft.kind_source }}){% endif %}">looks good</span>
     {% endif %}
     <span class="faint" style="font-size: 0.75rem;">
         ({{ draft.severity }}, confidence: {{ draft.confidence|floatformat:1 }}, {{ draft.status }})
@@ -57,7 +60,20 @@
             <button class="action-btn" type="button" onclick="this.parentElement.style.display='none';">Cancel</button>
         </form>
     </div>
-    {% elif draft.status == "posted" %}
+    {% endif %}
+    {% if draft.status == "pending" or draft.status == "edited" or draft.status == "accepted" %}
+    <div style="margin-top: 0.25rem;">
+        <button class="action-btn"
+                hx-post="{% url 'dashboard:reclassify_draft' draft.pk %}"
+                hx-vals='{"kind": "{% if draft.kind == "praise" %}issue{% else %}praise{% endif %}"}'
+                hx-target="#draft-{{ draft.pk }}"
+                hx-swap="outerHTML"
+                style="font-size: 0.75rem;"
+                title="Reclassify this finding">{% if draft.kind == "praise" %}Actually needs a change{% else %}This is praise, not an issue{% endif %}</button>
+        {% if reclassified %}<span class="faint" style="font-size: 0.75rem;">Moved — it shows in the {% if draft.kind == "praise" %}Looks Good{% else %}findings{% endif %} section on reload.</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if draft.status == "posted" %}
     <div style="margin-top: 0.25rem; font-size: 0.75rem; color: var(--green);">
         Posted {{ draft.posted_at|timesince }} ago
         {% if draft.forge_comment_id %}(#{{ draft.forge_comment_id }}){% endif %}

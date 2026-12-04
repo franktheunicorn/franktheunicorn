@@ -19,6 +19,7 @@ from franktheunicorn.review.antipattern import (
     record_anti_pattern_matches,
 )
 from franktheunicorn.review.coderabbit import parse_prompt_only_output
+from franktheunicorn.review.finding_kind import kind_fields
 from franktheunicorn.review.tool_executor import (
     LocalExecutor,
     ToolExecutor,
@@ -142,7 +143,7 @@ def create_drafts_from_snowflake(
             comment_body=finding.body,
             suggestion=finding.suggestion,
             confidence=confidence,
-            severity=_coerce_severity(finding.severity, finding.title),
+            **kind_fields(finding.body, _coerce_severity(finding.severity, finding.title)),
             status="pending",
             sources=["snowflake-review"],
             backend_used="snowflake-review",

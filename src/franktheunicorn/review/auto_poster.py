@@ -89,6 +89,8 @@ def auto_post_findings(
         ReviewDraftModel.objects.filter(
             pull_request=pr,
             status="pending",
+            # Praise is something a maintainer chooses to say, never automatic.
+            kind="issue",
         ).select_related("pull_request__project")
     )
 

@@ -85,6 +85,14 @@ class ReviewFinding(BaseModel):
     suggestion: str = ""
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     severity: str = "medium"
+    kind: str = Field(
+        default="issue",
+        description=(
+            '"issue" when the author should change, answer, or look at something; '
+            '"praise" when the comment says something is done well and asks for '
+            "nothing (e.g. a test that genuinely pins the fix)."
+        ),
+    )
 
 
 @dataclass
@@ -879,11 +887,14 @@ def parse_llm_review(raw_text: str) -> ReviewResult:
             if not finding.body.strip() or _is_nonsense_body(finding.body):
                 logger.debug("Skipping empty/nonsense finding after body coercion: %s", item)
                 continue
-            # Drop a pure affirmation ("This looks solid"): approval belongs in
-            # overall_vibe, not a line comment. The prompt forbids these but a
-            # weaker model emits them anyway, so filter deterministically.
-            if _is_affirmation_body(finding.body):
-                logger.debug("Skipping pure-affirmation finding: %s", finding.body[:60])
+            # Drop a bare affirmation ("This looks solid"): it says nothing
+            # specific, and approval of that sort belongs in overall_vibe. One
+            # that says *what* is right is kept and classified as praise when
+            # it is persisted (review/finding_kind.py).
+            from franktheunicorn.review.finding_kind import is_bare_affirmation
+
+            if is_bare_affirmation(finding.body):
+                logger.debug("Skipping bare-affirmation finding: %s", finding.body[:60])
                 continue
             findings.append(finding)
         except ValidationError:

@@ -32,6 +32,7 @@ from franktheunicorn.review.dedup import (
     is_paraphrase,
     merge_source_tags_from_groups,
 )
+from franktheunicorn.review.finding_kind import check_name_from_sources, kind_fields
 from franktheunicorn.review.prior_comments import seen_keys_from_drafts
 from franktheunicorn.review.tone_guard import apply_tone_guard_batch
 from franktheunicorn.scoring.rejection_predictor import (
@@ -579,6 +580,15 @@ def create_drafts_from_findings(
             else:
                 draft_tone_applied = tone_guard_applied
 
+            # Issue or praise (review/finding_kind.py): praise is kept, apart
+            # and at informational, rather than read as a defect.
+            kind = kind_fields(
+                finding.body,
+                coerced_severity,
+                check_name=check_name_from_sources(finding_sources),
+                model_kind=finding.kind,
+            )
+
             draft = ReviewDraft.objects.create(
                 pull_request=pr,
                 file_path=finding.file_path,
@@ -586,7 +596,7 @@ def create_drafts_from_findings(
                 comment_body=finding.body,
                 suggestion=finding.suggestion,
                 confidence=finding.confidence,
-                severity=coerced_severity,
+                **kind,
                 category=category,
                 reasoning_trace=finding.title,  # original body before tone guard
                 tone_guard_applied=draft_tone_applied,

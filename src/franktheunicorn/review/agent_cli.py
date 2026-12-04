@@ -34,6 +34,7 @@ from franktheunicorn.review.antipattern import (
 from franktheunicorn.review.backends.base import is_no_comment_body
 from franktheunicorn.review.coderabbit import parse_prompt_only_output
 from franktheunicorn.review.dedup import is_duplicate_finding
+from franktheunicorn.review.finding_kind import kind_fields
 from franktheunicorn.review.prior_comments import seen_keys_from_drafts
 from franktheunicorn.review.prompt import COMMENT_VOICE, REVIEWING_GUIDANCE
 from franktheunicorn.review.tool_executor import (
@@ -800,7 +801,7 @@ def create_drafts_from_agent_cli(
             comment_body=finding.body,
             suggestion=finding.suggestion,
             confidence=confidence,
-            severity=coerced_severity,
+            **kind_fields(finding.body, coerced_severity),
             category=category,
             status="pending",
             sources=[source],
