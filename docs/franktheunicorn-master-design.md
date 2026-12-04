@@ -2032,6 +2032,8 @@ Django. Responsive (mobile-first). htmx for interactivity, minimal JS. SQLite de
 
 **Your PRs:** Operator's own PRs with new activity. Separate from the review inbox — this is shepherding, not reviewing. Shows: new reviewer comments (highlighted by recency), CI status with flaky-test detection, merge conflicts, staleness.
 
+**My Team:** Open PRs authored by the logins in operator.yaml's `team.members`, most recently updated first. A filter rather than a routing queue, so a teammate's PR also stays in whatever queue it was routed to. The watcher counts a teammate-authored PR as "involved", so it is refreshed within a minute of moving (author only: a teammate's review requests don't spend the per-check refresh budget).
+
 **Queue Tabs:**
 - Review queue (default) — standard PR review
 - Almost Ready to Merge — PRs that probably deserve an LGTM or a merge, ranked by readiness; per-PR panel with LGTM / Merge / Ask to rebase (flaky CI) / Not ready (with reason, remembered)

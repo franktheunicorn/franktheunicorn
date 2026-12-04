@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from franktheunicorn.config.models import OperatorConfig, ProjectConfig
     from franktheunicorn.security.sheet_sync import SheetImportResult
     from franktheunicorn.security.zip_import import ZipImportResult
@@ -95,6 +97,11 @@ SECURITY_FINDINGS_QUEUE = "security-findings"
 #: critical-severity draft. Rare by design; every row deserves a look today.
 APPROVED_CRITICAL_QUEUE = "approved-critical"
 
+#: The "My Team" tab key. Not a ``PullRequest.queue`` value either: it filters
+#: open PRs on their author, against ``team.members`` in operator.yaml, so a
+#: teammate's PR shows here as well as wherever it was routed.
+MY_TEAM_QUEUE = "my-team"
+
 # Queue definitions for the tab bar. "almost-ready" is not a PullRequest.queue
 # value: it cuts across the moderation queues (a new contributor's PR can be
 # almost ready) and is filtered on merge_readiness_verdict instead.
@@ -121,6 +128,7 @@ QUEUE_TABS: list[dict[str, str]] = [
         "label": "Approved w/ Critical",
     },
     {"key": "your-prs", "label": "Your PRs"},
+    {"key": MY_TEAM_QUEUE, "label": "My Team"},
     {"key": "mentioned", "label": "Mentioned"},
     {"key": "ai-generated", "label": "AI-Generated"},
     {"key": "new-contributor", "label": "New Contributors"},
@@ -182,7 +190,7 @@ def _parse_project_slug(project: str) -> tuple[str, str] | None:
     return None
 
 
-def _queue_members_q(queue: str, readiness_off: Q | None = None) -> Q:
+def _queue_members_q(queue: str, readiness_off: Q | None = None, team: Sequence[str] = ()) -> Q:
     """The rows a queue tab shows.
 
     Every tab but two is open PRs routed to it. The Zombie Queue holds closed
@@ -220,6 +228,15 @@ def _queue_members_q(queue: str, readiness_off: Q | None = None) -> Q:
         # A committer approved it and a reviewer left a critical-severity
         # draft — recomputed on every agent run (review/approved_critical.py).
         return Q(state="open", approved_critical=True)
+    if queue == MY_TEAM_QUEUE:
+        # Open PRs a teammate authored. Case-insensitive per login: the config
+        # and the forge need not agree on casing. No team, no rows.
+        if not team:
+            return Q(pk__in=[])
+        by_team = Q()
+        for login in team:
+            by_team |= Q(author__iexact=login)
+        return Q(state="open") & by_team
     # A PR can be in several queues at once; match membership, not just the
     # primary queue, so e.g. a mentioned new-contributor PR shows under both
     # tabs. PullRequest.queue_filter is SQLite-safe (no JSON-array contains).
@@ -276,13 +293,14 @@ def index(request: HttpRequest) -> HttpResponse:
     project_type = request.GET.get("project_type", "")
     project = request.GET.get("project", "")
     workspace_projects = _get_workspace_projects(request)
+    team = _team_members()
 
     # Projects that turned merge readiness off keep no place in that tab,
     # whatever their rows still say (the poller clears those within the hour).
     readiness_off = _merge_readiness_disabled_q()
     prs = (
         PullRequest.objects.select_related("project")
-        .filter(_queue_members_q(queue, readiness_off), project__enabled=True)
+        .filter(_queue_members_q(queue, readiness_off, team), project__enabled=True)
         .filter(Project.configured_q(lookup="project"))
         .annotate(last_local_action_at=Max("actions__created_at"))
         .order_by(*_queue_ordering(queue))
@@ -450,7 +468,7 @@ def index(request: HttpRequest) -> HttpResponse:
     if parsed_project is not None:
         base_qs = base_qs.filter(project__owner=parsed_project[0], project__repo=parsed_project[1])
     queue_counts: dict[str, int] = {
-        tab["key"]: base_qs.filter(_queue_members_q(tab["key"], readiness_off)).count()
+        tab["key"]: base_qs.filter(_queue_members_q(tab["key"], readiness_off, team)).count()
         for tab in QUEUE_TABS
     }
     queue_tabs_with_counts = [
@@ -496,8 +514,21 @@ def index(request: HttpRequest) -> HttpResponse:
             "ci_failure_tab": ci_failure_tab,
             "fork_setup_queue": FORK_SETUP_QUEUE,
             "fork_setup_tab": fork_setup_tab,
+            "my_team_queue": MY_TEAM_QUEUE,
+            "team_members": team,
         },
     )
+
+
+def _team_members() -> list[str]:
+    """``team.members`` from operator.yaml; empty when it can't be read."""
+    try:
+        from franktheunicorn.config.loader import get_operator_config
+
+        return list(get_operator_config().team.members)
+    except Exception:
+        logger.debug("Could not read team.members from the operator config", exc_info=True)
+        return []
 
 
 def _merge_readiness_disabled_q() -> Q | None:
@@ -535,6 +566,10 @@ def _queue_ordering(queue: str) -> tuple[str | OrderBy, ...]:
             F("fork_setup__checked_at").desc(nulls_last=True),
             "-github_updated_at",
         )
+    if queue == MY_TEAM_QUEUE:
+        # A "what is my team up to" list: latest activity on top, whatever it
+        # scored — a teammate's PR is worth knowing about at any score.
+        return ("-github_updated_at", "-number")
     if queue == "intending-to-merge":
         # A follow-up list, not a triage list: the approval that has waited
         # longest is the one to act on first, whatever it scored.

@@ -328,6 +328,7 @@ class Watcher:
                 self._oc.github_username,
                 since,
                 watched_users=watched,
+                team_members=self._oc.team.members,
                 repo_path=self._clone_path(pc),
                 merge_intent=self._oc.merge_intent,
                 concurrency=max(1, self._oc.worker_pool.refresh_concurrency),

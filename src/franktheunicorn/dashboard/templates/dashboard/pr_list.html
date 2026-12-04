@@ -55,6 +55,12 @@
 </div>
 {% endif %}
 
+{% if active_queue == my_team_queue and team_members %}
+<div class="mc-intro">
+    <p class="muted">Open PRs by your team ({{ team_members|join:", " }}), most recently updated first. Each also stays in whatever queue it was routed to. The list comes from <code>team.members</code> in operator.yaml.</p>
+</div>
+{% endif %}
+
 {% if active_queue == security_findings_queue %}
 <div class="mc-intro">
     <p class="muted">PRs the review pipeline flagged for possible security issues — the <code>security</code> and <code>security-context</code> LLM checks found something worth a look. Open a PR to triage.</p>
@@ -201,6 +207,14 @@
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No fork-setup problems waiting for you.</p>
     <p>Press <strong>Find PRs that need setup</strong> to look for PRs whose CI never ran.</p>
+    {% elif active_queue == my_team_queue %}
+    <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
+    {% if team_members %}
+    <p>No open PRs by your team in the configured projects.</p>
+    {% else %}
+    <p>No team configured.</p>
+    <p>List your teammates' forge logins under <code>team: members:</code> in operator.yaml. This tab reads it on the next page load; restart the worker so it also keeps their PRs fresh.</p>
+    {% endif %}
     {% elif active_queue == ci_failures_queue %}
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No CI failures waiting for you.</p>
