@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from franktheunicorn.config.models import APIMisuseConfig
+    from franktheunicorn.data_access.package_registry import PackageDocs
     from franktheunicorn.review.backends.base import PRContext
 
 logger = logging.getLogger(__name__)
@@ -112,18 +113,35 @@ class APIMisuseCheck(BaseCheck):
         self._package_roots = list(package_roots or [])
         self._repo_path = repo_path
 
-    def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
+    def _resolve_docs(self, diff: str) -> list[PackageDocs]:
+        if not self._config.enabled:
+            return []
         sites = extract_calls(diff, project_packages=self._package_roots)
-        docs = (
-            resolve_call_docs(
-                sites,
-                self._config,
-                diff=diff,
-                repo_path=self._repo_path,
+        if not sites:
+            return []
+        return resolve_call_docs(sites, self._config, diff=diff, repo_path=self._repo_path)
+
+    def skip_reason(self, pr_context: PRContext, diff: str) -> str:
+        """Skip when there are no upstream docs to compare the calls against.
+
+        The prompt says to stay silent without docs, so that call can only
+        answer "nothing". Measured 2026-12-02: all 854 Spark runs in a day did,
+        at ~17K prompt tokens each, out of the gateway's per-minute budget.
+        """
+        reason = super().skip_reason(pr_context, diff)
+        if reason:
+            return reason
+        if not self._config.enabled:
+            return "api_misuse.enabled is false, so no upstream docs are looked up"
+        if not self._resolve_docs(diff):
+            return (
+                "no upstream docs for third-party calls in this diff "
+                "(see api_misuse.registries; Scala calls are not extracted)"
             )
-            if (sites and self._config.enabled)
-            else []
-        )
+        return ""
+
+    def build_prompt(self, diff: str, pr_context: PRContext) -> tuple[str, str]:
+        docs = self._resolve_docs(diff)
 
         system_prompt = _SYSTEM_PROMPT.format(
             schema=finding_schema_json(),

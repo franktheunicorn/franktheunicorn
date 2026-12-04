@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from franktheunicorn.config.models import APIMisuseConfig
 from franktheunicorn.data_access.package_registry import PackageDocs, Registry, format_docs_block
 from franktheunicorn.review.checks.api_misuse import APIMisuseCheck
@@ -81,6 +83,36 @@ diff --git a/foo.py b/foo.py
         )
         _system, user = check.build_prompt(diff, ctx)
         assert "Upstream docs" not in user
+
+
+class TestAPIMisuseSkip:
+    """Without docs the prompt can only answer "nothing", so it is not sent."""
+
+    def test_skips_when_disabled(self) -> None:
+        check = APIMisuseCheck(config=APIMisuseConfig(enabled=False))
+        assert "api_misuse.enabled" in check.skip_reason(make_pr_context(), _DIFF)
+
+    def test_skips_without_external_calls(self) -> None:
+        check = APIMisuseCheck(config=APIMisuseConfig(enabled=True))
+        assert "no upstream docs" in check.skip_reason(make_pr_context(), "+ x\n")
+
+    @pytest.mark.parametrize("found", [True, False])
+    def test_runs_only_when_docs_were_found(
+        self, monkeypatch: pytest.MonkeyPatch, found: bool
+    ) -> None:
+        docs = PackageDocs(
+            registry=Registry.PYPI,
+            package="pandas",
+            version="2.0.0",
+            qualified_name="pandas.DataFrame.apply",
+            docstring="Apply a function.",
+        )
+        monkeypatch.setattr(
+            "franktheunicorn.review.checks.api_misuse.resolve_call_docs",
+            lambda *a, **k: [docs] if found else [],
+        )
+        check = APIMisuseCheck(config=APIMisuseConfig(enabled=True))
+        assert (check.skip_reason(make_pr_context(), _DIFF) == "") is found
 
 
 class TestFormatDocsBlock:

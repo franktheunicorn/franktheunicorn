@@ -137,11 +137,13 @@ class TestRunEnabledChecksGating:
 
     def test_code_pr_runs_everything(self, db_pr: PullRequest) -> None:
         ran = self._run(db_pr, ["python/pyspark/sql.py"])
-        assert ran == ["security", "api-misuse", "pr-description"]
+        # api-misuse passes the file gate, then skips: no upstream docs for "diff".
+        assert ran == ["security", "pr-description"]
 
     def test_unknown_files_run_everything(self, db_pr: PullRequest) -> None:
         ran = self._run(db_pr, [])
-        assert ran == ["security", "api-misuse", "pr-description"]
+        # api-misuse passes the file gate, then skips: no upstream docs for "diff".
+        assert ran == ["security", "pr-description"]
 
     def test_skipped_checks_leave_no_run_record(self, db_pr: PullRequest) -> None:
         """ "Not run" must not read as "ran clean" on the dashboard."""
