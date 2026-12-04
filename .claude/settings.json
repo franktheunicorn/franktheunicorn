@@ -17,7 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/pre-push-lint.sh"
+            "command": ".claude/hooks/pre-push-lint.sh",
+            "timeout": 600
           }
         ]
       }
