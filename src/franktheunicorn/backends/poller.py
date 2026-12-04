@@ -501,6 +501,7 @@ def _refresh_one_pull_request(
         pr_obj.head_branch = head_branch
     if base_branch and pr_obj.base_branch != base_branch:
         pr_obj.base_branch = base_branch
+    note_default_branch(project, detail)
 
     # Reviews and CI for the almost-ready-to-merge queue: three more read
     # calls, each degrading on its own (scoring/merge_readiness.py). The
@@ -1529,7 +1530,7 @@ def _route_pr_to_queue(
     project_config: ProjectConfig | None = None,
 ) -> None:
     """Set queue and boolean flags based on moderation flags."""
-    from franktheunicorn.review.checks.backport import declares_backport
+    from franktheunicorn.review.checks.backport import is_backport_pr
     from franktheunicorn.scoring.moderation import compute_moderation_flags
 
     pr_dict: dict[str, object] = {
@@ -1604,8 +1605,14 @@ def _route_pr_to_queue(
             queues.append("your-prs")
         # Backports are reviewed upstream already and time-boxed by the release,
         # so they sit ahead of the general pile (but not the digest's Your PRs).
-        if declares_backport(
-            pr_obj.title, pr_obj.body, pr_obj.labels, pr_obj.project.owner, pr_obj.project.repo
+        # Only a PR into a non-primary branch can be one: a PR into master that
+        # says "cherry-pick" is the original, or prose, never a backport.
+        if is_backport_pr(
+            pr_obj.title,
+            pr_obj.body,
+            pr_obj.labels,
+            pr_obj.base_branch,
+            pr_obj.project.default_branch,
         ):
             queues.append("backport")
         if pr_obj.is_mentioned:
@@ -1665,6 +1672,53 @@ def _refresh_contributors_cache(
     logger.debug("Contributor fetch for %s/%s returned no contributors", owner, repo)
 
 
+#: The fields ``_route_pr_to_queue`` writes. A re-route saves exactly these.
+ROUTING_FIELDS = (
+    "queue",
+    "queues",
+    "is_operator_pr",
+    "is_new_contributor",
+    "is_mentioned",
+    "is_low_context",
+    "is_likely_unowned",
+)
+
+
+def _routing_state(pr_obj: PullRequest) -> tuple[object, ...]:
+    return tuple(
+        tuple(pr_obj.queues or []) if field == "queues" else getattr(pr_obj, field)
+        for field in ROUTING_FIELDS
+    )
+
+
+def reroute_pull_request(
+    pr_obj: PullRequest,
+    operator_username: str,
+    project_config: ProjectConfig | None,
+    *,
+    save: bool = True,
+) -> bool:
+    """Recompute one PR's queues and flags from what is stored on it.
+
+    No forge reads: the routing inputs (title, body, labels, base branch, the
+    persisted score breakdown, the project's contributor cache) are all on the
+    rows. Saves only when something moved (and *save* is set); returns whether
+    it did move.
+    """
+    before = _routing_state(pr_obj)
+    _route_pr_to_queue(
+        pr_obj,
+        operator_username,
+        list(pr_obj.project.contributors_cache or []),
+        _has_contributor_evidence(pr_obj.project),
+        project_config,
+    )
+    changed = _routing_state(pr_obj) != before
+    if changed and save:
+        pr_obj.save(update_fields=list(ROUTING_FIELDS))
+    return changed
+
+
 def _reroute_pull_requests(
     pull_requests: list[PullRequest],
     operator_username: str,
@@ -1672,43 +1726,30 @@ def _reroute_pull_requests(
 ) -> None:
     """Recompute moderation queues after a batch has fully populated local authors."""
     for pr_obj in pull_requests:
-        before = (
-            pr_obj.queue,
-            tuple(pr_obj.queues or []),
-            pr_obj.is_operator_pr,
-            pr_obj.is_new_contributor,
-            pr_obj.is_mentioned,
-            pr_obj.is_low_context,
-            pr_obj.is_likely_unowned,
-        )
-        _route_pr_to_queue(
-            pr_obj,
-            operator_username,
-            list(pr_obj.project.contributors_cache or []),
-            _has_contributor_evidence(pr_obj.project),
-            project_config,
-        )
-        after = (
-            pr_obj.queue,
-            tuple(pr_obj.queues or []),
-            pr_obj.is_operator_pr,
-            pr_obj.is_new_contributor,
-            pr_obj.is_mentioned,
-            pr_obj.is_low_context,
-            pr_obj.is_likely_unowned,
-        )
-        if after != before:
-            pr_obj.save(
-                update_fields=[
-                    "queue",
-                    "queues",
-                    "is_operator_pr",
-                    "is_new_contributor",
-                    "is_mentioned",
-                    "is_low_context",
-                    "is_likely_unowned",
-                ]
-            )
+        reroute_pull_request(pr_obj, operator_username, project_config)
+
+
+def _base_ref(pr_data: dict[str, Any]) -> str:
+    """The PR's base branch name from a GitHub-shaped payload, or ""."""
+    base = pr_data.get("base")
+    if isinstance(base, dict):
+        return str(base.get("ref") or "")
+    return ""
+
+
+def note_default_branch(project: Project, pr_data: dict[str, Any]) -> None:
+    """Store the repo's default branch when a PR payload names it.
+
+    GitHub and Gitea put the base repository (``default_branch`` included) on
+    every PR, listing and detail alike; GitLab's normalised payload does not,
+    and then nothing is written. Saved only on a change.
+    """
+    base = pr_data.get("base")
+    repo = base.get("repo") if isinstance(base, dict) else None
+    default = repo.get("default_branch") if isinstance(repo, dict) else None
+    if isinstance(default, str) and default and project.default_branch != default:
+        project.default_branch = default[:255]
+        project.save(update_fields=["default_branch"])
 
 
 def _parse_github_datetime(dt_str: str | None) -> datetime | None:
@@ -1789,6 +1830,14 @@ def _upsert_pull_request(
         defaults["agent_session_url"] = session.session_url if session else ""
         defaults["agent_task_id"] = session.task_id if session else ""
         defaults["likely_ai_generated"] = session is not None
+
+        # The listing carries the base ref too, so a row that is only ever
+        # listed (or re-routed in a batch before its refresh) still knows
+        # where it lands — the Backports tab needs it.
+        base_ref = _base_ref(pr_data)
+        if base_ref:
+            defaults["base_branch"] = base_ref
+        note_default_branch(project, pr_data)
 
     # changed_files: None means "fetch failed, keep what we have".
     if changed_files is not None:

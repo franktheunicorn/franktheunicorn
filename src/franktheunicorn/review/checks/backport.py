@@ -127,6 +127,48 @@ def declares_backport(title: str, body: str, labels: list[object], owner: str, r
     return bool(_DECLARES_BACKPORT.search(cleaned))
 
 
+#: Names that are a repository's primary line when the forge has not said which
+#: branch is its default (GitLab's MR payload, a row ingested before
+#: ``Project.default_branch`` existed). Release lines never are.
+WELL_KNOWN_PRIMARY_BRANCHES = frozenset({"master", "main", "trunk"})
+
+
+def targets_primary_branch(base_branch: str, default_branch: str = "") -> bool:
+    """Whether a PR's base is the repository's primary branch.
+
+    The forge's own ``default_branch`` decides when it is known; otherwise the
+    well-known names do. An unknown base (a scrape row, a search hit never
+    refreshed) is *not* primary: nothing says it is, so text decides alone.
+    """
+    base = (base_branch or "").strip()
+    if not base:
+        return False
+    default = (default_branch or "").strip()
+    if default:
+        return base == default
+    return base.lower() in WELL_KNOWN_PRIMARY_BRANCHES
+
+
+def is_backport_pr(
+    title: str,
+    body: str,
+    labels: list[object],
+    base_branch: str,
+    default_branch: str = "",
+) -> bool:
+    """Whether a PR belongs in the Backports tab.
+
+    A backport lands on a branch other than the primary one, so a PR into
+    master/main is never one, whatever its text says — a fix that mentions it
+    "backports" a helper, cherry-picks a commit from a fork, or is the original
+    of a later backport all read as backports to :func:`declares_backport`.
+    Past that gate the text decides.
+    """
+    if targets_primary_branch(base_branch, default_branch):
+        return False
+    return declares_backport(title, body, labels, "", "")
+
+
 @dataclass(frozen=True)
 class BackportReference:
     """A single backport/cherry-pick source reference parsed from PR text."""
