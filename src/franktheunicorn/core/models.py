@@ -41,6 +41,11 @@ class Project(models.Model):
     #: list; committers_cache_at says when it was taken.
     committers_cache = models.JSONField(default=list, blank=True)
     committers_cache_at = models.DateTimeField(null=True, blank=True)
+    #: The repository's default (primary) branch as the forge reports it on a
+    #: PR's base repo ("master" on Spark). Blank until a payload names it; the
+    #: Backports tab then falls back to the well-known names
+    #: (review/checks/backport.py).
+    default_branch = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
