@@ -1,6 +1,6 @@
 """Read-only: for the N most recent apache/spark PRs, read their fork's CI runs.
 Usage: python3 fetch_forks.py OUT.jsonl [N=120]. Needs `gh` logged in. Makes only GET calls."""
-import json, os, re, subprocess, sys
+import json, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 def gh(path, raw=False):

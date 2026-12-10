@@ -1,6 +1,6 @@
 """Replay franktheunicorn's existing rule layer (ci_failure.classify_by_rules + fallback_finding)
 over the fork job data, building CIFailure the way GitHubClient.get_commit_check_failures would."""
-import json, os, sys, re
+import json, os, sys
 import django
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", sys.argv[1])
 django.setup()

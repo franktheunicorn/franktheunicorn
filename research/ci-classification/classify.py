@@ -1,5 +1,5 @@
 """Prototype classifier for Spark fork CI failures. Job-level rules -> per-run root causes -> per-PR."""
-import json, re, os, subprocess, sys
+import json, re, os, subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -85,7 +85,6 @@ def classify_job(j):
     if re.search(r"dpkg was interrupted|failed to solve: process \"/bin/sh -c .*apt|Docker pull failed|buildx failed", t): return ("apt-docker-infra", "infra", "")
     if SETUP_STEPS.match(step): return ("setup-step", "infra", step)
     if step == "Scala linter":
-        m = re.search(r"Unformatted files found|on project (spark-[\w-]+?)_2\.13", t)
         if "Unformatted files found" in t:
             proj = re.search(r"on project (spark-[\w-]+?)_2\.13", t)
             return ("scalafmt", "pr", proj.group(1) if proj else "")
@@ -134,7 +133,6 @@ def classify_test(pr, suites, cases, text):
         src = suite_file(s) if s != "?" else []
         new_in_pr = [f for f in changed_test if any(f.endswith(os.path.basename(x)) for x in src)] or [f for f in changed_test if s.split(".")[-1] in f]
         if new_in_pr:
-            added = any(f in changed and s.split('.')[-1] in f for f in changed)
             out.append(("test-touched", s, new_in_pr[0])); continue
         others = CROSS.get(s, set()) - {pr}
         if others:
