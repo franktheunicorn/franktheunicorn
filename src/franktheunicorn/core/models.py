@@ -625,6 +625,7 @@ class OperatorAction(models.Model):
         ("post_ci_failure_comment", "Posted CI-Failure Comment"),
         ("dismiss_ci_failure", "Dismissed CI Failure"),
         ("restore_ci_failure", "Restored CI Failure"),
+        ("update_branch_ci_failure", "Merged Base Into PR (CI Failure)"),
         ("post_fork_setup_comment", "Posted Fork-Setup Comment"),
         ("dismiss_fork_setup", "Dismissed Fork Setup"),
         ("restore_fork_setup", "Restored Fork Setup"),

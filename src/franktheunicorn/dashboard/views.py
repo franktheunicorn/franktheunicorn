@@ -1083,7 +1083,11 @@ def _ci_failure_context(
     when a post was refused, so the re-rendered panel does not throw their
     edit away.
     """
-    from franktheunicorn.review.ci_failure import findings_from
+    from franktheunicorn.review.ci_failure import (
+        compose_update_comment,
+        findings_from,
+        update_branch_helps,
+    )
 
     per_pr_lookups = in_flight is None
     if in_flight is None:
@@ -1100,9 +1104,24 @@ def _ci_failure_context(
         )
         last_failed = last if last is not None and last.status == "failed" else None
     op = operator_username.lower()
+    findings = findings_from(row.failures) if row is not None else []
+    update_helps = row is not None and row.is_classified and update_branch_helps(findings)
     return {
         "row": row,
-        "findings": findings_from(row.failures) if row is not None else [],
+        "findings": findings,
+        # Merging the base in answers every finding: offer to do it for the
+        # author, with a comment saying so (ci_failure_update_branch).
+        "update_helps": update_helps,
+        "update_body": (
+            compose_update_comment(
+                findings,
+                author=pr.author,
+                head_sha=row.head_sha,
+                base_branch=pr.base_branch,
+            )
+            if update_helps and row is not None
+            else ""
+        ),
         "in_flight": in_flight,
         "last_failed": last_failed,
         "is_own": pr.is_operator_pr or (bool(op) and pr.author.lower() == op),
@@ -1316,6 +1335,155 @@ def ci_failure_post(request: HttpRequest, pr_id: int) -> HttpResponse:
     comment_id = comment.get("id") if isinstance(comment, dict) else None
     record_posted(row, body, comment_id if isinstance(comment_id, int) else None)
     return _ci_failure_response(request, pr, note=f"Posted on {pr.project} #{pr.number}.")
+
+
+@require_POST
+def ci_failure_requeue_all(request: HttpRequest) -> HttpResponse:
+    """The "Re-classify all" button: forget every current draft and queue them all.
+
+    For after the rules change. Posted and dismissed rows are kept as they
+    are; everything still waiting on the operator is read again. Database work
+    in-request; the reading is the worker's, at bulk priority, with no
+    ``max_per_run`` budget.
+    """
+    from franktheunicorn.review.ci_failure import requeue_all
+
+    back = f"{reverse('dashboard:index')}?queue={CI_FAILURES_QUEUE}"
+    results = requeue_all(_project_configs_by_name().values())
+    queued = sum(r.queued for r in results)
+    reset = sum(r.reset for r in results)
+    if not results or not (queued or reset):
+        messages.info(request, "No failing PR to re-classify.")
+    else:
+        messages.success(
+            request,
+            f"Reset {reset} classification(s) and queued {queued} for the worker (bulk "
+            "priority). Reload this tab in a few minutes.",
+        )
+    return redirect(back)
+
+
+@require_POST
+def ci_failure_freshness(request: HttpRequest, pr_id: int) -> HttpResponse:
+    """Has the author pushed since the failed run? Read live when a row is opened.
+
+    The tab shows what the last poll stored, and a push does not reach it until
+    the next one; posting re-reads anyway, but the operator should know before
+    they start editing a draft about a commit that is gone. A small fragment,
+    not the panel, so it can load lazily without re-rendering what they are
+    typing into.
+    """
+    pr = get_object_or_404(PullRequest.objects.select_related("project"), pk=pr_id)
+    row = get_object_or_404(CIFailureAssessment, pull_request=pr)
+    from franktheunicorn.review.ci_failure import Freshness, check_pushed_since
+
+    client = _make_posting_client(pr)
+    if client is None:
+        fresh = Freshness(False, "", "", "Could not check for new pushes: no forge client.")
+    else:
+        try:
+            fresh = check_pushed_since(client, row)  # type: ignore[arg-type]
+        finally:
+            client.close()  # type: ignore[attr-defined]
+    return render(request, "dashboard/_ci_failure_freshness.html", {"fresh": fresh})
+
+
+@require_POST
+def ci_failure_update_branch(request: HttpRequest, pr_id: int) -> HttpResponse:
+    """Merge the base branch into the PR for its author, then comment saying so.
+
+    For a red run that is not the PR's fault (a flake, a failure already on
+    the base branch): a fresh merge of the base picks up any fix there and
+    starts a new run, so the author has nothing to do. The same live checks as
+    Post (open, same head, still red) plus "Allow edits by maintainers" on a
+    fork; GitHub's ``expected_head_sha`` refuses the merge if the author pushed
+    after that read. The comment goes out only once the forge accepted the
+    update.
+    """
+    pr = get_object_or_404(PullRequest.objects.select_related("project"), pk=pr_id)
+    row = CIFailureAssessment.objects.filter(pull_request=pr).first()
+    username = _operator_username()
+
+    def refuse(message: str) -> HttpResponse:
+        return _ci_failure_response(request, pr, note=message, error=True)
+
+    if row is None or not row.is_classified:
+        return refuse("Nothing to do: this PR's CI failure has not been classified yet.")
+    if pr.is_operator_pr or (username and pr.author.lower() == username.lower()):
+        return refuse("This is your own PR; update it from your checkout.")
+    if row.disposition != "pending":
+        return refuse("Already handled for this commit.")
+    if row.head_sha != pr.head_sha:
+        return refuse("This is for an older commit; re-classify first.")
+
+    from franktheunicorn.backends.mentions import escape_handles, normalize_allowlist
+    from franktheunicorn.review.ci_failure import (
+        compose_update_comment,
+        findings_from,
+        record_branch_updated,
+        update_branch_blocker,
+        update_branch_helps,
+    )
+
+    findings = findings_from(row.failures)
+    if not update_branch_helps(findings):
+        return refuse(
+            "Merging the base branch would not fix what failed here; post the comment instead."
+        )
+    submitted = request.POST.get("body")
+    body = (
+        submitted
+        if submitted is not None
+        else compose_update_comment(
+            findings, author=pr.author, head_sha=row.head_sha, base_branch=pr.base_branch
+        )
+    ).strip()
+    if not body:
+        return refuse("Nothing to post: the comment is empty.")
+    body = escape_handles(body, normalize_allowlist([pr.author, *_mention_allowlist()]))
+
+    client = _make_posting_client(pr)
+    if client is None:
+        return refuse("Cannot update: no forge client/token configured.")
+    owner, repo = pr.project.owner, pr.project.repo
+    comment: object = None
+    try:
+        try:
+            blocker = update_branch_blocker(client, row)  # type: ignore[arg-type]
+            if blocker:
+                return refuse(f"Not updated: {blocker}.")
+            try:
+                client.update_pull_request_branch(  # type: ignore[attr-defined]
+                    owner, repo, pr.number, row.head_sha
+                )
+            except NotImplementedError:
+                return refuse("This forge cannot update a PR's branch from here.")
+            except Exception as exc:
+                logger.warning("Update branch refused for PR #%d: %s", pr.number, exc)
+                return refuse(f"The forge refused to update the branch ({exc}). Nothing posted.")
+            try:
+                comment = client.create_issue_comment(  # type: ignore[attr-defined]
+                    owner, repo, pr.number, body
+                )
+            except Exception:
+                logger.exception("Update-branch comment failed for PR #%d", pr.number)
+                return refuse(
+                    "The branch was updated, but the comment failed (see web log). "
+                    "Post it from the draft below."
+                )
+        finally:
+            client.close()  # type: ignore[attr-defined]
+    except Exception:
+        logger.exception("Update branch failed for PR #%d", pr.number)
+        return refuse("Update failed (see web log).")
+    comment_id = comment.get("id") if isinstance(comment, dict) else None
+    record_branch_updated(row, body, comment_id if isinstance(comment_id, int) else None)
+    return _ci_failure_response(
+        request,
+        pr,
+        note=f"Merged {pr.base_branch or 'the base branch'} into {pr.project} #{pr.number} "
+        "and commented; CI re-runs on the new commit.",
+    )
 
 
 @require_POST

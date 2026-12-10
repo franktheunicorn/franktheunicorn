@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 import httpx
@@ -942,7 +943,15 @@ class TestCommitCheckFailures:
     FORK_JOBS = f"{API}/repos/newbie/spark/actions/runs/4242/jobs?filter=latest&per_page=100&page=1"
 
     @pytest.fixture
-    def client(self) -> GitHubClient:
+    def client(self, httpx_mock: HTTPXMock) -> GitHubClient:
+        # Every failed job's annotations are read; these tests are about the
+        # rest, so an empty list answers unless a test registers its own.
+        httpx_mock.add_response(
+            url=re.compile(r".*/check-runs/\d+/annotations\?per_page=50$"),
+            json=[],
+            is_optional=True,
+            is_reusable=True,
+        )
         c = GitHubClient(token="test-token", base_url=self.API)
         yield c
         c.close()
@@ -1004,6 +1013,7 @@ class TestCommitCheckFailures:
                 "title": "Test results",
                 "summary": "[See test results](https://github.com/newbie/spark/actions/runs/4242)",
                 "log": "[error] Foo.scala:9: line is too long",
+                "annotations": "",
                 "linked_run": "newbie/spark#4242",
             }
         ]
@@ -1154,6 +1164,106 @@ class TestCommitCheckFailures:
         assert set(outputs) == {"Build"}
         assert "Log excerpt (Run / Build modules: sql):" in outputs["Build"]
         assert "- join *** FAILED ***" in outputs["Build"]
+
+    def test_test_report_annotations_go_to_the_shard_that_failed(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [self._build_check()]})
+        httpx_mock.add_response(
+            url=self.FORK_JOBS,
+            json={
+                "jobs": [
+                    {
+                        "id": 2,
+                        "name": "Run / Build modules: hive - other tests",
+                        "conclusion": "failure",
+                    },
+                    {"id": 3, "name": "Report test results", "conclusion": "failure"},
+                ]
+            },
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/newbie/spark/actions/jobs/2/logs", text="[error] x"
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/newbie/spark/check-runs/3/annotations?per_page=50",
+            json=[
+                {
+                    "title": "bindingPolicy (o.a.s.SparkConfigBindingPolicySuite) failed",
+                    "message": "test-results-hive-- other tests-21-hadoop3-hive2.3/sql/x.xml",
+                },
+                {"title": "", "message": "Node.js 20 is deprecated. Please update."},
+                {"title": "OrphanSuite.case", "message": "java.lang.IllegalStateException"},
+            ],
+        )
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
+        failures = client.get_commit_check_failures("apache", "spark", "abc")
+        by_job = {f["job"]: f for f in failures}
+        assert (
+            "SparkConfigBindingPolicySuite"
+            in by_job["Run / Build modules: hive - other tests"]["annotations"]
+        )
+        # Unmatched lines stay on the report entry; the noise is gone.
+        assert by_job["Report test results"]["annotations"] == (
+            "OrphanSuite.case: java.lang.IllegalStateException"
+        )
+        # The report job's own log is not fetched.
+        assert not any("/jobs/3/logs" in str(r.url) for r in httpx_mock.get_requests())
+
+    def test_a_stale_pending_mirror_reads_the_run_it_stands_for(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        pending = {**self._build_check(), "status": "in_progress", "conclusion": None}
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [pending]}, is_reusable=True)
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/newbie/spark/actions/runs/4242",
+            json={"status": "completed", "conclusion": "failure"},
+            is_reusable=True,
+        )
+        httpx_mock.add_response(
+            url=self.FORK_JOBS,
+            json={"jobs": [{"id": 2, "name": "Run / Build modules: sql", "conclusion": "failure"}]},
+        )
+        httpx_mock.add_response(url=f"{self.API}/repos/newbie/spark/actions/jobs/2/logs", text="")
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []}, is_reusable=True)
+        checks = client.get_commit_checks("apache", "spark", "abc")
+        assert (checks[0]["status"], checks[0]["conclusion"]) == ("completed", "failure")
+        failures = client.get_commit_check_failures("apache", "spark", "abc")
+        assert [f["job"] for f in failures] == ["Run / Build modules: sql"]
+
+    def test_a_pending_mirror_whose_run_is_still_going_stays_pending(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        pending = {**self._build_check(), "status": "in_progress", "conclusion": None}
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [pending]})
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/newbie/spark/actions/runs/4242",
+            json={"status": "in_progress", "conclusion": None},
+        )
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
+        checks = client.get_commit_checks("apache", "spark", "abc")
+        assert checks[0]["status"] == "in_progress"
+
+    def test_update_branch(self, httpx_mock: HTTPXMock, client: GitHubClient) -> None:
+        from franktheunicorn.backends.github import UpdateBranchError
+
+        url = f"{self.API}/repos/apache/spark/pulls/7/update-branch"
+        httpx_mock.add_response(
+            url=url,
+            method="PUT",
+            status_code=202,
+            json={"message": "Updating pull request branch."},
+        )
+        assert client.update_pull_request_branch("apache", "spark", 7, "abc") == (
+            "Updating pull request branch."
+        )
+        sent = httpx_mock.get_requests()[-1]
+        assert sent.read() == b'{"expected_head_sha":"abc"}'
+        httpx_mock.add_response(
+            url=url, method="PUT", status_code=422, json={"message": "merge conflict"}
+        )
+        with pytest.raises(UpdateBranchError, match="422: merge conflict"):
+            client.update_pull_request_branch("apache", "spark", 7, "abc")
 
     def test_a_run_in_the_same_repo_is_not_a_linked_run(self) -> None:
         from franktheunicorn.backends.github import _first_failed_step, _linked_run

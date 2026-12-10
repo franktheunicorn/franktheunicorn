@@ -274,7 +274,7 @@ class TestScan:
         self, client: Client, project: Project
     ) -> None:
         pr = _red_pr(project)
-        pc = ProjectConfig(owner="apache", repo="spark")  # ci_failure.enabled is False
+        pc = ProjectConfig(owner="apache", repo="spark", ci_failure=CIFailureConfig(enabled=False))
         with patch(f"{_VIEWS}._project_configs_by_name", return_value={"apache/spark": pc}):
             response = client.post("/ci-failures/scan/")
         assert response.status_code == 302
@@ -439,7 +439,8 @@ class TestPost:
         forge = _forge(detail={"state": "open", "head": {"sha": "head2"}})
         html = _post(client, row.pull_request, forge, body="My rewritten comment.")
         assert ">My rewritten comment.</textarea>" in html
-        assert '<details class="cif-draft" open>' in html
+        assert 'class="cif-draft" id="cif-draft-' in html
+        assert '" open>' in html.split('class="cif-draft" id="cif-draft-', 1)[1][:40]
         row.refresh_from_db()
         assert row.edited_body == ""  # nothing was posted, so nothing was recorded
 
@@ -536,3 +537,210 @@ class TestDismiss:
     ) -> None:
         pr = _red_pr(project)
         assert client.post(f"/pr/{pr.pk}/ci-failure/dismiss/").status_code == 404
+
+
+_FLAKE_FINDING = {
+    "jobs": ["Run / Build modules: sql - slow tests"],
+    "category": "infra",
+    "cause": "flake",
+    "summary": "It hit the time limit.",
+    "remediation": "Re-run.",
+    "source": "rule",
+    "rule": "spark-job-timeout",
+}
+_FORK = {
+    "state": "open",
+    "head": {"sha": "head1", "repo": {"full_name": "newbie/spark"}},
+    "base": {"repo": {"full_name": "apache/spark"}},
+    "maintainer_can_modify": True,
+}
+
+
+def _flaky(project: Project) -> CIFailureAssessment:
+    return _classified(project, cause="flake", failures=[_FLAKE_FINDING])
+
+
+def _update(client: Client, pr: PullRequest, forge: Any, **data: str) -> str:
+    with (
+        patch(f"{_VIEWS}._make_posting_client", return_value=forge),
+        patch(f"{_VIEWS}._operator_username", return_value="holdenk"),
+    ):
+        response = client.post(f"/pr/{pr.pk}/ci-failure/update-branch/", data)
+    assert response.status_code == 200
+    return response.content.decode()
+
+
+@pytest.mark.django_db
+class TestUpdateBranch:
+    def test_offered_only_when_merging_the_base_answers_everything(
+        self, client: Client, project: Project
+    ) -> None:
+        flaky = _flaky(project)
+        theirs = _classified(project, pull_request=_red_pr(project, number=2))
+        html = client.get(TAB).content.decode()
+        assert f"/pr/{flaky.pull_request_id}/ci-failure/update-branch/" in html
+        assert f"/pr/{theirs.pull_request_id}/ci-failure/update-branch/" not in html
+
+    def test_merges_the_base_then_comments(self, client: Client, project: Project) -> None:
+        row = _flaky(project)
+        pr = row.pull_request
+        forge = _forge(detail=_FORK)
+        html = _update(client, pr, forge)
+        forge.update_pull_request_branch.assert_called_once_with(
+            "apache", "spark", pr.number, "head1"
+        )
+        body = forge.create_issue_comment.call_args.args[3]
+        assert body.startswith("Hi @newbie") and "It hit the time limit." in body
+        row.refresh_from_db()
+        assert (row.disposition, row.forge_comment_id) == ("posted", 4321)
+        assert OperatorAction.objects.filter(action_type="update_branch_ci_failure").exists()
+        assert "commented; CI re-runs" in html
+
+    def test_a_fork_that_does_not_allow_maintainer_edits_is_refused(
+        self, client: Client, project: Project
+    ) -> None:
+        row = _flaky(project)
+        forge = _forge(detail={**_FORK, "maintainer_can_modify": False})
+        html = _update(client, row.pull_request, forge)
+        assert "allowed edits from maintainers" in html
+        forge.update_pull_request_branch.assert_not_called()
+        forge.create_issue_comment.assert_not_called()
+
+    def test_a_forge_refusal_posts_nothing(self, client: Client, project: Project) -> None:
+        row = _flaky(project)
+        forge = _forge(detail=_FORK)
+        forge.update_pull_request_branch.side_effect = RuntimeError("422: merge conflict")
+        html = _update(client, row.pull_request, forge)
+        assert "refused to update the branch" in html
+        forge.create_issue_comment.assert_not_called()
+        row.refresh_from_db()
+        assert row.disposition == "pending"
+
+    def test_a_comment_failure_after_the_update_says_so(
+        self, client: Client, project: Project
+    ) -> None:
+        row = _flaky(project)
+        forge = _forge(detail=_FORK)
+        forge.create_issue_comment.side_effect = RuntimeError("boom")
+        html = _update(client, row.pull_request, forge)
+        assert "branch was updated, but the comment failed" in html
+
+    def test_an_authors_fix_is_refused(self, client: Client, project: Project) -> None:
+        row = _classified(project)
+        forge = _forge(detail=_FORK)
+        html = _update(client, row.pull_request, forge)
+        assert "would not fix what failed" in html
+        forge.update_pull_request_branch.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("setup", "message"),
+        [
+            ("unclassified", "not been classified"),
+            ("own", "your own PR"),
+            ("posted", "Already handled"),
+            ("old", "older commit"),
+        ],
+    )
+    def test_preconditions(
+        self, client: Client, project: Project, setup: str, message: str
+    ) -> None:
+        row = _flaky(project)
+        if setup == "unclassified":
+            row.status = "unclassified"
+        elif setup == "posted":
+            row.disposition = "posted"
+        elif setup == "old":
+            row.head_sha = "older"
+        row.save()
+        if setup == "own":
+            PullRequest.objects.filter(pk=row.pull_request_id).update(author="holdenk")
+        html = _update(client, PullRequest.objects.get(pk=row.pull_request_id), _forge())
+        assert message in html
+
+    def test_no_client(self, client: Client, project: Project) -> None:
+        row = _flaky(project)
+        assert "no forge client" in _update(client, row.pull_request, None)
+
+    def test_a_forge_without_the_api(self, client: Client, project: Project) -> None:
+        row = _flaky(project)
+        forge = _forge(detail=_FORK)
+        forge.update_pull_request_branch.side_effect = NotImplementedError
+        assert "cannot update a PR" in _update(client, row.pull_request, forge)
+
+
+@pytest.mark.django_db
+class TestFreshness:
+    def _fresh(self, client: Client, pr: PullRequest, forge: Any) -> str:
+        with patch(f"{_VIEWS}._make_posting_client", return_value=forge):
+            response = client.post(f"/pr/{pr.pk}/ci-failure/freshness/")
+        assert response.status_code == 200
+        return response.content.decode()
+
+    def test_the_detail_page_checks_on_load_and_the_tab_on_open(
+        self, client: Client, project: Project
+    ) -> None:
+        row = _classified(project)
+        detail = client.get(f"/pr/{row.pull_request_id}/").content.decode()
+        assert 'hx-trigger="load"' in detail
+        tab = client.get(TAB).content.decode()
+        assert f"toggle once from:#cif-draft-{row.pull_request_id}" in tab
+
+    def test_a_push_since_the_failure_is_flagged(self, client: Client, project: Project) -> None:
+        row = _classified(project)
+        forge = _forge(detail={"state": "open", "head": {"sha": "head2"}}, checks=RED)
+        html = self._fresh(client, row.pull_request, forge)
+        assert "Pushed since the failed run (head1 -&gt; head2)" in html
+        assert "is failing" in html
+        forge.get_commit_checks.assert_called_once_with("apache", "spark", "head2")
+        row.refresh_from_db()
+        assert row.last_error.startswith("pushed since: head2")
+
+    def test_no_push_says_so(self, client: Client, project: Project) -> None:
+        row = _classified(project)
+        html = self._fresh(client, row.pull_request, _forge())
+        assert "No push since the failed run (head1)" in html
+
+    def test_a_green_rerun_resolves_the_row(self, client: Client, project: Project) -> None:
+        row = _classified(project)
+        html = self._fresh(client, row.pull_request, _forge(checks=GREEN))
+        assert "passed" in html
+        row.refresh_from_db()
+        assert row.status == "resolved"
+
+    def test_no_client(self, client: Client, project: Project) -> None:
+        row = _classified(project)
+        assert "no forge client" in self._fresh(client, row.pull_request, None)
+
+
+@pytest.mark.django_db
+class TestRequeueAll:
+    def test_resets_and_queues_every_pending_row_but_keeps_posted_ones(
+        self, client: Client, project: Project
+    ) -> None:
+        pending = _classified(project)
+        posted = _classified(project, pull_request=_red_pr(project, number=2), disposition="posted")
+        pc = ProjectConfig(owner="apache", repo="spark", ci_failure=CIFailureConfig(max_per_run=1))
+        with patch(f"{_VIEWS}._project_configs_by_name", return_value={"apache/spark": pc}):
+            response = client.post("/ci-failures/requeue-all/")
+        assert response.status_code == 302
+        pending.refresh_from_db()
+        posted.refresh_from_db()
+        assert (pending.status, pending.comment_body) == ("unclassified", "")
+        assert posted.disposition == "posted"
+        assert WorkerCommand.objects.filter(
+            command="classify_pr_ci", pull_request=pending.pull_request
+        ).exists()
+        flashed = [str(m) for m in get_messages(response.wsgi_request)]
+        assert any("Reset 1 classification" in m for m in flashed)
+
+    def test_nothing_to_do(self, client: Client, project: Project) -> None:
+        pc = ProjectConfig(owner="apache", repo="spark")
+        with patch(f"{_VIEWS}._project_configs_by_name", return_value={"apache/spark": pc}):
+            response = client.post("/ci-failures/requeue-all/")
+        flashed = [str(m) for m in get_messages(response.wsgi_request)]
+        assert any("No failing PR" in m for m in flashed)
+
+    def test_the_tab_has_the_button(self, client: Client) -> None:
+        with patch(f"{_VIEWS}._project_configs_by_name", return_value={}):
+            html = client.get(TAB).content.decode()
+        assert "Re-classify all" in html

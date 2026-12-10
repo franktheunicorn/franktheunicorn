@@ -163,11 +163,36 @@ class TestSparkRules:
         assert (finding.category, finding.cause) == ("merge-conflict", "pr")
         assert "Rebase onto" in finding.remediation
 
-    def test_sync_step_without_a_conflict_is_left_for_the_model(self) -> None:
+    def test_sync_step_without_a_conflict_is_a_rerun_then_rebase(self) -> None:
         failure = CIFailure(
             check="Build", job=SQL_JOB, step="Checkout and sync Spark repository", log="fatal: x"
         )
-        assert _rules(failure) is None
+        finding = _rules(failure)
+        assert finding is not None
+        assert (finding.rule, finding.cause) == ("spark-sync-error", "flake")
+        assert "rebase onto the latest `master`" in finding.remediation
+
+    def test_composite_sync_step_conflict_is_a_rebase(self) -> None:
+        failure = CIFailure(
+            check="Build",
+            job=SQL_JOB,
+            step="Sync the current branch with the latest in Apache Spark",
+            log="CONFLICT (content): Merge conflict in a.scala",
+        )
+        finding = _rules(failure)
+        assert finding is not None
+        assert finding.rule == "spark-sync-conflict"
+
+    def test_all_zero_base_is_a_push_again(self) -> None:
+        failure = CIFailure(
+            check="Build",
+            job=SQL_JOB,
+            step="Checkout and sync Spark repository",
+            log="fatal: bad object " + "0" * 40,
+        )
+        finding = _rules(failure)
+        assert finding is not None
+        assert (finding.rule, finding.cause) == ("spark-sync-null-base", "setup")
 
     def test_environment_setup_step_is_a_rerun_pointing_at_the_fork_run(self) -> None:
         failure = CIFailure(
@@ -301,7 +326,9 @@ class TestProfilesAndProjectRules:
             CIFailureConfig(max_per_run=0)
         with pytest.raises(ValueError, match="active_within_days"):
             CIFailureConfig(active_within_days=-1)
-        assert CIFailureConfig().enabled is False  # the automatic pass is opt-in
+        # On by default: every red PR is read before the operator opens the tab.
+        assert CIFailureConfig().enabled is True
+        assert CIFailureConfig().skip_committers is False
 
 
 class TestGenericRules:
@@ -728,7 +755,12 @@ class TestBuildPrompt:
 @pytest.mark.django_db
 class TestCandidates:
     def test_only_recent_red_non_draft_prs_by_people_who_need_telling(self, spark: Project) -> None:
-        pc = ProjectConfig(owner="apache", repo="spark", committers=["HyukjinKwon"])
+        pc = ProjectConfig(
+            owner="apache",
+            repo="spark",
+            committers=["HyukjinKwon"],
+            ci_failure=CIFailureConfig(skip_committers=True),
+        )
         wanted = _red_pr(spark, number=1)
         _red_pr(spark, number=2, ci_status="pass")
         _red_pr(spark, number=3, is_draft=True)
@@ -745,8 +777,18 @@ class TestCandidates:
         spark.save()
         wanted = _red_pr(spark, number=1)
         _red_pr(spark, number=2, author="Cloud-Fan")
-        pc = ProjectConfig(owner="apache", repo="spark")
+        pc = ProjectConfig(
+            owner="apache", repo="spark", ci_failure=CIFailureConfig(skip_committers=True)
+        )
         assert [pr.pk for pr in candidate_prs(spark, pc)] == [wanted.pk]
+
+    def test_committers_are_included_by_default(self, spark: Project) -> None:
+        spark.committers_cache = ["cloud-fan"]
+        spark.save()
+        _red_pr(spark, number=1)
+        _red_pr(spark, number=2, author="Cloud-Fan")
+        pc = ProjectConfig(owner="apache", repo="spark")
+        assert sorted(pr.number for pr in candidate_prs(spark, pc)) == [1, 2]
 
     def test_the_knobs_widen_it(self, spark: Project) -> None:
         pc = ProjectConfig(
@@ -862,7 +904,8 @@ class TestSyncAndQueue:
 
     def test_run_pass_only_touches_projects_that_opted_in(self, spark: Project) -> None:
         _red_pr(spark)
-        assert run_pass([SPARK]) == []
+        off = ProjectConfig(owner="apache", repo="spark", ci_failure=CIFailureConfig(enabled=False))
+        assert run_pass([off]) == []
         assert not CIFailureAssessment.objects.exists()
         on = ProjectConfig(owner="apache", repo="spark", ci_failure=CIFailureConfig(enabled=True))
         results = run_pass([on])
@@ -1323,7 +1366,12 @@ class TestQueueMembership:
         assert "CI failure on" in str(row)
         WorkerCommandFactory(command="classify_pr_ci", pull_request=row.pull_request)
         state = ci_failure.tab_state(
-            [ProjectConfig(owner="a", repo="b", ci_failure=CIFailureConfig(enabled=True)), SPARK],
+            [
+                ProjectConfig(owner="a", repo="b"),
+                ProjectConfig(
+                    owner="apache", repo="spark", ci_failure=CIFailureConfig(enabled=False)
+                ),
+            ],
             OperatorConfig(),
         )
         assert (state.auto_projects, state.in_flight, state.backend_configured) == (
@@ -1331,3 +1379,334 @@ class TestQueueMembership:
             1,
             False,
         )
+
+
+# -- rules added from the December 2026 Spark CI survey ----------------------
+#
+# Each signature below is copied from a real failed job on a Spark PR fork run
+# (research/ci-classification/), trimmed to the line the rule keys on.
+
+
+def _spark_job(job: str = SQL_JOB, step: str = "Run tests", **kwargs: Any) -> CIFailure:
+    return CIFailure(check="Build", job=job, step=step, linked_run=FORK_RUN, **kwargs)
+
+
+class TestSurveyRules:
+    @pytest.mark.parametrize(
+        ("failure", "rule", "cause"),
+        [
+            (
+                _spark_job(
+                    conclusion="cancelled",
+                    annotations="The job has exceeded the maximum execution time of 2h30m0s",
+                ),
+                "spark-job-timeout",
+                "flake",
+            ),
+            (
+                _spark_job(step="Setup build environment", log="[error] 429 Too Many Requests"),
+                "spark-dependency-download",
+                "flake",
+            ),
+            (
+                _spark_job(log="sbt.librarymanagement.ResolveException: CantDownloadModule x"),
+                "spark-dependency-download",
+                "flake",
+            ),
+            (
+                _spark_job(step="Install dependencies", log="E: Unable to fetch some archives"),
+                "spark-apt",
+                "flake",
+            ),
+            (
+                _spark_job(
+                    log='Error response from daemon: Get "https://ghcr.io/v2/": net/http: timeout'
+                ),
+                "spark-registry",
+                "flake",
+            ),
+            (
+                _spark_job(log="Error: Unable to download artifact(s): BlobNotFound"),
+                "spark-artifact",
+                "flake",
+            ),
+            (
+                _spark_job(
+                    step="Build Spark",
+                    log="[error] Foo.scala:12:30: value threadId is not a member of Thread",
+                ),
+                "spark-jdk-api",
+                "pr",
+            ),
+            (
+                _spark_job(
+                    log="[error] Foo.scala:3: Unused import\n"
+                    "[error] Applicable -Wconf / @nowarn filters for this fatal warning: ..."
+                ),
+                "spark-fatal-warning",
+                "pr",
+            ),
+            (
+                _spark_job(
+                    conclusion="cancelled",
+                    annotations="Canceling since a higher priority waiting request for "
+                    "build-test-Build-refs/heads/SPARK-1 exists",
+                ),
+                "superseded",
+                "flake",
+            ),
+            (
+                _spark_job(job="Run / Run Spark UI tests", step="Run ./ui-test/run-tests"),
+                "spark-ui-tests",
+                "pr",
+            ),
+            (
+                _spark_job(
+                    job="Run / Build modules: pyspark-connect-old-client",
+                    step="Run tests for old client",
+                ),
+                "spark-old-client",
+                "unknown",
+            ),
+            (
+                _spark_job(log="Test pyspark.sql.tests.test_udf timed out after 450 seconds"),
+                "spark-python-test-timeout",
+                "unknown",
+            ),
+            (
+                _spark_job(log="[info] JoinSuite:\n[info] *** ABORTED *** (1 second)"),
+                "spark-suite-aborted",
+                "unknown",
+            ),
+        ],
+    )
+    def test_signature(self, failure: CIFailure, rule: str, cause: str) -> None:
+        finding = _rules(failure)
+        assert finding is not None
+        assert (finding.rule, finding.cause) == (rule, cause)
+
+    def test_ansi_coloured_sbt_output_still_matches_the_compile_rule(self) -> None:
+        log = "[\x1b[31merror\x1b[0m] (sql / Compile / compileIncremental) Compilation failed"
+        from franktheunicorn.scoring.ci_analysis import excerpt_log
+
+        finding = _rules(_spark_job(step="Build Spark", log=excerpt_log(log)))
+        assert finding is not None
+        assert finding.rule == "compile"
+
+    def test_a_compile_error_at_the_mima_step_is_a_compile_error(self) -> None:
+        failure = _lint(
+            "MIMA test", "[error] (core / Compile / compileIncremental) Compilation failed"
+        )
+        finding = _rules(failure)
+        assert finding is not None
+        assert finding.category == "compile"
+
+    def test_survey_rules_are_spark_only(self) -> None:
+        failure = _spark_job(log="E: Unable to fetch some archives")
+        assert _rules(failure, OTHER) is None
+
+    def test_compile_findings_merge_across_steps(self) -> None:
+        log = "[error] (sql / Compile / compileIncremental) Compilation failed"
+        findings = [
+            _rules(_spark_job(job=f"Run / Build modules: {m}", step=s, log=log))
+            for m, s in (("sql", "Run tests"), ("core", "Build Spark"))
+        ]
+        merged = merge_findings([f for f in findings if f is not None])
+        assert len(merged) == 1
+        assert len(merged[0].jobs) == 2
+
+
+_REPORT_CASE = (
+    "Config enforcement for bindingPolicy "
+    "(org.apache.spark.sql.configaudit.SparkConfigBindingPolicySuite) failed: "
+    "test-results-hive-- other tests-21-hadoop3-hive2.3/sql/hive/target/test-reports/x.xml"
+)
+_REPORT_DOT = "StateStoreCoordinatorSuite.SPARK-51358: Verify runs: java.lang.IllegalStateException"
+
+
+class TestTestLayer:
+    def test_failed_tests_read_the_test_reports_annotations(self) -> None:
+        assert failed_tests("", _REPORT_CASE) == ["SparkConfigBindingPolicySuite"]
+        assert failed_tests("", _REPORT_DOT) == ["StateStoreCoordinatorSuite"]
+
+    def test_a_failing_test_this_pr_changes_is_the_authors(self) -> None:
+        failure = _spark_job(annotations=_REPORT_DOT)
+        finding = _rules(
+            failure,
+            changed_files=["sql/core/src/test/scala/o/a/s/StateStoreCoordinatorSuite.scala"],
+        )
+        assert finding is not None
+        assert (finding.rule, finding.cause) == ("test-in-diff", "pr")
+        assert finding.tests == ["StateStoreCoordinatorSuite"]
+
+    def test_a_pyspark_module_in_the_diff_matches_too(self) -> None:
+        log = "FAIL: test_x (pyspark.sql.tests.test_column.ColumnTests.test_x)"
+        finding = _rules(
+            _spark_job(log=log), changed_files=["python/pyspark/sql/tests/test_column.py"]
+        )
+        assert finding is not None
+        assert finding.rule == "test-in-diff"
+
+    def test_failing_on_other_prs_is_a_flake(self) -> None:
+        finding = _rules(
+            _spark_job(annotations=_REPORT_DOT),
+            failing_elsewhere={"StateStoreCoordinatorSuite": [61301, 61290]},
+        )
+        assert finding is not None
+        assert (finding.rule, finding.cause) == ("failing-elsewhere", "flake")
+        assert "#61290, #61301" in finding.summary
+        assert "newbie/spark/actions/runs/4242" in finding.remediation
+
+    def test_in_the_diff_outranks_failing_elsewhere(self) -> None:
+        finding = _rules(
+            _spark_job(annotations=_REPORT_DOT),
+            changed_files=["a/StateStoreCoordinatorSuite.scala"],
+            failing_elsewhere={"StateStoreCoordinatorSuite": [1]},
+        )
+        assert finding is not None
+        assert finding.rule == "test-in-diff"
+
+    def test_only_some_tests_failing_elsewhere_is_not_a_flake(self) -> None:
+        log = "[error] Failed tests:\n[error] \tJoinSuite\n[error] \tDataFrameSuite"
+        finding = _rules(_spark_job(log=log), failing_elsewhere={"JoinSuite": [1]})
+        assert finding is None
+
+    def test_in_the_diff_outranks_an_aborted_suite(self) -> None:
+        log = (
+            "[info] JoinSuite:\n[info] *** ABORTED ***\n[error] Failed tests:\n[error] \tJoinSuite"
+        )
+        finding = _rules(_spark_job(log=log), changed_files=["sql/JoinSuite.scala"])
+        assert finding is not None
+        assert finding.rule == "test-in-diff"
+
+    def test_binding_policy_suite_names_the_fix(self) -> None:
+        finding = _rules(_spark_job(annotations=_REPORT_CASE))
+        assert finding is not None
+        assert (finding.rule, finding.cause) == ("spark-binding-policy-suite", "pr")
+        assert "withBindingPolicy" in finding.remediation
+
+    def test_test_evidence_quotes_the_report_not_every_exception(self) -> None:
+        log = (
+            "java.lang.RuntimeException: expected in a passing test\n"
+            "[info] - joins nulls *** FAILED *** (3 ms)\n"
+            "[error] Failed tests:\n[error] \tJoinSuite\n"
+        )
+        evidence = evidence_lines(_spark_job(log=log, annotations=_REPORT_DOT))
+        assert evidence.splitlines()[0] == _REPORT_DOT
+        assert "*** FAILED ***" in evidence
+        assert "expected in a passing test" not in evidence
+
+    def test_annotations_alone_are_evidence(self) -> None:
+        assert evidence_lines(_spark_job(annotations="boom: it broke")) == "boom: it broke"
+
+
+@pytest.mark.django_db
+class TestFailingElsewhere:
+    def _row(self, project: Project, number: int, author: str, **kwargs: Any) -> None:
+        finding = Finding(
+            jobs=[SQL_JOB],
+            category="test",
+            cause="unknown",
+            summary="",
+            remediation="",
+            tests=["JoinSuite"],
+        )
+        CIFailureAssessmentFactory(
+            pull_request=_red_pr(project, number=number, author=author),
+            status="classified",
+            classified_at=kwargs.pop("classified_at", timezone.now()),
+            failures=[kwargs.pop("finding", finding).to_dict()],
+        )
+
+    def test_other_authors_recent_failures_count(self, spark: Project) -> None:
+        pr = _red_pr(spark, number=1)
+        self._row(spark, 2, "someone")
+        self._row(spark, 3, "newbie")  # same author: may share the change
+        self._row(spark, 4, "old", classified_at=timezone.now() - timedelta(days=30))
+        assert ci_failure.failing_elsewhere(pr) == {"JoinSuite": [2]}
+
+    def test_a_test_the_other_pr_changed_does_not_count(self, spark: Project) -> None:
+        pr = _red_pr(spark, number=1)
+        mine = Finding(
+            jobs=[SQL_JOB],
+            category="test",
+            cause="pr",
+            summary="",
+            remediation="",
+            rule="test-in-diff",
+            tests=["JoinSuite"],
+        )
+        self._row(spark, 2, "someone", finding=mine)
+        assert ci_failure.failing_elsewhere(pr) == {}
+
+
+def _update_finding(cause: str, rule: str = "", category: str = "infra") -> Finding:
+    return Finding(
+        jobs=[SQL_JOB],
+        category=category,
+        cause=cause,
+        summary="It broke.",
+        remediation="",
+        rule=rule,
+    )
+
+
+class TestUpdateBranch:
+    def test_helps_only_when_nothing_is_the_authors(self) -> None:
+        helps = ci_failure.update_branch_helps
+        assert helps(
+            [_update_finding("flake"), _update_finding("pre-existing", category="base-broken")]
+        )
+        assert helps([_update_finding("setup", rule="spark-sync-null-base")])
+        assert not helps([_update_finding("flake"), _update_finding("pr", category="test")])
+        assert not helps([_update_finding("unknown")])
+        assert not helps([_update_finding("setup", rule="spark-build-setup")])
+        assert not helps([])
+
+    def test_comment_says_what_was_done(self) -> None:
+        body = ci_failure.compose_update_comment(
+            [_update_finding("flake")], author="newbie", head_sha="abcdef123", base_branch="master"
+        )
+        assert body.startswith("Hi @newbie, CI failed on `abcdef1`")
+        assert "It broke." in body
+        assert "merged the latest `master`" in body
+
+    @pytest.mark.django_db
+    def test_blocker_needs_maintainer_edits_on_a_fork(self, spark: Project) -> None:
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark), status="classified")
+        fork = {
+            "state": "open",
+            "head": {"sha": "head1", "repo": {"full_name": "newbie/spark"}},
+            "base": {"repo": {"full_name": "apache/spark"}},
+        }
+        blocked = ci_failure.update_branch_blocker(_FakeClient(detail=fork), row)
+        assert "allowed edits from maintainers" in blocked
+        allowed = {**fork, "maintainer_can_modify": True}
+        assert ci_failure.update_branch_blocker(_FakeClient(detail=allowed), row) == ""
+        same_repo = {**fork, "head": {"sha": "head1", "repo": {"full_name": "apache/spark"}}}
+        assert ci_failure.update_branch_blocker(_FakeClient(detail=same_repo), row) == ""
+
+    @pytest.mark.django_db
+    def test_blocker_passes_on_the_post_checks(self, spark: Project) -> None:
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark), status="classified")
+        moved = {"state": "open", "head": {"sha": "head2"}, "maintainer_can_modify": True}
+        assert "new commits" in ci_failure.update_branch_blocker(_FakeClient(detail=moved), row)
+
+    @pytest.mark.django_db
+    def test_unreadable_pr_blocks(self, spark: Project) -> None:
+        class _Down(_FakeClient):
+            def get_pull_request(self, owner: str, repo: str, number: int) -> dict[str, Any]:
+                raise TimeoutError
+
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark), status="classified")
+        assert "TimeoutError" in ci_failure.update_branch_blocker(_Down(), row)
+
+    @pytest.mark.django_db
+    def test_record_is_a_post_plus_an_audit_line(self, spark: Project) -> None:
+        row = CIFailureAssessmentFactory(
+            pull_request=_red_pr(spark), status="classified", comment_body=""
+        )
+        ci_failure.record_branch_updated(row, "Hi", 7)
+        row.refresh_from_db()
+        assert (row.disposition, row.forge_comment_id) == ("posted", 7)
+        assert OperatorAction.objects.filter(action_type="update_branch_ci_failure").exists()

@@ -1,0 +1,5 @@
+{% comment %}
+  The answer to "has the author pushed since the failed run?", swapped into
+  #cif-fresh-<pk> by views.ci_failure_freshness. `fresh` is a ci_failure.Freshness.
+{% endcomment %}
+<span class="{% if fresh.pushed %}warn-note{% elif fresh.ci == 'pass' %}ok-note{% else %}muted{% endif %}" title="Read live from the forge just now">&#8635; {{ fresh.note }}</span>

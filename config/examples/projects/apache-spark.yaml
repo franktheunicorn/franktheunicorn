@@ -528,8 +528,8 @@ merge_readiness:
 # you press Post. Separate from merge_readiness: it needs no approval and no
 # green run, because it starts from red.
 #
-# `enabled` switches on the per-cycle pass only: find the failing PRs and
-# classify up to max_per_run of them. The tab's "Find failing PRs" button, the
+# `enabled` (default true) switches on the per-cycle pass only: find the failing
+# PRs and classify up to max_per_run of them. The tab's "Find failing PRs" button, the
 # button on a PR's page and `manage.py classify_ci_failures` work either way.
 # Spark's own failures (the lint job's steps, CI that never ran on the fork, a
 # conflict with master, golden files) are read by rule and cost no model call;
@@ -538,10 +538,10 @@ ci_failure:
   enabled: true
   profile: auto                 # auto: the built-in Spark rules, since the repo is "spark"
   use_llm: true                 # ask a model about failures no rule explains
-  max_per_run: 10               # PRs classified per cycle / per button press
+  max_per_run: 25               # PRs classified per cycle / per button press
   active_within_days: 14        # leave PRs idle longer than this alone (0 = no cut-off)
   include_drafts: false
-  skip_committers: true         # committers can read their own CI
+  skip_committers: false        # true leaves committers' PRs out of the automatic pass
   # skip_authors: ["dependabot[bot]"]
   # Project rules are tried before the built-in table. job/step are globs
   # ("a|b" for either), log is a regex over the check's output and log excerpt.

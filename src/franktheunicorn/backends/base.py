@@ -371,6 +371,20 @@ class ForgeClient(ABC):
         """Whether ``path`` exists in ``owner/repo`` at ``ref``. Raises if it can't tell."""
         raise NotImplementedError(f"{type(self).__name__} does not support file_exists()")
 
+    def update_pull_request_branch(
+        self, owner: str, repo: str, pr_number: int, expected_head_sha: str
+    ) -> str:
+        """Merge the base branch into the PR's head branch, on the forge.
+
+        A forge write (a button press). Refused by the forge when the head
+        moved past *expected_head_sha*, when the merge conflicts, or when a
+        fork's author has not allowed edits from maintainers. Returns the
+        forge's own message.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support update_pull_request_branch()"
+        )
+
     def create_issue_comment(
         self, owner: str, repo: str, issue_number: int, body: str
     ) -> dict[str, Any]:
