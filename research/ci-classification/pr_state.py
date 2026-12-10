@@ -1,13 +1,14 @@
 import json
 from collections import Counter, defaultdict
+from pathlib import Path
 W="/home/claude/work/data"
-prs={json.loads(l)["pr"]:json.loads(l) for l in open(f"{W}/fork.jsonl")}
-rows=json.load(open("/home/claude/work/out/findings.json"))
+prs={json.loads(l)["pr"]:json.loads(l) for l in Path(f"{W}/fork.jsonl").read_text().splitlines()}
+rows=json.loads(Path("/home/claude/work/out/findings.json").read_text())
 by_run=defaultdict(list)
 for x in rows: by_run[x["run"]].append(x)
 state={}
 for n,r in prs.items():
-    c=json.load(open(f"{W}/checks/{n}.json"))
+    c=json.loads(Path(f"{W}/checks/{n}.json").read_text())
     b=[x for x in c.get("check_runs",[]) if x["name"]=="Build"]
     mirror=(b[0]["status"],b[0]["conclusion"]) if b else ("absent",None)
     builds=sorted([x for x in r["runs"] if x["name"]=="Build"], key=lambda x:x["created_at"])
@@ -29,7 +30,7 @@ for n,r in prs.items():
     hist=[x["conclusion"] for x in builds]
     state[n]={"state":s,"mirror":mirror,"fork":fork,"stale_mirror":stale,"buckets":buckets,"pr_state":r["state"],
               "n_build_runs":len(builds),"hist":hist,"assoc":r["author_association"],"rerun_attempts":[x["run_attempt"] for x in builds if x["run_attempt"]>1]}
-json.dump(state,open("/home/claude/work/out/pr_state.json","w"),indent=1)
+Path("/home/claude/work/out/pr_state.json").write_text(json.dumps(state, indent=1))
 print(Counter(v["state"] for v in state.values()))
 print("stale mirror:",sum(v["stale_mirror"] for v in state.values()), [ (n,v["mirror"],v["fork"]) for n,v in state.items() if v["stale_mirror"]])
 print("open stale:",sum(v["stale_mirror"] and v["pr_state"]=="open" for v in state.values()))

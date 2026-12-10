@@ -4,6 +4,7 @@ the code did not change between attempts, so an earlier-attempt failure that a r
 (very likely) a flake or infra.  Usage: fetch_attempts.py spark_fork_ci.jsonl OUT.jsonl"""
 import json, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 STRONG = re.compile(r"\*\*\* FAILED \*\*\*|\*\*\* ABORTED \*\*\*|Failed tests:|^\[error\]\s+[\w.$]+Suite|"
     r"Had test failures|^(FAIL|ERROR): |received return code|No space left|OutOfMemoryError:|exit code 137|"
@@ -39,7 +40,7 @@ def one(arg):
 
 if __name__ == "__main__":
     todo = []
-    for line in open(sys.argv[1]):
+    for line in Path(sys.argv[1]).read_text().splitlines():
         r = json.loads(line)
         for run in r.get("runs", []):
             if run["name"] == "Build" and (run.get("run_attempt") or 1) > 1:

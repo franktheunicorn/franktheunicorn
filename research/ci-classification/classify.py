@@ -1,26 +1,27 @@
 """Prototype classifier for Spark fork CI failures. Job-level rules -> per-run root causes -> per-PR."""
 import json, re, os, subprocess, sys
 from collections import Counter, defaultdict
+from pathlib import Path
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\[0m|\[3\dm|\[\d+;\d+m|\[3\d;1m")
 def clean(s): return ANSI.sub("", s or "")
 W = "/home/claude/work/data"
 SPARK = "/home/claude/spark"
 
-prs = {json.loads(l)["pr"]: json.loads(l) for l in open(f"{W}/fork.jsonl")}
-excerpts = {e["job_id"]: e for e in map(json.loads, open(f"{W}/fork_test_excerpts.jsonl"))}
+prs = {json.loads(l)["pr"]: json.loads(l) for l in Path(f"{W}/fork.jsonl").read_text().splitlines()}
+excerpts = {e["job_id"]: e for e in map(json.loads, Path(f"{W}/fork_test_excerpts.jsonl").read_text().splitlines())}
 files = {}
 for n in prs:
-    try: files[n] = [f["filename"] for f in json.load(open(f"{W}/files/{n}.json"))]
+    try: files[n] = [f["filename"] for f in json.loads(Path(f"{W}/files/{n}.json").read_text())]
     except Exception: files[n] = []
 
 # --- master/branch baseline: suites seen failing on apache/spark's own runs (last ~3 weeks)
 base_suites = defaultdict(set)
-for e in map(json.loads, open(f"{W}/apache_test_excerpts.jsonl")):
+for e in map(json.loads, Path(f"{W}/apache_test_excerpts.jsonl").read_text().splitlines()):
     for l in e["strong"]:
         m = re.search(r"\[error\]\s+([\w.$]+Suite\w*)\s*$", l) or re.search(r"Had test failures in ([\w.]+) with", l)
         if m: base_suites[m.group(1).split(".")[-1]].add(e["job_id"])
-for r in map(json.loads, open(f"{W}/apache_runs.jsonl")):
+for r in map(json.loads, Path(f"{W}/apache_runs.jsonl").read_text().splitlines()):
     for j in r["jobs"]:
         if j["name"] == "Report test results":
             for a in j.get("annotations", []):
@@ -213,7 +214,7 @@ if __name__ == "__main__":
                 rows.append({"pr": n, "fork": r["fork"], "run": run["id"], "sha": run["head_sha"], "is_head": run["head_sha"] == r["sha"],
                              "created": run["created_at"], "attempt": run["run_attempt"], "conclusion": run["conclusion"],
                              "bucket": b, "cause": cause, "detail": d, "jobs": js})
-    json.dump(rows, open("/home/claude/work/out/findings.json", "w"), indent=1)
+    Path("/home/claude/work/out/findings.json").write_text(json.dumps(rows, indent=1))
     c = Counter(x["bucket"] for x in rows if x["conclusion"] != "cancelled")
     print("findings (failed runs):", sum(c.values()))
     for k, v in c.most_common(): print(f"  {v:3} {k}  PRs={len({x['pr'] for x in rows if x['bucket']==k})}")

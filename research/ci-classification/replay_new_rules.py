@@ -10,14 +10,15 @@ from franktheunicorn.config.models import ProjectConfig
 from franktheunicorn.review import ci_failure as cf
 from franktheunicorn.scoring.ci_analysis import excerpt_log
 from franktheunicorn.backends.github import _annotation_lines, _distribute_test_report
+from pathlib import Path
 
 W = "/home/claude/work/data"
 SPARK = ProjectConfig(owner="apache", repo="spark")
 rules = cf.rules_for(SPARK)
-prs = [json.loads(l) for l in open(f"{W}/fork.jsonl")]
-ex = {e["job_id"]: e for e in map(json.loads, open(f"{W}/fork_test_excerpts.jsonl"))}
+prs = [json.loads(l) for l in Path(f"{W}/fork.jsonl").read_text().splitlines()]
+ex = {e["job_id"]: e for e in map(json.loads, Path(f"{W}/fork_test_excerpts.jsonl").read_text().splitlines())}
 def files(n):
-    try: return [f["filename"] for f in json.load(open(f"{W}/files/{n}.json"))]
+    try: return [f["filename"] for f in json.loads(Path(f"{W}/files/{n}.json").read_text())]
     except Exception: return []
 # pass 1 builds failures; pass 2 uses other PRs' tests as "failing elsewhere"
 built = []
@@ -51,7 +52,7 @@ for r, run, f in built:
                               failing_elsewhere=elsewhere) or cf.fallback_finding(f, spark=True)
     out.append({"pr": r["pr"], "run": run["id"], "job": f.job, "conclusion": f.conclusion, "step": f.step,
                 "rule": fd.rule or fd.source, "category": fd.category, "cause": fd.cause, "tests": fd.tests, "summary": fd.summary[:160]})
-json.dump(out, open("/home/claude/work/out/replay2.json", "w"), indent=1)
+Path("/home/claude/work/out/replay2.json").write_text(json.dumps(out, indent=1))
 print("jobs", len(out), "rule-explained", sum(1 for o in out if o["rule"] not in ("none", "history")))
 for conc in ("failure", "cancelled"):
     sub = [o for o in out if o["conclusion"] == conc]

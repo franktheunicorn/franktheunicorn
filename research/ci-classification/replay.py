@@ -7,10 +7,11 @@ django.setup()
 from franktheunicorn.review import ci_failure as cf
 from franktheunicorn.scoring.ci_analysis import excerpt_log
 from collections import Counter
+from pathlib import Path
 sys.path.insert(0, "/home/claude/work/scripts")
 W = "/home/claude/work/data"
-prs = [json.loads(l) for l in open(f"{W}/fork.jsonl")]
-ex = {e["job_id"]: e for e in map(json.loads, open(f"{W}/fork_test_excerpts.jsonl"))}
+prs = [json.loads(l) for l in Path(f"{W}/fork.jsonl").read_text().splitlines()]
+ex = {e["job_id"]: e for e in map(json.loads, Path(f"{W}/fork_test_excerpts.jsonl").read_text().splitlines())}
 rules = list(cf._SPARK_RULES) + list(cf._GENERIC_RULES)
 out = []
 for r in prs:
@@ -25,6 +26,6 @@ for r in prs:
                              log=excerpt_log(raw), linked_run=f"{r['fork']}#{run['id']}")
             fd = cf.classify_by_rules(f, rules, base_branch="master", spark=True) or cf.fallback_finding(f, spark=True)
             out.append({"pr": r["pr"], "run": run["id"], "job": j["name"], "step": f.step, "rule": fd.rule or fd.source, "category": fd.category, "cause": fd.cause, "summary": fd.summary[:140]})
-json.dump(out, open("/home/claude/work/out/replay.json", "w"), indent=1)
+Path("/home/claude/work/out/replay.json").write_text(json.dumps(out, indent=1))
 c = Counter((o["rule"], o["category"], o["cause"]) for o in out)
 for k, v in c.most_common(): print(v, k)

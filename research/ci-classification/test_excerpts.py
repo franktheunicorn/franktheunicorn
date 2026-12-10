@@ -3,6 +3,7 @@ failed test-shard jobs ('Build modules'). Writes OUT.jsonl lines {repo, job_id, 
 Usage: test_excerpts.py IN.jsonl OUT.jsonl"""
 import json, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 KEEP = re.compile(r"\*\*\* FAILED \*\*\*|Failed tests:|^\[error\]\s+[\w.$]+Suite|Had test failures|"
                   r"^(FAIL|ERROR): |Error: |Exception in thread|No space left|OutOfMemory|"
@@ -14,7 +15,7 @@ STRONG = re.compile(r"\*\*\* FAILED \*\*\*|\*\*\* ABORTED \*\*\*|Failed tests:|^
     r"^##\[error\]|Killed\s*$|Test run finished|Tests: succeeded|Tests: Failed|timed out after|Elapsed time:.*FAIL", re.I)
 CTX = re.compile(r"\*\*\* FAILED \*\*\*|^(FAIL|ERROR): |\*\*\* ABORTED \*\*\*")
 def jobs(path):
-    for line in open(path):
+    for line in Path(path).read_text().splitlines():
         r = json.loads(line)
         repo = r.get("repo") or r.get("fork")
         runs = r.get("runs") or [r]
