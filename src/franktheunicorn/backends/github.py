@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,7 @@ from franktheunicorn.backends.base import (
     infer_username,
 )
 from franktheunicorn.backends.conditional_cache import CachedReply, ConditionalCache, cache_key
+from franktheunicorn.backends.git_auth import git_host_for_api, register_repo_token
 from franktheunicorn.data_access.base import GITHUB_API_BASE, GITHUB_WEB_BASE
 from franktheunicorn.data_access.github.diff_fetcher import DIFF_TOO_LARGE, diff_from_files
 
@@ -46,6 +48,18 @@ _MAX_JOB_LOGS = 8
 _MAX_FAILED_JOBS = 12
 
 #: ``https://github.com/<owner>/<repo>/actions/runs/<id>`` — a workflow run's page.
+#: Owner and repo of a repo-scoped REST path (``/repos/{owner}/{repo}/...``).
+_REPO_PATH = re.compile(r"^(?:https?://[^/]+)?(?:/api/v3)?/repos/([^/?#]+)/([^/?#]+)")
+#: How long a repo neither token could read waits before it is probed again.
+_UNREADABLE_RETRY_SECONDS = 15 * 60
+
+
+def _repo_key(url: str) -> str:
+    """``"owner/repo"`` (lowercased) for a repo-scoped REST URL, else ``""``."""
+    match = _REPO_PATH.match(url)
+    return f"{match.group(1)}/{match.group(2)}".lower() if match else ""
+
+
 _ACTIONS_RUN_URL = re.compile(r"github\.com/([^/\s]+)/([^/\s]+)/actions/runs/(\d+)")
 
 
@@ -115,7 +129,9 @@ class GitHubClient(ForgeClient):
         rate_limiter: GitHubRateLimiter | None = None,
         *,
         pace_requests: bool = True,
+        fallback_token: str = "",
     ) -> None:
+        self._base_url = base_url
         self._rate_limiter = rate_limiter
         # The limiter's brake is a blocking sleep — up to 30s when the quota is
         # spent, ~1s under bucket contention. That's correct for the worker and
@@ -148,6 +164,22 @@ class GitHubClient(ForgeClient):
         #: whole 60-an-hour unauthenticated quota on a single project.
         self.authenticated = bool(token)
 
+        # Read fallback: a repo the polling token can't see (a private repo,
+        # usually) is read with the posting token instead. Decided once per repo
+        # by asking GET /repos/{owner}/{repo} with each token, and only after a
+        # read came back 401/403/404 — so a repo the polling token can read costs
+        # one extra request, ever, and a public repo usually none.
+        self._fallback_token = fallback_token if fallback_token != token else ""
+        self._fallback_client: httpx.Client | None = None
+        self._fallback_conditional = ConditionalCache()
+        #: "owner/repo" (lowercased) read with the fallback token.
+        self._fallback_repos: set[str] = set()
+        #: "owner/repo" the polling token was seen to read.
+        self._primary_repos: set[str] = set()
+        #: "owner/repo" -> monotonic time neither token could read it, so a
+        #: deleted repo doesn't cost two probes on every read.
+        self._unreadable_at: dict[str, float] = {}
+
     def _get(self, url: str, **kwargs: Any) -> httpx.Response:
         """GET with rate-limit pacing, quota tracking and conditional requests.
 
@@ -158,23 +190,116 @@ class GitHubClient(ForgeClient):
         query and media type. GitHub answers ``304`` when nothing changed, and a
         304 does not count against the primary rate limit; the caller gets the
         cached body as an ordinary ``200`` and cannot tell the difference.
+
+        A repo-scoped read the polling token is refused (401/403/404, never a
+        rate limit) is retried with the fallback token when that token can read
+        the repo; see :meth:`_use_fallback_for`.
         """
+        repo_key = _repo_key(url)
+        if repo_key and repo_key in self._fallback_repos:
+            return self._fallback_get(url, **kwargs)
+        response = self._conditional_get(
+            self._client, self._conditional, url, track_quota=True, **kwargs
+        )
+        if (
+            repo_key
+            and self._fallback_token
+            and response.status_code in (401, 403, 404)
+            and not _is_rate_limit_response(response)
+            and self._use_fallback_for(repo_key)
+        ):
+            return self._fallback_get(url, **kwargs)
+        return response
+
+    def _fallback_get(self, url: str, **kwargs: Any) -> httpx.Response:
+        if self._fallback_client is None:
+            # httpx.Headers keys come out lowercased; drop the polling token's
+            # rather than sending both.
+            headers = {
+                k: v for k, v in self._client.headers.items() if k.lower() != "authorization"
+            }
+            headers["Authorization"] = f"Bearer {self._fallback_token}"
+            self._fallback_client = httpx.Client(
+                base_url=self._base_url, headers=headers, timeout=30.0
+            )
+        # Not fed to the rate limiter: its quota headers are another token's
+        # budget, and mixing them would make the polling token's numbers jump.
+        return self._conditional_get(
+            self._fallback_client, self._fallback_conditional, url, track_quota=False, **kwargs
+        )
+
+    def _use_fallback_for(self, repo_key: str) -> bool:
+        """Whether *repo_key* should be read with the fallback token from now on.
+
+        Asked only after the polling token was refused a read in that repo. The
+        refusal may be the resource's own (a 404 for a file that isn't there),
+        so the repo itself is asked about: the polling token can read it -> keep
+        it; it can't and the fallback can -> switch, and tell git too.
+        """
+        if repo_key in self._primary_repos:
+            return False
+        last = self._unreadable_at.get(repo_key)
+        if last is not None and time.monotonic() - last < _UNREADABLE_RETRY_SECONDS:
+            return False
+        repo_url = f"/repos/{repo_key}"
+        if self._rate_limiter is not None and self._pace_requests:
+            self._rate_limiter.acquire()
+        probe = self._client.get(repo_url)
+        if self._rate_limiter is not None:
+            self._rate_limiter.update_from_headers(probe.headers)
+        if probe.status_code == 200:
+            self._primary_repos.add(repo_key)
+            return False
+        if _is_rate_limit_response(probe):
+            return False
+        fallback_probe = self._fallback_get(repo_url)
+        if fallback_probe.status_code != 200:
+            self._unreadable_at[repo_key] = time.monotonic()
+            logger.warning(
+                "GitHub: neither the polling token (%d) nor the posting token (%d) can "
+                "read %s. Give one of them access to the repo (a private repo needs "
+                "the 'repo' scope, or the repo selected on a fine-grained token).",
+                probe.status_code,
+                fallback_probe.status_code,
+                repo_key,
+            )
+            return False
+        self._fallback_repos.add(repo_key)
+        owner, repo = repo_key.split("/", 1)
+        logger.info(
+            "GitHub: the polling token can't read %s (%d); reading it with the posting "
+            "token (github_post_token). Give the polling token access to stop this.",
+            repo_key,
+            probe.status_code,
+        )
+        register_repo_token(git_host_for_api(self._base_url), owner, repo, self._fallback_token)
+        return True
+
+    def _conditional_get(
+        self,
+        client: httpx.Client,
+        conditional: ConditionalCache,
+        url: str,
+        *,
+        track_quota: bool,
+        **kwargs: Any,
+    ) -> httpx.Response:
         if self._rate_limiter is not None and self._pace_requests:
             self._rate_limiter.acquire()
         headers: dict[str, str] = dict(kwargs.pop("headers", None) or {})
         key = cache_key(
             url,
             kwargs.get("params"),
-            headers.get("Accept", "") or self._client.headers.get("Accept", ""),
+            headers.get("Accept", "") or client.headers.get("Accept", ""),
         )
-        cached = self._conditional.get(key)
+        cached = conditional.get(key)
         if cached is not None:
             headers["If-None-Match"] = cached.etag
-        response = self._client.get(url, headers=headers or None, **kwargs)
-        if self._rate_limiter is not None:
+        response = client.get(url, headers=headers or None, **kwargs)
+        if self._rate_limiter is not None and track_quota:
             self._rate_limiter.update_from_headers(response.headers)
         if response.status_code == 304 and cached is not None:
-            self._conditional.record_hit()
+            conditional.record_hit()
             return httpx.Response(
                 200,
                 headers=list(cached.headers),
@@ -185,7 +310,7 @@ class GitHubClient(ForgeClient):
         etag = response.headers.get("etag")
         # isinstance, not truthiness: a test double's headers answer anything.
         if response.status_code == 200 and isinstance(etag, str) and etag:
-            self._conditional.put(
+            conditional.put(
                 key,
                 CachedReply(
                     etag=etag,
@@ -200,7 +325,7 @@ class GitHubClient(ForgeClient):
                 ),
             )
         elif cached is not None:
-            self._conditional.discard(key)
+            conditional.discard(key)
         return response
 
     def list_pull_requests(
@@ -1215,6 +1340,8 @@ class GitHubClient(ForgeClient):
 
     def close(self) -> None:
         self._client.close()
+        if self._fallback_client is not None:
+            self._fallback_client.close()
 
 
 _REQUIRED_SCOPES = {"repo", "public_repo"}

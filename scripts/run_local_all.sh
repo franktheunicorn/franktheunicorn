@@ -7,6 +7,7 @@
 #   ./scripts/run_local_all.sh status       # show process status
 #   ./scripts/run_local_all.sh logs         # tail web + worker logs
 #   ./scripts/run_local_all.sh down         # stop web + worker
+#   ./scripts/run_local_all.sh reload       # stop, then start again (picks up code + config)
 
 set -euo pipefail
 
@@ -36,11 +37,12 @@ err()  { printf 'Error: %s\n' "$*" >&2; }
 
 usage() {
     cat <<'USAGE'
-Usage: ./scripts/run_local_all.sh [up|down|status|logs] [options]
+Usage: ./scripts/run_local_all.sh [up|down|reload|status|logs] [options]
 
 Commands:
   up                 Start web, wait for health, then start worker (default)
   down               Stop web and worker (plus any frank systemd units), removing stale pid files
+  reload             down, then up: the worker reads code and config only at boot
   status             Show process state and attach instructions
   logs [web|worker]  Tail logs; defaults to both
 
@@ -670,6 +672,10 @@ main() {
     case "${command}" in
         up) cmd_up "${follow}" ;;
         down) cmd_down ;;
+        reload)
+            cmd_down
+            cmd_up "${follow}"
+            ;;
         status) cmd_status ;;
         logs) tail_logs "${log_target}" ;;
         *)
