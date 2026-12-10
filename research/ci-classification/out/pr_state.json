@@ -1,0 +1,2636 @@
+{
+ "61381": {
+  "state": "running",
+  "mirror": [
+   "queued",
+   null
+  ],
+  "fork": [
+   "queued",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61380": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61379": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "compile-jdk-api"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61378": {
+  "state": "running",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61377": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61376": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61375": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61374": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "k8s-integration",
+   "maven-central-429"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61373": {
+  "state": "green",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61372": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "cancelled"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61371": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   null
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61370": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "maven-central-429"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61369": {
+  "state": "running",
+  "mirror": [
+   "queued",
+   null
+  ],
+  "fork": [
+   "queued",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61368": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61367": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61366": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "failure",
+   "success"
+  ],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61365": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61364": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61363": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61362": {
+  "state": "setup:fork-has-no-build_main(404)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61361": {
+  "state": "setup:fork-has-no-build_main(404)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61360": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61359": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "cancelled"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61358": {
+  "state": "failed",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": true,
+  "buckets": [
+   "sync-git-error"
+  ],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61357": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 3,
+  "hist": [
+   "cancelled",
+   "cancelled",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61356": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61355": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "failure",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61354": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2,
+   2
+  ]
+ },
+ "61353": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "absent",
+   null
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61352": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "cancelled",
+   "cancelled",
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61351": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "success",
+   "cancelled",
+   null
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61350": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "failure",
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61349": {
+  "state": "setup:runs-but-none-for-head",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "cancelled",
+   "success",
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61348": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "failure",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61347": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61346": {
+  "state": "setup:no-runs-on-fork(actions-not-enabled?)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61345": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   3
+  ]
+ },
+ "61344": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "old-client-compat"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "failure",
+   "cancelled",
+   "failure"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61343": {
+  "state": "failed",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": true,
+  "buckets": [
+   "test-unrelated?"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 4,
+  "hist": [
+   "cancelled",
+   "cancelled",
+   "success",
+   "failure"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61342": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61341": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "maven-central-429"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61340": {
+  "state": "running",
+  "mirror": [
+   "queued",
+   null
+  ],
+  "fork": [
+   "queued",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61339": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "cancelled",
+   "success",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61338": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61337": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61336": {
+  "state": "setup:no-runs-on-fork(actions-not-enabled?)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61335": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61333": {
+  "state": "setup:no-runs-on-fork(actions-not-enabled?)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61332": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61331": {
+  "state": "setup:no-runs-on-fork(actions-not-enabled?)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61330": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 4,
+  "hist": [
+   "failure",
+   "failure",
+   "failure",
+   "cancelled"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61329": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61328": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 5,
+  "hist": [
+   "failure",
+   "failure",
+   "cancelled",
+   "failure",
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61327": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 5,
+  "hist": [
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "success",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   3,
+   2
+  ]
+ },
+ "61326": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 9,
+  "hist": [
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "success",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61325": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61324": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61323": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61322": {
+  "state": "failed",
+  "mirror": [
+   "queued",
+   null
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": true,
+  "buckets": [
+   "sync-git-error"
+  ],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "failure"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61321": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61320": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61319": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61318": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61317": {
+  "state": "closed-no-run",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   3
+  ]
+ },
+ "61316": {
+  "state": "closed-no-run",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "cancelled"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61315": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61314": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "compile"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 10,
+  "hist": [
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "failure",
+   "failure"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61313": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "cancelled",
+   null,
+   "success"
+  ],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61312": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   3
+  ]
+ },
+ "61311": {
+  "state": "failed",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": true,
+  "buckets": [
+   "test-known-flaky",
+   "test-same-module",
+   "test-unrelated?"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "success",
+   "failure",
+   "failure"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61310": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61309": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "cancelled"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61308": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61307": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61306": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "failure",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   3,
+   2
+  ]
+ },
+ "61305": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61304": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "cancelled"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   3
+  ]
+ },
+ "61303": {
+  "state": "closed-no-run",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61302": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 7,
+  "hist": [
+   "cancelled",
+   "failure",
+   "cancelled",
+   "failure",
+   "cancelled",
+   "cancelled",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61301": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61300": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61299": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61298": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 5,
+  "hist": [
+   "success",
+   "success",
+   "success",
+   "success",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61297": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   3
+  ]
+ },
+ "61296": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "failure",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2,
+   2
+  ]
+ },
+ "61295": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61294": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "failure",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61293": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61292": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61291": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61290": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61289": {
+  "state": "setup:no-runs-on-fork(actions-not-enabled?)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61288": {
+  "state": "setup:fork-has-no-build_main(404)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61287": {
+  "state": "setup:no-runs-on-fork(actions-not-enabled?)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61286": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61285": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 5,
+  "hist": [
+   "success",
+   "cancelled",
+   "success",
+   "cancelled",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61284": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "cancelled"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61283": {
+  "state": "green",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 3,
+  "hist": [
+   "success",
+   "cancelled",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61282": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 3,
+  "hist": [
+   "success",
+   "cancelled",
+   "success"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61281": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61280": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 5,
+  "hist": [
+   "failure",
+   "cancelled",
+   "success",
+   "success",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2,
+   2
+  ]
+ },
+ "61279": {
+  "state": "cancelled-on-head",
+  "mirror": [
+   "completed",
+   "cancelled"
+  ],
+  "fork": [
+   "completed",
+   "cancelled"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "failure",
+   "success",
+   "cancelled"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2,
+   2
+  ]
+ },
+ "61278": {
+  "state": "green",
+  "mirror": [
+   "absent",
+   null
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61277": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61276": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "bot-branch-null-base",
+   "unknown"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "NONE",
+  "rerun_attempts": []
+ },
+ "61275": {
+  "state": "failed",
+  "mirror": [
+   "absent",
+   null
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": true,
+  "buckets": [
+   "sync-git-error"
+  ],
+  "pr_state": "closed",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61274": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61273": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61272": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "merge-conflict"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 8,
+  "hist": [
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "cancelled",
+   "success",
+   "success",
+   "cancelled",
+   "failure"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61271": {
+  "state": "running",
+  "mirror": [
+   "queued",
+   null
+  ],
+  "fork": [
+   "queued",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   3
+  ]
+ },
+ "61270": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61269": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "FIRST_TIME_CONTRIBUTOR",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61268": {
+  "state": "running",
+  "mirror": [
+   "queued",
+   null
+  ],
+  "fork": [
+   "queued",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "success",
+   "cancelled",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61267": {
+  "state": "setup:no-runs-on-fork(actions-not-enabled?)",
+  "mirror": [
+   "completed",
+   "action_required"
+  ],
+  "fork": [
+   "none",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 0,
+  "hist": [],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61266": {
+  "state": "green",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": true,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "cancelled",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": []
+ },
+ "61265": {
+  "state": "failed",
+  "mirror": [
+   "completed",
+   "failure"
+  ],
+  "fork": [
+   "completed",
+   "failure"
+  ],
+  "stale_mirror": false,
+  "buckets": [
+   "python-lint"
+  ],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "failure"
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ },
+ "61264": {
+  "state": "running",
+  "mirror": [
+   "absent",
+   null
+  ],
+  "fork": [
+   "queued",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "closed",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   null
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61263": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 1,
+  "hist": [
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2
+  ]
+ },
+ "61262": {
+  "state": "green",
+  "mirror": [
+   "completed",
+   "success"
+  ],
+  "fork": [
+   "completed",
+   "success"
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 2,
+  "hist": [
+   "success",
+   "success"
+  ],
+  "assoc": "MEMBER",
+  "rerun_attempts": [
+   2,
+   2
+  ]
+ },
+ "61261": {
+  "state": "running",
+  "mirror": [
+   "in_progress",
+   null
+  ],
+  "fork": [
+   "in_progress",
+   null
+  ],
+  "stale_mirror": false,
+  "buckets": [],
+  "pr_state": "open",
+  "n_build_runs": 3,
+  "hist": [
+   "failure",
+   "success",
+   null
+  ],
+  "assoc": "CONTRIBUTOR",
+  "rerun_attempts": []
+ }
+}
