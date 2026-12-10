@@ -76,6 +76,11 @@
         {% csrf_token %}
         <button type="submit" class="action-btn" title="List the open PRs with failing CI and queue their classification for the worker (bulk priority)">Find failing PRs</button>
     </form>
+    <form method="post" action="{% url 'dashboard:ci_failure_requeue_all' %}" style="display: inline;"
+          hx-boost="true" hx-confirm="Forget every current CI-failure draft (posted and dismissed ones are kept) and re-classify them all?">
+        {% csrf_token %}
+        <button type="submit" class="action-btn" title="Forget the current drafts and queue every failing PR again, e.g. after the rules change. Posted and dismissed rows are kept.">Re-classify all</button>
+    </form>
     {% if ci_failure_tab.in_flight %}<span class="queued-note" style="font-size: 0.85rem;">{{ ci_failure_tab.in_flight }} classification{{ ci_failure_tab.in_flight|pluralize }} queued or running &mdash; reload in a minute.</span>{% endif %}
     {% if not ci_failure_tab.backend_configured %}<span class="warn-note" style="font-size: 0.85rem;">No LLM backend configured: rule-explained failures still get a draft; a test failure is listed without a diagnosis.</span>{% endif %}
     <p class="muted" style="font-size: 0.8rem; margin: 0.4rem 0 0;">

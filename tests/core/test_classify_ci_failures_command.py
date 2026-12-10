@@ -140,3 +140,31 @@ class TestClassifyCIFailuresCommand:
         out = StringIO()
         call_command("classify_ci_failures", stdout=out, stderr=StringIO())
         assert "not polled yet" in out.getvalue()
+
+
+@pytest.mark.django_db
+class TestReclassifyAll:
+    def test_forgets_pending_drafts_and_queues_every_failing_pr(self) -> None:
+        for number in range(1, 4):
+            pr = _red_pr(number)
+            CIFailureAssessment.objects.create(
+                pull_request=pr,
+                head_sha="head1",
+                status="classified",
+                comment_body="old draft",
+                attempts=3,
+                disposition="dismissed" if number == 3 else "pending",
+            )
+        out = StringIO()
+        call_command("classify_ci_failures", "--reclassify-all", stdout=out)
+        assert "2 reset for re-classification" in out.getvalue()
+        rows = {r.pull_request.number: r for r in CIFailureAssessment.objects.all()}
+        assert (rows[1].status, rows[1].attempts, rows[1].comment_body) == ("unclassified", 0, "")
+        assert rows[3].disposition == "dismissed"
+        assert WorkerCommand.objects.filter(command="classify_pr_ci").count() == 2
+
+    def test_refuses_a_single_pr(self) -> None:
+        with pytest.raises(CommandError, match="drop --pr"):
+            call_command(
+                "classify_ci_failures", "--reclassify-all", "--project", "apache/spark", "--pr", "1"
+            )

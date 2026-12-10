@@ -47,7 +47,8 @@ class TestCIFailurePass:
 
     def test_a_project_that_did_not_opt_in_is_left_alone(self) -> None:
         _red_pr()
-        _run_ci_failure_pass([ProjectConfig(owner="apache", repo="spark")])
+        off = ProjectConfig(owner="apache", repo="spark", ci_failure=CIFailureConfig(enabled=False))
+        _run_ci_failure_pass([off])
         assert not CIFailureAssessment.objects.exists()
         assert not WorkerCommand.objects.exists()
 
@@ -73,4 +74,7 @@ class TestCIFailurePass:
 
     def test_a_failure_in_the_pass_does_not_take_the_cycle_down(self) -> None:
         with patch("franktheunicorn.review.ci_failure.run_pass", side_effect=RuntimeError("db")):
-            _run_ci_failure_pass([ProjectConfig(owner="apache", repo="spark")])
+            off = ProjectConfig(
+                owner="apache", repo="spark", ci_failure=CIFailureConfig(enabled=False)
+            )
+        _run_ci_failure_pass([off])

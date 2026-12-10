@@ -7,7 +7,8 @@ shows. Nothing is posted from here — posting is a button, with the draft in
 front of you.
 
 The same work the tab's "Find failing PRs" button queues for the worker; this
-runs it in the foreground, which is the right way to try it on a project for
+runs it in the foreground (``--reclassify-all`` instead forgets every current
+classification and queues them all again, the tab's "Re-classify all"), which is the right way to try it on a project for
 the first time: you see each diagnosis as it lands, and can stop.
 """
 
@@ -23,6 +24,7 @@ from franktheunicorn.core.models import CIFailureAssessment, Project, PullReques
 from franktheunicorn.review.ci_failure import (
     classify_pr,
     findings_from,
+    requeue_all,
     resolve_backend,
     run_pass,
     sync_candidates,
@@ -64,6 +66,15 @@ class Command(BaseCommand):
             help="Print each drafted comment in full.",
         )
         parser.add_argument(
+            "--reclassify-all",
+            action="store_true",
+            help=(
+                "Forget every current classification (posted and dismissed ones are kept) "
+                "and queue all failing PRs for the worker again, with no per-run budget. "
+                "Use after the rules change."
+            ),
+        )
+        parser.add_argument(
             "--queue",
             action="store_true",
             help="Queue the classifications for the worker instead of running them here.",
@@ -83,6 +94,13 @@ class Command(BaseCommand):
                 else "no enabled project is configured"
             )
             raise CommandError(msg)
+
+        if options.get("reclassify_all"):
+            if options.get("pr") is not None:
+                raise CommandError("--reclassify-all re-queues every PR; drop --pr")
+            for result in requeue_all(configs):
+                self.stdout.write(result.summary())
+            return
 
         if options.get("queue"):
             for result in run_pass(configs, only_enabled=False):

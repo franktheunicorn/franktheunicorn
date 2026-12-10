@@ -67,9 +67,14 @@ def _comment(login: str, body: str, at: str = "2026-10-01T10:00:00Z") -> dict[st
 @pytest.mark.django_db
 class TestPollMergeIntent:
     def _config(self) -> ProjectConfig:
-        # Merge readiness off: these pin the merge-intent sync's own reads.
-        # Both on is TestReadinessSharesTheReads.
-        return ProjectConfig(owner="apache", repo="spark", merge_readiness={"enabled": False})
+        # Merge readiness and the CI Failures pass off (both read checks): these
+        # pin the merge-intent sync's own reads. Both on is TestReadinessSharesTheReads.
+        return ProjectConfig(
+            owner="apache",
+            repo="spark",
+            merge_readiness={"enabled": False},
+            ci_failure={"enabled": False},
+        )
 
     def test_operator_approval_routes_to_queue(self, tmp_path: Path) -> None:
         client = _ReviewsClient(tmp_path)

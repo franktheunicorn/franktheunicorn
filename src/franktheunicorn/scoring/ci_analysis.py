@@ -54,6 +54,9 @@ _LOG_ERROR_LINE = re.compile(
 )
 # Actions prefixes every log line with an ISO timestamp.
 _LOG_TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+# sbt and most test runners colour their output; the codes split the words a
+# rule looks for ("\x1b[31mcompileIncremental\x1b[0m) Compilation failed").
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 _VERDICTS = frozenset({"flake", "real-pr", "real-pre-existing"})
 
@@ -75,7 +78,7 @@ Return ONLY a JSON object: {"verdict": "flake"|"real-pr"|"real-pre-existing", \
 
 def excerpt_log(log: str) -> str:
     """The lines around errors plus the tail, capped — a Spark job log is megabytes."""
-    lines = [_LOG_TIMESTAMP.sub("", line) for line in log.splitlines()]
+    lines = [_ANSI.sub("", _LOG_TIMESTAMP.sub("", line)) for line in log.splitlines()]
     keep: set[int] = set(range(max(0, len(lines) - _LOG_TAIL_LINES), len(lines)))
     for i, line in enumerate(lines):
         if _LOG_ERROR_LINE.search(line):

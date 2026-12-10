@@ -46,8 +46,9 @@ urlpatterns = [
     path("project/<int:project_id>/wipe-prs/", views.project_wipe_prs, name="project_wipe_prs"),
     # CI Failures queue: classify a red CI run and draft the fix for the author
     # (review/ci_failure.py). The scan queues worker commands; the three per-PR
-    # endpoints swap the panel.
+    # endpoints swap the panel (update-branch merges the base in, then comments).
     path("ci-failures/scan/", views.ci_failure_scan, name="ci_failure_scan"),
+    path("ci-failures/requeue-all/", views.ci_failure_requeue_all, name="ci_failure_requeue_all"),
     path(
         "pr/<int:pr_id>/ci-failure/classify/",
         views.ci_failure_classify,
@@ -55,6 +56,16 @@ urlpatterns = [
     ),
     path("pr/<int:pr_id>/ci-failure/post/", views.ci_failure_post, name="ci_failure_post"),
     path("pr/<int:pr_id>/ci-failure/dismiss/", views.ci_failure_dismiss, name="ci_failure_dismiss"),
+    path(
+        "pr/<int:pr_id>/ci-failure/freshness/",
+        views.ci_failure_freshness,
+        name="ci_failure_freshness",
+    ),
+    path(
+        "pr/<int:pr_id>/ci-failure/update-branch/",
+        views.ci_failure_update_branch,
+        name="ci_failure_update_branch",
+    ),
     # Fork Setup queue (review/fork_setup.py): PRs whose CI never ran. The scan
     # and the per-PR check queue worker commands; post and approve are forge
     # writes behind a live re-read.

@@ -97,6 +97,97 @@ def _linked_run(run: dict[str, Any], owner: str, repo: str) -> tuple[str, str, i
     return match.group(1), match.group(2), int(match.group(3))
 
 
+class UpdateBranchError(Exception):
+    """The forge refused to merge the base branch into a PR (status, its message)."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(f"{status}: {message}")
+        self.status = status
+        self.message = message
+
+
+#: Annotations every Actions job carries that say nothing about why it failed:
+#: runner deprecation notices, the upload steps' "nothing to upload", and the
+#: exit-code line that only repeats the conclusion.
+_ANNOTATION_NOISE = re.compile(
+    r"Node\.js \d+ (?:is|actions are) deprecated|label will migrate to|is deprecated and will no "
+    r"longer receive updates|No files were found with the provided path|"
+    r"^Process completed with exit code \d+\.?$|GITHUB_STEP_SUMMARY upload aborted",
+    re.IGNORECASE,
+)
+
+#: At most this many annotations are kept per job; a broken suite annotates
+#: every one of its tests, and the first few name it.
+_MAX_ANNOTATIONS = 20
+
+#: The check EnricoMi/publish-unit-test-result-action writes (Spark's
+#: ``test_report.yml``). It appears among the run's jobs, and its annotations
+#: are the failed tests of *every* test shard, each naming its shard's
+#: ``test-results-<modules>-<comment>-...`` artifact.
+_TEST_REPORT_JOB = "Report test results"
+
+
+def _annotation_lines(payload: object) -> list[str]:
+    """Check-run annotations as ``title: message`` lines, minus the noise."""
+    lines: list[str] = []
+    if not isinstance(payload, list):
+        return lines
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        message = str(item.get("message") or "").strip()
+        text = f"{title}: {message}" if title and message else title or message
+        text = " ".join(text.split())
+        if not text or _ANNOTATION_NOISE.search(text):
+            continue
+        lines.append(text[:600])
+        if len(lines) >= _MAX_ANNOTATIONS:
+            break
+    return lines
+
+
+def _shard_key(text: str) -> str:
+    """Letters and digits only, lower-cased: how a shard's job name and its
+    test-results artifact name are compared (``hive - other tests`` vs
+    ``test-results-hive-- other tests-21-hadoop3-hive2.3``)."""
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _distribute_test_report(failures: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hand each ``Report test results`` annotation to the shard job it came from.
+
+    The report check names every failed test with its message, which is what a
+    reader of a shard needs and what the shard's multi-megabyte log buries.
+    An annotation whose shard matches no failed job stays on the report entry;
+    the report entry is dropped once nothing is left on it.
+    """
+    reports = [f for f in failures if f.get("job") == _TEST_REPORT_JOB]
+    if not reports:
+        return failures
+    shards = [
+        (f, _shard_key(str(f.get("job") or "").split("Build modules:", 1)[1]))
+        for f in failures
+        if "Build modules:" in str(f.get("job") or "")
+    ]
+    out = [f for f in failures if f.get("job") != _TEST_REPORT_JOB]
+    for report in reports:
+        left: list[str] = []
+        for line in str(report.get("annotations") or "").splitlines():
+            artifact = re.search(r"test-results-(\S.*?)/", line)
+            key = _shard_key(artifact.group(1)) if artifact else ""
+            target = next((f for f, k in shards if k and key.startswith(k)), None)
+            if target is None:
+                left.append(line)
+                continue
+            existing = str(target.get("annotations") or "")
+            target["annotations"] = f"{existing}\n{line}".strip()
+        if left:
+            report["annotations"] = "\n".join(left)
+            out.append(report)
+    return out
+
+
 def _first_failed_step(steps: object) -> str:
     """The first failed step's name from an Actions job's ``steps``, or ``""``."""
     if not isinstance(steps, list):
@@ -705,6 +796,48 @@ class GitHubClient(ForgeClient):
             )
         return found
 
+    def _linked_run_state(
+        self, run: dict[str, Any], owner: str, repo: str
+    ) -> tuple[str, str] | None:
+        """``(status, conclusion)`` of the run a *pending* mirror check stands for.
+
+        Spark's ``Build`` check is rewritten from the fork's run every ten
+        minutes by ``update_build_status.yml``, which fails often enough that
+        the mirror can say "in progress" for hours after the fork run failed.
+        A completed mirror is trusted as it is; for a pending one that names a
+        run elsewhere, that run's own state is read. ``None`` when there is
+        nothing to read or the read fails.
+        """
+        # A conclusion means the mirror itself already says how it ended.
+        if run.get("conclusion") or str(run.get("status") or "") == "completed":
+            return None
+        linked = _linked_run(run, owner, repo)
+        if linked is None:
+            return None
+        try:
+            resp = self._get(f"/repos/{linked[0]}/{linked[1]}/actions/runs/{linked[2]}")
+        except Exception:
+            logger.debug("Could not read linked run %s/%s#%d", *linked)
+            return None
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        if not isinstance(payload, dict) or payload.get("status") != "completed":
+            return None
+        return "completed", str(payload.get("conclusion") or "")
+
+    def _job_annotations(self, owner: str, repo: str, job_id: int) -> str:
+        """A job's check-run annotations, one per line, noise removed; ``""`` on failure."""
+        try:
+            resp = self._get(
+                f"/repos/{owner}/{repo}/check-runs/{job_id}/annotations", params={"per_page": 50}
+            )
+        except Exception:
+            return ""
+        if resp.status_code != 200:
+            return ""
+        return "\n".join(_annotation_lines(resp.json()))
+
     def get_commit_checks(self, owner: str, repo: str, sha: str) -> list[dict[str, Any]]:
         """Check runs plus commit statuses for ``sha``, in one normalised list.
 
@@ -727,11 +860,16 @@ class GitHubClient(ForgeClient):
             for run in runs:
                 if not isinstance(run, dict) or not isinstance(run.get("name"), str):
                     continue
+                status = str(run.get("status") or "")
+                conclusion = str(run.get("conclusion") or "")
+                linked_state = self._linked_run_state(run, owner, repo)
+                if linked_state is not None:
+                    status, conclusion = linked_state
                 checks.append(
                     {
                         "name": run["name"],
-                        "status": str(run.get("status") or ""),
-                        "conclusion": str(run.get("conclusion") or ""),
+                        "status": status,
+                        "conclusion": conclusion,
                         "url": str(run.get("html_url") or run.get("details_url") or ""),
                     }
                 )
@@ -834,11 +972,13 @@ class GitHubClient(ForgeClient):
 
         ``get_commit_checks`` says a check is red; this says which job and step
         inside it, and what the log said. Each entry is ``{"check", "job",
-        "step", "conclusion", "url", "title", "summary", "log", "linked_run"}``:
-        ``check`` is the name on the PR, ``job`` the failed job when the check
-        stands for a whole workflow run (else ``""``), ``step`` the first failed
-        step when the forge reports steps, ``log`` an excerpt
-        (:func:`~franktheunicorn.scoring.ci_analysis.excerpt_log`) or ``""``.
+        "step", "conclusion", "url", "title", "summary", "log", "annotations",
+        "linked_run"}``: ``check`` is the name on the PR, ``job`` the failed job
+        when the check stands for a whole workflow run (else ``""``), ``step``
+        the first failed step when the forge reports steps, ``log`` an excerpt
+        (:func:`~franktheunicorn.scoring.ci_analysis.excerpt_log`) or ``""``,
+        ``annotations`` the job's check-run annotations one per line (for a
+        Spark test shard, the failed tests from ``Report test results``).
 
         The case this exists for is Apache Spark, where a PR's tests run in the
         *contributor's fork* and apache/spark carries one mirror check, ``Build``,
@@ -872,6 +1012,7 @@ class GitHubClient(ForgeClient):
                 "title": str(out.get("title") or ""),
                 "summary": str(out.get("summary") or ""),
                 "log": "",
+                "annotations": "",
                 "linked_run": "",
             }
             base.update(extra)
@@ -886,20 +1027,28 @@ class GitHubClient(ForgeClient):
             for run in runs:
                 if not isinstance(run, dict) or not isinstance(run.get("name"), str):
                     continue
-                if run.get("conclusion") not in FAILED_CONCLUSIONS:
+                conclusion = str(run.get("conclusion") or "")
+                linked_state = self._linked_run_state(run, owner, repo)
+                if linked_state is not None:
+                    # A stale mirror: the run it stands for has already ended.
+                    conclusion = linked_state[1]
+                    run = {**run, "conclusion": conclusion}
+                if conclusion not in FAILED_CONCLUSIONS:
                     continue
                 linked = _linked_run(run, owner, repo)
                 # ``action_required`` on a mirror check is setup guidance, not a
                 # run that failed: there are no jobs behind it to read.
                 jobs = (
                     self._failed_run_jobs(*linked)
-                    if linked is not None and run.get("conclusion") != "action_required"
+                    if linked is not None and conclusion != "action_required"
                     else []
                 )
                 if linked is not None and jobs:
                     for job in jobs:
                         log = ""
-                        if logs_fetched < _MAX_JOB_LOGS:
+                        # The test report's own log is the publisher's; what it
+                        # knows is in its annotations.
+                        if logs_fetched < _MAX_JOB_LOGS and job["name"] != _TEST_REPORT_JOB:
                             logs_fetched += 1
                             log = self._actions_job_log(linked[0], linked[1], int(job["id"]))
                         failures.append(
@@ -910,6 +1059,9 @@ class GitHubClient(ForgeClient):
                                 conclusion=job["conclusion"],
                                 url=job["url"] or str(run.get("details_url") or ""),
                                 log=excerpt_log(log) if log else "",
+                                annotations=self._job_annotations(
+                                    linked[0], linked[1], int(job["id"])
+                                ),
                                 linked_run=f"{linked[0]}/{linked[1]}#{linked[2]}",
                             )
                         )
@@ -918,6 +1070,7 @@ class GitHubClient(ForgeClient):
                 slug = app.get("slug") if isinstance(app, dict) else None
                 log = ""
                 step = ""
+                annotations = ""
                 # A job never concludes ``action_required``; a check that does
                 # was written through the Checks API (Spark's setup guidance)
                 # and its id is not a job id, so there is no log to ask for.
@@ -931,16 +1084,19 @@ class GitHubClient(ForgeClient):
                     logs_fetched += 1
                     log = self._actions_job_log(owner, repo, int(run["id"]))
                     step = self._actions_job_failed_step(owner, repo, int(run["id"]))
+                    annotations = self._job_annotations(owner, repo, int(run["id"]))
                 failures.append(
                     entry(
                         run,
                         step=step,
                         log=excerpt_log(log) if log else "",
+                        annotations=annotations,
                         linked_run=f"{linked[0]}/{linked[1]}#{linked[2]}" if linked else "",
                     )
                 )
             if len(runs) < 100:
                 break
+        failures = _distribute_test_report(failures)
 
         # Commit statuses (Jenkins and friends): a name, a one-line description
         # and a link. Best-effort — the check runs above are already an answer.
@@ -967,6 +1123,7 @@ class GitHubClient(ForgeClient):
                     "title": "",
                     "summary": str(item.get("description") or ""),
                     "log": "",
+                    "annotations": "",
                     "linked_run": "",
                 }
             )
@@ -1166,6 +1323,29 @@ class GitHubClient(ForgeClient):
             return False
         response.raise_for_status()
         return True
+
+    def update_pull_request_branch(
+        self, owner: str, repo: str, pr_number: int, expected_head_sha: str
+    ) -> str:
+        """``PUT /repos/{o}/{r}/pulls/{n}/update-branch`` (the "Update branch" button).
+
+        GitHub merges the base branch into the head and answers 202 before the
+        merge commit exists. ``expected_head_sha`` makes it refuse (422) if the
+        author pushed in the meantime; a conflict or a fork that does not allow
+        maintainer edits is a 422/403 too, raised with GitHub's message.
+        """
+        response = self._client.put(
+            f"/repos/{owner}/{repo}/pulls/{pr_number}/update-branch",
+            json={"expected_head_sha": expected_head_sha},
+        )
+        if response.status_code >= 400:
+            try:
+                message = str(response.json().get("message") or "")
+            except ValueError:
+                message = ""
+            raise UpdateBranchError(response.status_code, message or response.reason_phrase)
+        payload = response.json() if response.content else {}
+        return str(payload.get("message") or "Updating pull request branch.")
 
     def create_issue_comment(
         self, owner: str, repo: str, issue_number: int, body: str

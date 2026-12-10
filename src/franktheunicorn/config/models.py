@@ -1583,14 +1583,16 @@ class CIFailureConfig(BaseModel):
     run or an approval.
 
     ``enabled`` gates the *automatic* pass only: each cycle, find the failing
-    PRs and classify up to ``max_per_run`` of them. Off by default, because
-    that pass spends forge calls (the run's jobs, a log per failed job) and,
-    for failures no rule explains, a model call per PR, with no operator
-    action in front of it. The per-PR "Classify CI failure" button and the
-    tab's "Find failing PRs" button are their own consent and work either way.
+    PRs and classify up to ``max_per_run`` of them. On by default since
+    2026-12: the queue is only useful if every red PR is already read when
+    the operator opens the tab, the rule layer (most Spark failures) costs
+    forge reads and no model call, and nothing is ever posted without a
+    button press. Set it false to spend nothing until a button is pressed; the
+    per-PR "Classify CI failure" button and the tab's "Find failing PRs"
+    button work either way.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     # Which built-in rule table applies. ``auto`` uses the Apache Spark table
     # for a repository named ``spark`` and the generic one otherwise.
     profile: str = "auto"
@@ -1601,15 +1603,16 @@ class CIFailureConfig(BaseModel):
     # PRs classified per project per run (a cycle's pass, or one button press).
     # The rest stay listed as unclassified and are taken most recently updated
     # first next time.
-    max_per_run: int = 10
+    max_per_run: int = 25
     # Only PRs updated upstream within this many days. A PR that has been red
     # since spring does not need a comment today. 0 disables the cut-off.
     active_within_days: int = 14
     include_drafts: bool = False
     # Leave the project's committers (the config's list plus committer_repos)
-    # out of the automatic pass: they can read their own CI. The per-PR button
-    # classifies anyone's.
-    skip_committers: bool = True
+    # out of the automatic pass. Off by default: a committer's red PR is as
+    # worth a one-line "this is the flaky suite, re-run" as anyone's, and the
+    # comment is never posted without a button press.
+    skip_committers: bool = False
     # Authors to leave out of the automatic pass (bots, mostly). Exact logins.
     skip_authors: list[str] = Field(default_factory=list)
     rules: list[CIFailureRuleConfig] = Field(default_factory=list)

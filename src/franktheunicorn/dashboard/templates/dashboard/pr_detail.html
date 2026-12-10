@@ -119,7 +119,7 @@
 
 {% if ci_failure_panel %}
 <h3 style="margin-top: 1.5rem;">CI Failure</h3>
-{% include "dashboard/_ci_failure_panel.html" with cif=ci_failure_panel %}
+{% include "dashboard/_ci_failure_panel.html" with cif=ci_failure_panel live_check=True %}
 {% endif %}
 
 {% if fork_setup_panel %}

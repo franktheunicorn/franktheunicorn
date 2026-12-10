@@ -68,7 +68,7 @@
   {% if cif.row.last_error %}<div class="muted cif-note">Note: {{ cif.row.last_error }}</div>{% endif %}
 
   {% if cif.row.disposition == "pending" %}
-  <details class="cif-draft"{% if cif.draft_open %} open{% endif %}>
+  <details class="cif-draft" id="cif-draft-{{ pr.pk }}"{% if cif.draft_open %} open{% endif %}>
     <summary class="action-btn">{% if cif.is_own %}Drafted note{% else %}Review &amp; post comment&hellip;{% endif %}</summary>
     <form class="cif-draft-form"
           hx-post="{% url 'dashboard:ci_failure_post' pr.pk %}"
@@ -86,6 +86,20 @@
       {% endif %}
     </form>
   </details>
+  {% if cif.update_helps and cif.is_current and not cif.is_own %}
+  <details class="cif-draft cif-update" id="cif-update-{{ pr.pk }}">
+    <summary class="action-btn" title="Nothing in this failure is the author's to fix: merge the latest {{ pr.base_branch|default:'base branch' }} into the PR (GitHub's Update branch) to pick up fixes and re-run CI, and tell the author">Merge {{ pr.base_branch|default:"base" }} in + comment&hellip;</summary>
+    <form class="cif-draft-form"
+          hx-post="{% url 'dashboard:ci_failure_update_branch' pr.pk %}"
+          hx-target="#ci-failure-{{ pr.pk }}" hx-swap="outerHTML"
+          hx-confirm="Merge {{ pr.base_branch|default:'the base branch' }} into {{ pr.project }} #{{ pr.number }} and post this comment?">
+      {% csrf_token %}
+      <textarea name="body" rows="8" aria-label="Comment that goes with the branch update">{{ cif.update_body }}</textarea>
+      <button type="submit" class="action-btn post">Update branch &amp; comment</button>
+      <span class="mc-hint">Needs "Allow edits by maintainers" on a fork PR; checked live first. Refused if the author pushed since.</span>
+    </form>
+  </details>
+  {% endif %}
   {% endif %}
   {% elif cif.row.status == "unclassified" %}
   <div class="muted cif-note">
@@ -95,6 +109,14 @@
     {% else %}Waiting for the worker's next pass, or press Classify.{% endif %}
   </div>
   {% endif %}
+  {% endif %}
+
+  {% if cif.row.is_classified and cif.row.disposition == "pending" %}
+  {# "Has the author pushed since?" — read live when the row is opened: on page load on the PR's page, when a draft is opened on the tab. #}
+  <div class="cif-fresh muted cif-note" id="cif-fresh-{{ pr.pk }}"
+       hx-post="{% url 'dashboard:ci_failure_freshness' pr.pk %}"
+       hx-trigger="{% if live_check %}load{% else %}toggle once from:#cif-draft-{{ pr.pk }}, toggle once from:#cif-update-{{ pr.pk }}{% endif %}"
+       hx-swap="innerHTML"></div>
   {% endif %}
 
   <div class="mc-actions">

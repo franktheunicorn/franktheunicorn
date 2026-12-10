@@ -1542,7 +1542,13 @@ class TestMergeReadinessInPoller:
 
     def test_disabled_skips_the_extra_calls(self, tmp_path: Path) -> None:
         client = _FlakyCIMockClient(tmp_path, [_listed_pr()])
-        config = ProjectConfig(owner="apache", repo="spark", merge_readiness={"enabled": False})
+        # Both readers of the checks off (the CI Failures pass is on by default).
+        config = ProjectConfig(
+            owner="apache",
+            repo="spark",
+            merge_readiness={"enabled": False},
+            ci_failure={"enabled": False},
+        )
         poll_project(client, config, operator_username="somebody-else")
         pr = PullRequest.objects.get(number=99)
         assert pr.ci_checks == []
