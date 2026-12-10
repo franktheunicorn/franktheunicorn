@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from pytest_httpx import HTTPXMock
@@ -202,9 +203,15 @@ class TestGitAuth:
             for k in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
                 os.environ.pop(k, None)
 
-    def test_git_sends_the_header_to_that_repo_and_no_other(self) -> None:
-        """What git itself makes of the environment, not just what we wrote."""
+    def test_git_sends_the_header_to_that_repo_and_no_other(self, tmp_path: Path) -> None:
+        """What git itself makes of the environment, not just what we wrote.
+
+        Run outside any checkout, with no global or system config: on CI,
+        actions/checkout writes its own github.com extraheader into the
+        checkout's .git/config, which would answer for every URL.
+        """
         git_auth.register_repo_token("https://github.com", "o", "r", "tok")
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
         def header_for(url: str) -> str:
             result = subprocess.run(
@@ -212,6 +219,8 @@ class TestGitAuth:
                 capture_output=True,
                 text=True,
                 check=False,
+                cwd=tmp_path,
+                env=env,
             )
             return result.stdout.strip()
 
