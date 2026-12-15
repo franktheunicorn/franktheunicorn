@@ -513,6 +513,32 @@ def queue_branch_ci_dig(incident_id: int, *, priority: int = PRIORITY_INTERACTIV
     return True
 
 
+def queue_branch_ci_bisect(
+    incident_id: int, *, priority: int = PRIORITY_INTERACTIVE, trigger: str = "operator"
+) -> bool:
+    """Queue a bisect of one branch-CI incident (review/branch_bisect.py) unless one is in flight.
+
+    The automatic one, after the dig, is bulk; the incident page's button is
+    interactive. Either way it is hours of container runs on a bulk thread's
+    budget, so a second press while one is pending or running is refused.
+    """
+    command = "bisect_branch_ci"
+    in_flight = WorkerCommand.objects.filter(command=command, status__in=_IN_FLIGHT_STATUSES)
+    for kwargs in in_flight.values_list("kwargs", flat=True):
+        if (kwargs or {}).get("incident_id") == incident_id:
+            logger.info("%s already in flight for incident #%d", command, incident_id)
+            return False
+    WorkerCommand.objects.create(
+        command=command,
+        priority=priority,
+        kwargs={"incident_id": incident_id, "trigger": trigger},
+    )
+    logger.info(
+        "Queued %s for incident #%d (priority %d, %s)", command, incident_id, priority, trigger
+    )
+    return True
+
+
 def cancel_pending_for_reports(report_ids: list[int]) -> int:
     """Drop pending worker jobs for *report_ids* before the reports themselves go.
 

@@ -61,6 +61,7 @@ urlpatterns = [
     path("branch-ci/check/", views.branch_ci_check_now, name="branch_ci_check_now"),
     path("branch-ci/<int:incident_id>/", views.branch_ci_detail, name="branch_ci_detail"),
     path("branch-ci/<int:incident_id>/dig/", views.branch_ci_redig, name="branch_ci_redig"),
+    path("branch-ci/<int:incident_id>/bisect/", views.branch_ci_bisect, name="branch_ci_bisect"),
     path("branch-ci/<int:incident_id>/verdict/", views.branch_ci_verdict, name="branch_ci_verdict"),
     # Fork Setup queue (review/fork_setup.py): PRs whose CI never ran. The scan
     # and the per-PR check queue worker commands; post and approve are forge

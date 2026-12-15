@@ -1699,6 +1699,105 @@ class ForkSetupConfig(BaseModel):
 BRANCH_CI_CAUSES: tuple[str, ...] = ("commit", "flake", "unknown")
 
 
+class BisectCommandConfig(BaseModel):
+    """One project rule for what to run when a job fails: ``branch_ci.bisect.commands``.
+
+    ``job`` / ``step`` are case-insensitive globs (``a|b`` for either) over the
+    failed job's name and the step it died at, as in ``ci_failure.rules``.
+    ``command`` runs in the checkout, in the test runner's container. These
+    placeholders are filled from the job's log, and a rule whose placeholder
+    comes out empty is passed over:
+
+    * ``{suites}``: the failing JVM suites, fully qualified where the log says so.
+    * ``{suite_names}``: the same suites, class names only.
+    * ``{python_tests}``: the failing Python test modules.
+    * ``{tests}``: whatever the log named, cases included.
+    * ``{pytest_nodes}``: pytest node ids from its ``FAILED`` lines.
+
+    ``fail_pattern`` is a regex the output must match for a non-zero exit to
+    count as "this commit fails". Without one, any non-zero exit counts.
+    Anything else (a build that did not finish, a timeout) is "can't tell
+    here", the way ``git bisect skip`` is. ``needs_build`` runs
+    ``tests.build_command`` first. Spark's PySpark tests need the jars, but a
+    ``build/sbt testOnly`` builds what it needs itself.
+    """
+
+    job: str = ""
+    step: str = ""
+    command: str
+    fail_pattern: str = ""
+    needs_build: bool = False
+
+    @field_validator("fail_pattern")
+    @classmethod
+    def fail_pattern_compiles(cls, v: str) -> str:
+        if v:
+            try:
+                re.compile(v)
+            except re.error as exc:
+                msg = f"branch_ci.bisect.commands fail_pattern {v!r} is not a valid regex: {exc}"
+                raise ValueError(msg) from exc
+        return v
+
+
+class BranchCIBisectConfig(BaseModel):
+    """Find the commit that broke a branch by re-running only the part that failed.
+
+    ``review/branch_bisect.py``. After the dig, an incident with a commit range
+    and a failure that is not a flake is bisected in the test runner's
+    container (``tests:``: image, offline build cache, ``--network=none``).
+    Each failure gets the narrowest command that re-runs it: the failed suite
+    (``build/sbt "sql/testOnly *JoinSuite"``), the failed PySpark module
+    (``python/run-tests --testnames ...``), the module that stopped compiling,
+    the lint step that failed, or a project rule's command. Never the whole
+    build.
+
+    The search is ordered to spend as few runs as possible. It reproduces at
+    the first red commit first: a pass there means the failure did not
+    reproduce, and the search stops. Then it tries the dig's suspect and that
+    commit's parent: two runs, when the dig was right. Then it binary-searches
+    what is left. A commit that cannot be built or run is skipped, not blamed.
+    The last green commit is re-run only when the answer depends on it.
+
+    It needs ``tests.enabled`` and Docker. Those are the opt-in, so this is on
+    by default; without them the incident page says what to set. The commits
+    run are ones already on the project's branch, so they are trusted the way
+    a PR's base is: the build-cache warm gets network, the runs never do.
+    Nothing is posted anywhere. A confirmed culprit goes on the incident and
+    into an alert.
+    """
+
+    enabled: bool = True
+    #: Container runs per bisect, across every failure it bisects. A 100-commit
+    #: range needs about 8. Spark's narrowed runs are 20-60 minutes each.
+    max_runs: int = 10
+    #: Failures bisected per incident, one target each, most likely cause first.
+    max_targets: int = 2
+    #: Commits searched at most. A longer range is cut to the newest ones, and
+    #: the result says so.
+    max_range: int = 300
+    #: Runs before every narrowed command, after the build cache is copied in.
+    #: For Spark it is where the sbt launcher the warm stashed in $HOME goes
+    #: back into build/: ``cp $HOME/sbt-launch-*.jar build/``.
+    setup_command: str = ""
+    #: How Spark's built-in targets start sbt, profiles included. ``hive``,
+    #: ``hive-thriftserver`` and friends are only sbt projects under their profiles.
+    sbt_command: str = "build/sbt -Phive -Phive-thriftserver"
+    #: Project rules, tried before the built-in ones.
+    commands: list[BisectCommandConfig] = Field(default_factory=list)
+    #: Raise a "bisected" alert (emailed in alert mode) when a bisect finishes
+    #: with an answer.
+    notify: bool = True
+
+    @field_validator("max_runs", "max_targets", "max_range")
+    @classmethod
+    def positive(cls, v: int) -> int:
+        if v <= 0:
+            msg = "branch_ci.bisect: max_runs, max_targets and max_range must be positive"
+            raise ValueError(msg)
+        return v
+
+
 class BranchCIConfig(BaseModel):
     """Watch CI on the project's own branches and dig into a breakage.
 
@@ -1755,6 +1854,8 @@ class BranchCIConfig(BaseModel):
     notify_recovery: bool = True
     #: Commits read (with their changed files) per incident.
     max_suspects: int = 25
+    #: Find the culprit by re-running only the failed part on the range.
+    bisect: BranchCIBisectConfig = Field(default_factory=BranchCIBisectConfig)
 
     @field_validator("branch_patterns")
     @classmethod

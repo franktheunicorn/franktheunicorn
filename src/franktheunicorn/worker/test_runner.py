@@ -31,7 +31,7 @@ from franktheunicorn.worker.test_workspace import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from typing import Protocol
 
     from franktheunicorn.config.models import ProjectConfig, TestExecutionConfig
@@ -397,6 +397,21 @@ class TestRunner:
 
         return test_run
 
+    def warm_build_cache(
+        self,
+        docker: _DockerClient,
+        image: str,
+        repo_path: Path,
+        sha: str,
+        project_config: ProjectConfig,
+    ) -> None:
+        """Fill the dependency cache from trusted code at *sha* (see :meth:`_warm_build_cache`).
+
+        The branch-CI bisect warms from each commit it tests, all of them
+        already on the project's branch; a no-op while the build files match.
+        """
+        self._warm_build_cache(docker, image, repo_path, sha, project_config)
+
     def _warm_build_cache(
         self,
         docker: _DockerClient,
@@ -468,35 +483,75 @@ class TestRunner:
         """
         command = tests.test_command.format(tests=" ".join(test_files))
         if tests.build_command and project_config is not None:
-            # A marker file, not an exit code: a test can exit with any code,
-            # and a failed build must not read as a test result.
-            command = (
-                f"cp -a {_CACHE_MOUNT}/. $HOME/ && ({tests.build_command}) || "
-                f"{{ touch $HOME/{_BUILD_FAILED_MARKER}; exit 1; }}; {command}"
+            return self.run_command(
+                docker,
+                image,
+                workspace,
+                command,
+                project_config,
+                resources=resources,
+                prepare=[tests.build_command],
             )
-            cache = _build_cache_dir(project_config)
-            # Shared lock: a warm writing the cache mid-copy would hand this run
-            # half a jar. The home sits beside the cache, on the data disk.
-            with (
-                open(cache / ".frank-lock", "w") as lock,
-                tempfile.TemporaryDirectory(prefix="frank-home-", dir=cache.parent) as home,
-            ):
-                fcntl.flock(lock, fcntl.LOCK_SH)
-                result = self._run_in_container(
-                    docker,
-                    image,
-                    workspace,
-                    command,
-                    tests,
-                    resources,
-                    home=Path(home),
-                    cache=cache,
-                    timeout=resources.get("timeout", 900) + tests.build_timeout_seconds,
-                )
-                result["build_failed"] = (Path(home) / _BUILD_FAILED_MARKER).exists()
-                return result
 
         return self._run_in_container(docker, image, workspace, command, tests, resources)
+
+    def run_command(
+        self,
+        docker: _DockerClient,
+        image: str,
+        workspace: Path,
+        command: str,
+        project_config: ProjectConfig,
+        *,
+        resources: _ResourceTier | None = None,
+        prepare: Sequence[str] = (),
+        timeout: int | None = None,
+    ) -> _ContainerResult:
+        """Run *command* in the locked-down container after the *prepare* steps.
+
+        With a ``build_command`` the project has a warmed dependency cache,
+        which is copied into a per-run ``$HOME`` first. A failing prepare step
+        (the cache copy, a setup, a build) touches a marker rather than setting
+        an exit code: a test can exit with any code, and a failed build must
+        not read as a test result. ``build_failed`` in the result says so.
+        The branch-CI bisect (``review/branch_bisect.py``) calls this with its
+        narrowed commands; the differential test runner, with ``test_command``.
+        """
+        tests = project_config.tests
+        resources = resources or RESOURCE_TIERS.get(tests.resource_tier, RESOURCE_TIERS["standard"])
+        cached = bool(tests.build_command)
+        steps = ([f"cp -a {_CACHE_MOUNT}/. $HOME/"] if cached else []) + [
+            f"({step})" for step in prepare if step
+        ]
+        if not steps:
+            return self._run_in_container(
+                docker, image, workspace, command, tests, resources, timeout=timeout
+            )
+        full = (
+            f"{' && '.join(steps)} || {{ touch $HOME/{_BUILD_FAILED_MARKER}; exit 1; }}; {command}"
+        )
+        timeout = timeout or resources.get("timeout", 900) + tests.build_timeout_seconds
+        cache_dir = _build_cache_dir(project_config)
+        # Shared lock: a warm writing the cache mid-copy would hand this run
+        # half a jar. The home sits beside the cache, on the data disk.
+        with (
+            open(cache_dir / ".frank-lock", "w") as lock,
+            tempfile.TemporaryDirectory(prefix="frank-home-", dir=cache_dir.parent) as home,
+        ):
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            result = self._run_in_container(
+                docker,
+                image,
+                workspace,
+                full,
+                tests,
+                resources,
+                home=Path(home),
+                cache=cache_dir if cached else None,
+                timeout=timeout,
+            )
+            result["build_failed"] = (Path(home) / _BUILD_FAILED_MARKER).exists()
+            return result
 
     def _run_in_container(
         self,

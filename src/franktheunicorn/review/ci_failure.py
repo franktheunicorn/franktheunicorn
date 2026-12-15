@@ -590,6 +590,8 @@ _SPARK_GOLDEN_SUITES: tuple[tuple[re.Pattern[str], str], ...] = (
 _SBT_FAILED_HEADER = re.compile(r"\[error\]\s+Failed tests:")
 _SBT_FAILED_SUITE = re.compile(r"\[error\]\s+([\w.$]+Suite\w*)\s*$")
 _SCALATEST_FAILED = re.compile(r"^\s*(?:\[info\]\s+)?- (.+?) \*\*\* FAILED \*\*\*")
+_SCALATEST_ABORTED = re.compile(r"^\s*(?:\[info\]\s+)?([\w.$]+Suite\w*) \*\*\* ABORTED \*\*\*")
+_SCALATEST_SUITE_HEADER = re.compile(r"^\s*(?:\[info\]\s+)?([\w.$]*Suite\w*):\s*$")
 _PYSPARK_FAILED_MODULE = re.compile(r"Had test failures in ([\w.]+) with ")
 _PYTHON_FAILED_TEST = re.compile(r"^(?:FAIL|ERROR): (\S+) \(([^)]+)\)")
 _EVIDENCE_LINE = re.compile(
@@ -643,6 +645,59 @@ def failed_tests(log: str) -> list[str]:
         if name not in unique:
             unique.append(name)
     return unique[:8]
+
+
+def failed_jvm_suites(log: str) -> list[str]:
+    """The JVM suites the log says failed, fully qualified where it says so, in log order.
+
+    sbt's ``Failed tests:`` block names the class in full, and ScalaTest's
+    ``*** ABORTED ***`` names the suite. A ``*** FAILED ***`` case belongs to
+    the ``Suite:`` header printed above it, which is all there is when the run
+    died before the summary. :func:`failed_tests` drops the package; a bisect
+    re-running exactly that suite wants it.
+    """
+    suites: list[str] = []
+    header = ""
+    in_block = False
+    for raw in log.splitlines():
+        line = _ANSI.sub("", raw)
+        if _SBT_FAILED_HEADER.search(line):
+            in_block = True
+            continue
+        if in_block:
+            suite = _SBT_FAILED_SUITE.search(line)
+            if suite:
+                suites.append(suite.group(1))
+                continue
+            in_block = False
+        aborted = _SCALATEST_ABORTED.search(line)
+        if aborted:
+            suites.append(aborted.group(1))
+            continue
+        heading = _SCALATEST_SUITE_HEADER.search(line)
+        if heading:
+            header = heading.group(1)
+            continue
+        if header and _SCALATEST_FAILED.search(line):
+            suites.append(header)
+    qualified = {s.rsplit(".", 1)[-1] for s in suites if "." in s}
+    unique: list[str] = []
+    for name in suites:
+        if "." not in name and name in qualified:
+            continue
+        if name not in unique:
+            unique.append(name)
+    return unique[:8]
+
+
+def failed_python_modules(log: str) -> list[str]:
+    """The PySpark test modules the log says had failures (``Had test failures in ...``)."""
+    modules: list[str] = []
+    for raw in log.splitlines():
+        found = _PYSPARK_FAILED_MODULE.search(_ANSI.sub("", raw))
+        if found and found.group(1) not in modules:
+            modules.append(found.group(1))
+    return modules[:8]
 
 
 def evidence_lines(failure: CIFailure) -> str:

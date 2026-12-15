@@ -2540,13 +2540,81 @@ class BranchCIIncident(models.Model):
         return self.dig_status != "dug" and self.dig_attempts >= self.MAX_DIG_ATTEMPTS
 
 
+class BranchCIBisect(models.Model):
+    """One bisect of a :class:`BranchCIIncident`: which commit in its range broke it.
+
+    ``review/branch_bisect.py``. The commits between the last green run and
+    the first red one are checked out one at a time and only the part that
+    failed is re-run on them, in the test runner's container. ``targets`` is
+    one entry per narrowed command: ``{"key", "label", "kind", "command",
+    "jobs", "needs_build", "fail_pattern", "why", "verdict", "culprit",
+    "parent", "candidates", "steps", "note"}``, with each step ``{"sha",
+    "outcome", "why", "exit_code", "seconds", "tail"}`` and ``outcome`` one
+    of pass / fail / skip. It is rewritten after every step, so a running
+    bisect shows how far it got.
+
+    ``verdict`` is the best answer any target reached. "confirmed" means
+    this container saw the culprit fail and its parent pass. It is the one
+    verdict that changes the incident: it replaces the dig's guess at the
+    culprit.
+    """
+
+    STATUS_CHOICES = [
+        ("running", "Running"),
+        ("done", "Done"),
+        ("skipped", "Not run"),
+        ("failed", "Failed"),
+    ]
+    VERDICT_CHOICES = [
+        ("", "No answer"),
+        ("confirmed", "Culprit confirmed"),
+        ("narrowed", "Narrowed down"),
+        ("not-reproduced", "Did not reproduce"),
+        ("predates-range", "Fails before the range too"),
+        ("inconclusive", "Inconclusive"),
+    ]
+    TRIGGER_CHOICES = [("auto", "After the dig"), ("operator", "Operator")]
+
+    incident = models.ForeignKey(BranchCIIncident, on_delete=models.CASCADE, related_name="bisects")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="running")
+    verdict = models.CharField(max_length=20, choices=VERDICT_CHOICES, blank=True, default="")
+    trigger = models.CharField(max_length=20, choices=TRIGGER_CHOICES, default="auto")
+
+    good_sha = models.CharField(max_length=64, blank=True, default="")
+    bad_sha = models.CharField(max_length=64, blank=True, default="")
+    range_size = models.IntegerField(default=0)
+
+    culprit_sha = models.CharField(max_length=64, blank=True, default="")
+    culprit_title = models.CharField(max_length=300, blank=True, default="")
+    culprit_author = models.CharField(max_length=200, blank=True, default="")
+
+    targets = models.JSONField(default=list, blank=True)
+    runs_used = models.IntegerField(default=0)
+    max_runs = models.IntegerField(default=0)
+    note = models.CharField(max_length=1000, blank=True, default="")
+
+    started_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    objects: models.Manager[BranchCIBisect] = models.Manager()
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"Bisect of incident #{self.incident_id} [{self.status} {self.verdict}]".strip()
+
+
 class Alert(models.Model):
     """An alert-mode notification raised by the worker.
 
-    Four kinds today: someone else's PR overlaps work the operator has in
+    Five kinds today: someone else's PR overlaps work the operator has in
     flight ("working-overlap"), a security report is sitting in the queue
-    or in triage ("security-report"), and CI broke ("branch-ci-failure") or
-    recovered ("branch-ci-recovered") on one of a project's own branches.
+    or in triage ("security-report"), CI broke ("branch-ci-failure") or
+    recovered ("branch-ci-recovered") on one of a project's own branches,
+    and a bisect of that breakage found an answer ("branch-ci-bisected").
     Rows double as the dedup ledger — ``dedup_key`` is unique, so each
     PR/report/incident alerts at most once per kind — and as the audit log
     of what frank emailed (or would have emailed, when no recipient is
@@ -2558,6 +2626,7 @@ class Alert(models.Model):
         ("security-report", "Security Report"),
         ("branch-ci-failure", "Branch CI Broken"),
         ("branch-ci-recovered", "Branch CI Green Again"),
+        ("branch-ci-bisected", "Branch CI Bisected"),
     ]
 
     alert_type = models.CharField(max_length=30, choices=ALERT_TYPE_CHOICES)
@@ -2630,6 +2699,7 @@ class WorkerCommand(models.Model):
         ("scan_fork_setup", "Sweep: find PRs whose CI never ran because of fork setup"),
         ("scan_branch_ci", "Sweep: CI on the projects' own branches; dig into breakages"),
         ("dig_branch_ci", "Dig into one branch-CI breakage again"),
+        ("bisect_branch_ci", "Bisect one branch-CI breakage on the failed part"),
     ]
 
     STATUS_CHOICES = [

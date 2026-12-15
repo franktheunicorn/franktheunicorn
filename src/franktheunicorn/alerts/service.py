@@ -12,7 +12,10 @@ Watches for three conditions:
    (master, a release line) went red, and has been dug into
    (``review/branch_ci.py``); and, when ``branch_ci.notify_recovery`` is on,
    the same series going green again. The branch-CI sweep sends these at once
-   (``run_branch_ci_alerts``) rather than at the end of the poll cycle.
+   (``run_branch_ci_alerts``) rather than at the end of the poll cycle. A
+   bisect that finishes with an answer (``review/branch_bisect.py``: the
+   culprit confirmed, the range narrowed, or the failure not reproducing)
+   raises one more, for an incident whose breakage was alerted.
 
 Detection runs from the worker poll cycle (see ``run_alert_sweep``).
 Every alert is recorded as an ``Alert`` row — the unique ``dedup_key``
@@ -36,6 +39,7 @@ from django.utils import timezone
 from franktheunicorn.config.models import ProjectConfig
 from franktheunicorn.core.models import (
     Alert,
+    BranchCIBisect,
     BranchCIIncident,
     Project,
     PullRequest,
@@ -488,6 +492,8 @@ def sweep_branch_ci_alerts(
         if alert is not None:
             created.append(alert)
 
+    created.extend(_sweep_bisect_alerts(config_by_project, operator_config))
+
     recovered = (
         BranchCIIncident.objects.filter(status="resolved", alerted=True)
         .exclude(alerts__alert_type="branch-ci-recovered")
@@ -523,6 +529,95 @@ def sweep_branch_ci_alerts(
             project=incident.project,
             branch_ci_incident=incident,
             url=incident.resolved_run_url,
+        )
+        if alert is not None:
+            created.append(alert)
+    return created
+
+
+def branch_ci_bisect_title(bisect: BranchCIBisect) -> str:
+    incident = bisect.incident
+    series = incident.series
+    where = f"{incident.project.full_name} {series.tested_branch}"
+    workflow = series.workflow_name or series.workflow_path
+    match bisect.verdict:
+        case "confirmed":
+            who = f" by {bisect.culprit_author}" if bisect.culprit_author else ""
+            what = f' ("{bisect.culprit_title}")' if bisect.culprit_title else ""
+            return (
+                f"{where}: bisect confirmed {bisect.culprit_sha[:10]}{what}{who} broke {workflow}"
+            )
+        case "narrowed":
+            return f"{where}: bisect narrowed the {workflow} breakage down"
+        case "not-reproduced":
+            return f"{where}: the {workflow} failure did not reproduce in a bisect (a flake?)"
+        case _:
+            return f"{where}: the {workflow} failure reproduces before its range too"
+
+
+def branch_ci_bisect_reasons(bisect: BranchCIBisect) -> list[str]:
+    """What the bisect alert says: per narrowed command, what ran where and what it found."""
+    from franktheunicorn.review.branch_bisect import results_from
+
+    reasons = [
+        f"{bisect.runs_used} run(s) over {bisect.range_size} commit(s) "
+        f"({bisect.good_sha[:10] or '?'}..{bisect.bad_sha[:10]})"
+    ]
+    for result in results_from(bisect.targets):
+        line = f"{result.target.label} — {result.verdict}: {_single_line(result.note)[:400]}"
+        if result.candidates:
+            line += f" Candidates: {', '.join(c[:10] for c in result.candidates[:8])}"
+            if len(result.candidates) > 8:
+                line += f" (+{len(result.candidates) - 8} more)"
+        reasons.append(line)
+        reasons.append(f"  ran: {_single_line(result.target.command)[:300]}")
+        if result.steps:
+            reasons.append(
+                "  steps: " + ", ".join(f"{s.sha[:10]} {s.outcome}" for s in result.steps)
+            )
+    return reasons
+
+
+def _sweep_bisect_alerts(
+    config_by_project: dict[str, ProjectConfig], operator_config: OperatorConfig
+) -> list[Alert]:
+    from franktheunicorn.review.branch_bisect import ANSWERS
+
+    created: list[Alert] = []
+    done = (
+        BranchCIBisect.objects.filter(
+            status="done", verdict__in=sorted(ANSWERS), incident__alerted=True
+        )
+        .select_related("incident__series", "incident__project")
+        .order_by("finished_at")
+    )
+    raised = set(
+        Alert.objects.filter(alert_type="branch-ci-bisected").values_list("dedup_key", flat=True)
+    )
+    for bisect in done:
+        key = f"branch-ci-bisected:bisect:{bisect.pk}"
+        if key in raised:
+            continue
+        incident = bisect.incident
+        pc = config_by_project.get(incident.project.full_name)
+        if not _branch_ci_enabled_for(pc, operator_config):
+            continue
+        if pc is None or not pc.branch_ci.bisect.notify:
+            continue
+        project = incident.project
+        url = (
+            f"https://github.com/{project.owner}/{project.repo}/commit/{bisect.culprit_sha}"
+            if bisect.culprit_sha
+            else incident.first_bad_run_url
+        )
+        alert = _record_alert(
+            alert_type="branch-ci-bisected",
+            dedup_key=key,
+            title=branch_ci_bisect_title(bisect),
+            reasons=branch_ci_bisect_reasons(bisect),
+            project=project,
+            branch_ci_incident=incident,
+            url=url,
         )
         if alert is not None:
             created.append(alert)

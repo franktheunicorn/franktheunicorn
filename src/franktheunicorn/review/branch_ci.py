@@ -424,7 +424,7 @@ def causes_from(raw: object) -> list[RootCause]:
     return [RootCause.from_dict(item) for item in raw if isinstance(item, dict)]
 
 
-def _top_suspect(scored: Sequence[Mapping[str, object]]) -> Mapping[str, object] | None:
+def top_suspect(scored: Sequence[Mapping[str, object]]) -> Mapping[str, object] | None:
     """The suspect the overlap layer would name, or ``None`` when it can't single one out."""
     if not scored:
         return None
@@ -439,7 +439,7 @@ def _top_suspect(scored: Sequence[Mapping[str, object]]) -> Mapping[str, object]
 def _culprit_for(failure: CIFailure, scored: Sequence[Mapping[str, object]]) -> tuple[str, str]:
     """``(sha, confidence)`` the overlap layer pins on *failure*'s own log, or ``("", "")``."""
     rescored = score_suspects(scored, [failure])
-    top = _top_suspect(rescored)
+    top = top_suspect(rescored)
     if top is None:
         return "", ""
     return str(top.get("sha") or ""), "high" if score_of(top) >= 3 else "medium"
@@ -607,7 +607,8 @@ def describe(causes: Sequence[RootCause], suspects: Sequence[Mapping[str, object
         elif cause.culprit:
             suspect = by_sha.get(cause.culprit, {})
             who = str(suspect.get("author") or "")
-            text += f" — likely {cause.culprit[:10]}" + (f" by {who}" if who else "")
+            verb = "confirmed" if cause.confidence == "confirmed" else "likely"
+            text += f" — {verb} {cause.culprit[:10]}" + (f" by {who}" if who else "")
         if text not in labels:
             labels.append(text)
     return "; ".join(labels)
@@ -1287,6 +1288,12 @@ def dig_incident(
         causes.extend(fallback_cause(f, scored) for f in unexplained if f.name not in covered)
 
     merged = merge_causes(causes)
+    # A bisect's confirmed culprit is proof; a re-dig's guess does not replace it.
+    from franktheunicorn.review.branch_bisect import confirm_causes, confirmed_results
+
+    confirmed = confirmed_results(incident)
+    if confirmed:
+        merged = confirm_causes(merged, confirmed)
     incident.root_causes = [c.to_dict() for c in merged]
     incident.cause = overall_cause(merged)
     incident.culprit_sha = overall_culprit(merged)
@@ -1521,6 +1528,7 @@ def sweep(
                     backend=backend if pc.branch_ci.use_llm else None,
                 )
             )
+            _queue_bisects(project, pc)
         except Exception as exc:
             _mark_swept(project, timezone.now())
             logger.exception("Branch CI sweep of %s failed", pc.full_name)
@@ -1530,6 +1538,16 @@ def sweep(
         finally:
             client.close()
     return results
+
+
+def _queue_bisects(project: Project, project_config: ProjectConfig) -> None:
+    """After the digs: queue the next incident's bisect (``review/branch_bisect.py``)."""
+    from franktheunicorn.review.branch_bisect import queue_due_bisects
+
+    try:
+        queue_due_bisects(project, project_config)
+    except Exception:
+        logger.exception("Branch CI: could not queue a bisect for %s", project.full_name)
 
 
 def redig(incident: BranchCIIncident, operator_config: OperatorConfig) -> str:

@@ -18,6 +18,7 @@ from franktheunicorn.core.models import (
     AgentFeedback,
     Alert,
     AntiPattern,
+    BranchCIBisect,
     BranchCIIncident,
     BranchCISeries,
     CICheckHistory,
@@ -579,6 +580,24 @@ class BranchCIIncidentFactory(factory.django.DjangoModelFactory):  # type: ignor
     suspects = factory.LazyFunction(list)
     root_causes = factory.LazyFunction(list)
     dig_status = "pending"
+
+
+class BranchCIBisectFactory(factory.django.DjangoModelFactory):  # type: ignore[misc]
+    """Factory for BranchCIBisect: a finished bisect of its incident, no answer yet."""
+
+    class Meta:
+        model = BranchCIBisect
+
+    incident = factory.SubFactory(BranchCIIncidentFactory)
+    status = "done"
+    verdict = ""
+    trigger = "auto"
+    good_sha = "good1"
+    bad_sha = "bad1"
+    range_size = 1
+    targets = factory.LazyFunction(list)
+    runs_used = 0
+    max_runs = 10
 
 
 class ZombieScanStateFactory(factory.django.DjangoModelFactory):  # type: ignore[misc]

@@ -604,6 +604,25 @@ branch_ci:
   min_failed_runs: 1                 # 2 = email only once the next run is red too
   notify_recovery: true
   max_suspects: 25                   # commits read (newest) when a range is longer
+  # Bisect a breakage by re-running only the part that failed on the commits
+  # in its range: the failed suite (build/sbt 'sql/testOnly ...JoinSuite'), the
+  # failed PySpark module (python/run-tests --testnames ...), the module that
+  # stopped compiling (sql/Test/compile), or the failed lint step's script.
+  # It runs in the test runner's container, so it needs a working tests: block.
+  # The one above is off; docs/test-runner.md has the one that builds Spark
+  # offline. Until then the incident page says what is missing.
+  bisect:
+    enabled: true
+    max_runs: 10                     # container runs per incident; ~8 covers 100 commits
+    max_targets: 2                   # failures bisected per incident
+    # The warm stashes sbt's launcher in $HOME; a narrowed sbt run needs it back.
+    setup_command: "cp $HOME/sbt-launch-*.jar build/"
+    sbt_command: "build/sbt -Phive -Phive-thriftserver"
+    notify: true                     # alert (and email) the answer
+    # commands:                      # project rules, tried before the built-in ones
+    #   - job: "*Build modules: pyspark-connect*"
+    #     command: "python/run-tests --testnames {python_tests}"
+    #     needs_build: true
 
 # Merge queue — track and merge PRs meeting configurable criteria
 merge_queue:

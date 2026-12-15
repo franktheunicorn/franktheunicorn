@@ -32,7 +32,7 @@
         <span class="muted">&mdash; {{ row.cause.jobs|slice:":4"|join:", " }}{% if row.cause.jobs|length > 4 %} and {{ row.cause.jobs|length|add:"-4" }} more{% endif %}</span>
         {% if row.cause.url %}<a href="{{ row.cause.url }}" target="_blank" rel="noopener noreferrer">log &nearr;</a>{% endif %}
         <div class="cif-summary">{{ row.cause.summary|render_markdown_inline }}</div>
-        {% if row.cause.culprit %}<div><span class="muted">Likely culprit{% if row.cause.confidence %} ({{ row.cause.confidence }} confidence){% endif %}:</span>
+        {% if row.cause.culprit %}<div><span class="muted">{% if row.cause.confidence == "confirmed" %}Culprit (confirmed by the bisect){% else %}Likely culprit{% if row.cause.confidence %} ({{ row.cause.confidence }} confidence){% endif %}{% endif %}:</span>
             {% if row.suspect and row.suspect.url %}<a href="{{ row.suspect.url }}" target="_blank" rel="noopener noreferrer"><code>{{ row.cause.culprit|slice:":10" }}</code></a>{% else %}<code>{{ row.cause.culprit|slice:":10" }}</code>{% endif %}
             {% if row.suspect %}{{ row.suspect.title }} <span class="muted">by {{ row.suspect.author|default:"?" }}</span>{% endif %}</div>{% endif %}
         {% if row.cause.next_step %}<div class="cif-fix"><span class="muted">Next:</span> {{ row.cause.next_step|render_markdown_inline }}</div>{% endif %}
@@ -41,6 +41,57 @@
     {% endfor %}
 {% else %}
     <p class="muted">Not dug into yet.{% if incident.failing_jobs %} Failed jobs: {{ incident.failing_jobs|join:", " }}.{% endif %}</p>
+{% endif %}
+
+<h3>Bisect</h3>
+<div class="zombie-toolbar cif-toolbar">
+    {% if not bisect_gate %}
+    <form method="post" action="{% url 'dashboard:branch_ci_bisect' incident.pk %}" style="display: inline;">
+        {% csrf_token %}
+        <button type="submit" class="action-btn" {% if bisect_in_flight %}disabled{% endif %} title="Check out commits in the range and re-run only the part that failed, until one commit is to blame (worker command, container runs)">{% if bisect %}Bisect again{% else %}Bisect{% endif %}</button>
+    </form>
+    {% endif %}
+    {% if bisect_in_flight %}<span class="queued-note" style="font-size: 0.85rem;">A bisect is queued or running &mdash; steps appear here as they finish.</span>{% endif %}
+    {% if bisect %}<span class="fainter" style="font-size: 0.8rem;">{{ bisect.get_status_display }}{% if bisect.verdict %}: {{ bisect.get_verdict_display }}{% endif %} &middot; {{ bisect.runs_used }}/{{ bisect.max_runs }} run{{ bisect.max_runs|pluralize }} over {{ bisect.range_size }} commit{{ bisect.range_size|pluralize }}{% if bisect.finished_at %} &middot; {{ bisect.finished_at|timesince }} ago{% else %} &middot; started {{ bisect.started_at|timesince }} ago{% endif %} &middot; {{ bisect.get_trigger_display|lower }}</span>{% endif %}
+</div>
+{% if bisect_gate %}<p class="muted" style="font-size: 0.85rem;">{{ bisect_gate }}</p>{% endif %}
+{% if bisect %}
+    {% if bisect.culprit_sha %}
+    <div class="cif-finding"><span class="muted">Confirmed culprit:</span>
+        <a href="https://github.com/{{ incident.project.owner }}/{{ incident.project.repo }}/commit/{{ bisect.culprit_sha }}" target="_blank" rel="noopener noreferrer"><code>{{ bisect.culprit_sha|slice:":10" }}</code></a>
+        {{ bisect.culprit_title }}{% if bisect.culprit_author %} <span class="muted">by {{ bisect.culprit_author }}</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if bisect.note %}<p class="muted" style="font-size: 0.85rem;">{{ bisect.note }}</p>{% endif %}
+    {% for result in bisect_results %}
+    <div class="cif-finding" style="margin-bottom: 0.8rem;">
+        <strong>{{ result.target.label }}</strong> <span class="cif-chip" title="{{ result.target.why }}">{{ result.verdict }}</span>
+        <span class="muted">&mdash; {{ result.target.jobs|slice:":3"|join:", " }}{% if result.target.jobs|length > 3 %} and {{ result.target.jobs|length|add:"-3" }} more{% endif %}</span>
+        <div><code style="font-size: 0.8rem; word-break: break-all;">{{ result.target.command }}</code>{% if result.target.needs_build %} <span class="fainter" style="font-size: 0.8rem;">after tests.build_command</span>{% endif %}</div>
+        {% if result.note %}<div class="cif-summary" style="font-size: 0.85rem;">{{ result.note|render_markdown_inline }}</div>{% endif %}
+        {% if result.candidates %}<div style="font-size: 0.85rem;"><span class="muted">Candidates:</span> {% for sha in result.candidates|slice:":12" %}<code>{{ sha|slice:":10" }}</code> {% endfor %}{% if result.candidates|length > 12 %}and {{ result.candidates|length|add:"-12" }} more{% endif %}</div>{% endif %}
+        {% if result.steps %}
+        <div style="overflow-x: auto;">
+        <table style="font-size: 0.8rem;">
+            <thead><tr><th>Commit</th><th>Result</th><th>Why</th><th>Time</th><th></th></tr></thead>
+            <tbody>
+            {% for step in result.steps %}
+                <tr>
+                    <td><code>{{ step.sha|slice:":10" }}</code></td>
+                    <td>{{ step.outcome }}</td>
+                    <td class="muted">{{ step.why }}</td>
+                    <td class="muted">{{ step.seconds|floatformat:0 }}s</td>
+                    <td>{% if step.tail %}<details><summary>output</summary><pre style="max-width: 60rem; white-space: pre-wrap;">{{ step.tail }}</pre></details>{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+        {% endif %}
+    </div>
+    {% endfor %}
+{% elif not bisect_gate %}
+    <p class="muted" style="font-size: 0.85rem;">Not bisected yet. After the dig, an incident with a commit range and a failure that is not a flake is bisected automatically (branch_ci.bisect.enabled), one at a time per project: each step checks out a commit and re-runs only the suite, module, compile or lint step that failed.</p>
 {% endif %}
 
 <h3>Commits since the last green run ({{ suspects|length }})</h3>

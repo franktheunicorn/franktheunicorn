@@ -9,7 +9,7 @@ import pytest
 from django.contrib.messages import get_messages
 from django.test import Client
 
-from franktheunicorn.config.models import BranchCIConfig, ProjectConfig
+from franktheunicorn.config.models import BranchCIConfig, ProjectConfig, TestExecutionConfig
 from franktheunicorn.core.models import (
     BranchCIIncident,
     CICheckHistory,
@@ -20,6 +20,7 @@ from franktheunicorn.core.models import (
 from franktheunicorn.security.queue import PRIORITY_INTERACTIVE
 from tests.factories import (
     AlertFactory,
+    BranchCIBisectFactory,
     BranchCIIncidentFactory,
     BranchCISeriesFactory,
     CIFailureAssessmentFactory,
@@ -275,3 +276,108 @@ class TestCIFailuresBanner:
         row.save()
         response = client.get(f"/pr/{row.pull_request.pk}/")
         assert f"/branch-ci/{incident.pk}/" in response.content.decode()
+
+
+_PC = "franktheunicorn.review.branch_ci._project_config_for"
+
+
+def _tests_on() -> ProjectConfig:
+    return ProjectConfig(
+        owner="apache",
+        repo="spark",
+        tests=TestExecutionConfig(enabled=True, container_image="frank-test:latest"),
+    )
+
+
+@pytest.mark.django_db
+class TestBisect:
+    def test_without_the_test_runner_the_page_says_what_to_set(
+        self, client: Client, project: Project
+    ) -> None:
+        incident = _incident(project)
+        with patch(_PC, return_value=ProjectConfig(owner="apache", repo="spark")):
+            body = client.get(f"/branch-ci/{incident.pk}/").content.decode()
+        assert "needs tests.enabled" in body
+        assert f"/branch-ci/{incident.pk}/bisect/" not in body
+
+    def test_not_bisected_yet_offers_the_button(self, client: Client, project: Project) -> None:
+        incident = _incident(project)
+        with patch(_PC, return_value=_tests_on()):
+            body = client.get(f"/branch-ci/{incident.pk}/").content.decode()
+        assert f"/branch-ci/{incident.pk}/bisect/" in body
+        assert "Not bisected yet" in body
+
+    def test_a_finished_bisect_shows_its_culprit_command_and_steps(
+        self, client: Client, project: Project
+    ) -> None:
+        incident = _incident(project)
+        incident.root_causes[0]["confidence"] = "confirmed"
+        incident.save()
+        BranchCIBisectFactory(
+            incident=incident,
+            verdict="confirmed",
+            culprit_sha="1111111aaaa",
+            culprit_title="[SPARK-1] Rework joins",
+            culprit_author="alice",
+            runs_used=3,
+            range_size=8,
+            note="JoinSuite (sql): passes at 0000 and fails at 1111",
+            targets=[
+                {
+                    "label": "JoinSuite (sql)",
+                    "kind": "suite",
+                    "command": "build/sbt 'sql/testOnly org.apache.spark.sql.JoinSuite'",
+                    "jobs": [SQL_JOB],
+                    "verdict": "confirmed",
+                    "culprit": "1111111aaaa",
+                    "candidates": ["c1", "c2"],
+                    "steps": [
+                        {"sha": "9999999fffff", "outcome": "fail", "why": "failed (exit 1)"},
+                        {"sha": "0000000aaaa", "outcome": "pass", "why": "passed", "tail": "ok"},
+                    ],
+                }
+            ],
+        )
+        with patch(_PC, return_value=_tests_on()):
+            response = client.get(f"/branch-ci/{incident.pk}/")
+        body = response.content.decode()
+        assert "Bisect again" in body
+        assert "Confirmed culprit" in body and "[SPARK-1] Rework joins" in body
+        assert "sql/testOnly org.apache.spark.sql.JoinSuite" in body
+        assert "3/10 runs over 8 commits" in body
+        assert "Culprit (confirmed by the bisect)" in body
+        [result] = response.context["bisect_results"]
+        assert [s.sha for s in result.steps] == ["0000000aaaa", "9999999fffff"]  # newest first
+
+    def test_a_queued_bisect_disables_the_button(self, client: Client, project: Project) -> None:
+        incident = _incident(project)
+        WorkerCommand.objects.create(
+            command="bisect_branch_ci", kwargs={"incident_id": incident.pk}
+        )
+        with patch(_PC, return_value=_tests_on()):
+            response = client.get(f"/branch-ci/{incident.pk}/")
+        assert response.context["bisect_in_flight"]
+        assert "A bisect is queued or running" in response.content.decode()
+
+    def test_the_button_queues_an_interactive_operator_bisect(
+        self, client: Client, project: Project
+    ) -> None:
+        incident = _incident(project)
+        with patch(_PC, return_value=_tests_on()):
+            first = client.post(f"/branch-ci/{incident.pk}/bisect/")
+            second = client.post(f"/branch-ci/{incident.pk}/bisect/", follow=True)
+        assert first.status_code == 302
+        cmd = WorkerCommand.objects.get(command="bisect_branch_ci")
+        assert cmd.kwargs == {"incident_id": incident.pk, "trigger": "operator"}
+        assert cmd.priority == PRIORITY_INTERACTIVE
+        texts = [str(m) for m in get_messages(second.wsgi_request)]
+        assert any("already queued" in t for t in texts)
+
+    def test_the_button_refuses_without_the_test_runner(
+        self, client: Client, project: Project
+    ) -> None:
+        incident = _incident(project)
+        with patch(_PC, return_value=ProjectConfig(owner="apache", repo="spark")):
+            response = client.post(f"/branch-ci/{incident.pk}/bisect/", follow=True)
+        assert not WorkerCommand.objects.exists()
+        assert any("tests.enabled" in str(m) for m in get_messages(response.wsgi_request))

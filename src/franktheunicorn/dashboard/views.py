@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from franktheunicorn.config.models import OperatorConfig, ProjectConfig
+    from franktheunicorn.core.models import BranchCIIncident
     from franktheunicorn.security.sheet_sync import SheetImportResult
     from franktheunicorn.security.zip_import import ZipImportResult
 
@@ -7268,8 +7269,62 @@ def branch_ci_detail(request: HttpRequest, incident_id: int) -> HttpResponse:
             "alerts": list(incident.alerts.order_by("created_at")),
             "dig_in_flight": dig_in_flight,
             "verdict_choices": [c for c in BranchCIIncident.VERDICT_CHOICES if c[0]],
+            **_branch_ci_bisect_context(incident),
         },
     )
+
+
+def _bisect_gate(incident: BranchCIIncident) -> str:
+    """Why the incident cannot be bisected from here, or ``""``."""
+    from franktheunicorn.review.branch_ci import _project_config_for
+
+    pc = _project_config_for(incident.project)
+    if not pc.tests.enabled:
+        return (
+            f"Bisecting re-runs the failed part in the test runner's container, so it needs "
+            f"tests.enabled (and an image: container_image, dockerfile or auto_build) in "
+            f"{incident.project.full_name}'s project config."
+        )
+    return ""
+
+
+def _branch_ci_bisect_context(incident: BranchCIIncident) -> dict[str, object]:
+    from franktheunicorn.review.branch_bisect import COMMAND, in_flight, latest_bisect, results_from
+
+    bisect = latest_bisect(incident)
+    results = results_from(bisect.targets) if bisect is not None else []
+    for result in results:
+        result.steps.reverse()  # newest first
+    return {
+        "bisect": bisect,
+        "bisect_results": results,
+        "bisect_in_flight": incident.pk in in_flight([incident.pk]),
+        "bisect_gate": _bisect_gate(incident),
+        "bisect_command": COMMAND,
+    }
+
+
+@require_POST
+def branch_ci_bisect(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """ "Bisect": re-run only the failed part on the range until one commit is to blame."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.security.queue import queue_branch_ci_bisect
+
+    incident = get_object_or_404(
+        BranchCIIncident.objects.select_related("series", "project"), pk=incident_id
+    )
+    gate = _bisect_gate(incident)
+    if gate:
+        messages.error(request, gate)
+    elif queue_branch_ci_bisect(incident.pk):
+        messages.success(
+            request,
+            "Queued the bisect for the worker. Each step is one container run of the failed "
+            "part; this page shows the steps as they finish.",
+        )
+    else:
+        messages.info(request, "A bisect of this incident is already queued or running.")
+    return redirect(reverse("dashboard:branch_ci_detail", args=[incident.pk]))
 
 
 @require_POST
