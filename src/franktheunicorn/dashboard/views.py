@@ -951,6 +951,8 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
             "jira_context": jira_context,
             "jira_server": jira_server,
             "agent_run_summary": agent_run_summary,
+            # Folded into one row by the template: a name each, no empty columns.
+            "agent_not_run": [a for a in agent_run_summary if not a["did_run"]],
             "last_agent_command": last_agent_command,
             "run_in_flight": run_in_flight,
             "prev_pr": prev_pr,
@@ -7042,6 +7044,9 @@ def bug_review_list(request: HttpRequest) -> HttpResponse:
     tab_qs[IntroducedBug.BUG_REVIEW_FILTER] = bugs.filter(IntroducedBug.bug_review_q())
     tab_counts = {key: qs.count() for key, qs in tab_qs.items()}
     tab_counts["all"] = bugs.count()
+    # The template cannot read a hyphenated key ({{ tab_counts.bug-review }} is a
+    # subtraction), so the "New" tab's count rendered blank.
+    tab_counts["bug_review"] = tab_counts[IntroducedBug.BUG_REVIEW_FILTER]
 
     if status_filter == IntroducedBug.BUG_REVIEW_FILTER:
         bugs = bugs.filter(IntroducedBug.bug_review_q())

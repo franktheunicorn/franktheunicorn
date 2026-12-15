@@ -27,9 +27,10 @@
 <table>
     <thead><tr><th>Metric</th><th>Value</th></tr></thead>
     <tbody>
-        <tr><td>Total Estimated Cost</td><td>${{ total_cost|floatformat:6 }}</td></tr>
-        <tr><td>Total Input Tokens</td><td>{{ total_tokens_in|floatformat:0 }}</td></tr>
-        <tr><td>Total Output Tokens</td><td>{{ total_tokens_out|floatformat:0 }}</td></tr>
+        {# Under a dollar, full precision: a few cents of Haiku calls must not read $0.00. #}
+        <tr><td>Total Estimated Cost</td><td>{% if total_cost >= 1 %}${{ total_cost|floatformat:"2g" }}{% else %}${{ total_cost|floatformat:6 }}{% endif %}</td></tr>
+        <tr><td>Total Input Tokens</td><td>{{ total_tokens_in|floatformat:"0g" }}</td></tr>
+        <tr><td>Total Output Tokens</td><td>{{ total_tokens_out|floatformat:"0g" }}</td></tr>
     </tbody>
 </table>
 

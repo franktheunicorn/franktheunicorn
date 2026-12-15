@@ -1,5 +1,6 @@
 {% extends "dashboard/base.html" %}
 {% load static %}
+{% load markdown_filters %}
 {% block title %}Security Reports — franktheunicorn{% endblock %}
 {% block content %}
 <h2>Security Report Triage</h2>
@@ -537,7 +538,7 @@
                 {{ report.get_status_display }}
             </span>
             <a href="{% url 'dashboard:security_detail' report.pk %}">
-                {{ report.title|default:"Untitled Report" }}
+                {{ report.title|default:"Untitled Report"|render_markdown_inline }}
             </a>
             {% if report.assessed_severity != "unknown" %}
             <span class="severity-badge sev-{{ report.assessed_severity }}">{{ report.get_assessed_severity_display }}</span>

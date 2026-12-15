@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -780,6 +781,18 @@ class TestStatsView:
         CostRecordFactory(project=db_pr.project)
         response = client.get("/stats/")
         assert response.status_code == 200
+
+    def test_stats_formats_cost_and_tokens(self, client: Client, db_pr: PullRequest) -> None:
+        CostRecordFactory(
+            project=db_pr.project,
+            estimated_cost_usd=Decimal("27.2507"),
+            tokens_in=2433008,
+            tokens_out=133600,
+        )
+        html = client.get("/stats/").content.decode()
+        assert "$27.25<" in html
+        assert "2,433,008" in html
+        assert "133,600" in html
 
     def test_stats_rejection_predictor_section(self, client: Client, db_pr: PullRequest) -> None:
         ReviewDraftFactory(
@@ -2035,6 +2048,45 @@ class TestAgentRunSummary:
 
         assert b"not run" in response.content
 
+    def test_not_run_reviewers_fold_into_one_row(self, client: Client, db_pr: PullRequest) -> None:
+        """Each not-run reviewer is a chip in one row, not a row of dashes apiece."""
+        from unittest.mock import MagicMock, patch
+
+        ReviewDraftFactory(pull_request=db_pr, sources=["agent"])
+        mock_op_config = MagicMock()
+        mock_op_config.llm_backends = []
+        mock_op_config.coderabbit.enabled = True
+        mock_op_config.personality = "frank"
+        mock_pc = MagicMock()
+        mock_pc.llm_checks = ["correctness", "edge-case", "doc-accuracy"]
+
+        with (
+            patch(
+                "franktheunicorn.config.loader.get_operator_config",
+                return_value=mock_op_config,
+            ),
+            patch(
+                "franktheunicorn.config.loader.get_project_config",
+                return_value=mock_pc,
+            ),
+        ):
+            response = client.get(f"/pr/{db_pr.pk}/")
+
+        not_run = response.context["agent_not_run"]
+        assert [a["display_name"] for a in not_run] == [
+            "CodeRabbit",
+            "Check: Correctness",
+            "Check: Edge Case",
+            "Check: Doc Accuracy",
+        ]
+        html = response.content.decode()
+        assert "not run (4)" in html
+        assert html.count('class="agent-not-run"') == 1
+        # Every name still shows; the stub agent that ran keeps its own row.
+        for name in ("CodeRabbit", "Check: Correctness", "Check: Edge Case", "Check: Doc Accuracy"):
+            assert name in html
+        assert "&#10003; ran" in html
+
     def test_build_agent_run_summary_directly(self, db_pr: PullRequest) -> None:
         """Unit-test build_agent_run_summary helper directly."""
         from franktheunicorn.config.models import LLMBackendConfig, OperatorConfig
@@ -2472,3 +2524,24 @@ class TestAnalyzeCIButton:
     def test_get_is_not_allowed(self, client: Client) -> None:
         pr = PullRequestFactory(project=ProjectFactory(owner="apache", repo="spark"))
         assert client.get(f"/pr/{pr.pk}/analyze-ci/").status_code == 405
+
+
+@pytest.mark.django_db
+class TestReadabilityFixes:
+    """Severity chips on findings, inline markdown in security and merge-queue titles."""
+
+    def test_finding_severity_is_a_chip(self, client: Client, db_pr: PullRequest) -> None:
+        ReviewDraftFactory(pull_request=db_pr, severity="critical", sources=["agent"])
+        html = client.get(f"/pr/{db_pr.pk}/").content.decode()
+        assert '<span class="severity-badge sev-critical">critical</span>' in html
+
+    def test_security_titles_render_inline_code_and_escape_html(self, client: Client) -> None:
+        from tests.factories import SecurityReportFactory
+
+        report = SecurityReportFactory(title="Path traversal in `spark.files` <img src=x>")
+        listing = client.get("/security/").content.decode()
+        detail = client.get(f"/security/{report.pk}/").content.decode()
+        for html in (listing, detail):
+            assert "<code>spark.files</code>" in html
+            assert "<img src=x>" not in html
+            assert "&lt;img src=x&gt;" in html
