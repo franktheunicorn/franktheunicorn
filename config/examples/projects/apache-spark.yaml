@@ -157,6 +157,41 @@ review_guidance: |
   the failure in a standalone harness and say what you ran, don't just
   reason that the new bound is safe.
 
+  A new or changed test has a runtime cost, and it is paid on every CI run
+  after it (SPARK-62997; docs/spark-test-runtime-review.md). Size synthetic
+  input to the threshold the test proves, not to "big". Name what the number
+  must clear, such as Parquet's dictionary-encoding point or a partition
+  bound of shuffle partitions × factor, and ask for the smallest value with
+  clear margin, in a comment that says so. Multiply it through: 70,000 rows
+  `checkAnswer`ed across a 2×2×2 settings matrix is 8 full collects, and
+  `REPARTITION(10000)` on 10 rows is still 10,000 tasks, twice if the
+  expected answer is also computed by Spark. Prefer a test that asserts the
+  path was taken (the plan, the encoding), so a later shrink can't silently
+  stop covering it. Stateful streaming outside classic sql/core needs few
+  shuffle partitions. `TestSQLContext.overrideConfs` sets 5, but Connect
+  sessions (`SparkConnectServerTest`'s `newSession()`, the JVM client's
+  `RemoteSparkSession`) and PySpark's test bases don't inherit it, and AQE
+  does not coalesce stateful shuffles, so every micro-batch runs 200 state
+  store partitions. A new aggregation, dedup, `flatMapGroupsWithState`,
+  `transformWithState` or stream-stream join test there should set 5, as
+  `TransformWithStateConnectSuite` does. One suite went from 487s to 80s.
+  Don't let an assertion depend on an order nothing guarantees: the Connect
+  client's `checkDataset` compares in order, and a hard-coded row order
+  against an unsorted memory sink only matches at one partition count. Ask
+  for `orderBy` or `checkDatasetUnorderly`. A negative test should fail fast
+  on the real error. `intercept[Exception]` around `testStream` passes on a
+  harness timeout as readily as on the expected failure, and in continuous
+  mode that timeout cost about three minutes a test. Start the query,
+  `awaitTermination` with a bound, and assert the specific exception and
+  message, or `checkError`. A test in an abstract base suite runs once per
+  concrete subclass. Ask about a `Thread.sleep`/`time.sleep` that waits for
+  state (`eventually`, `processAllAvailable`), and about a fresh context per
+  test (`PySparkTestCase` versus the `Reused*TestCase` bases) the test
+  doesn't need. When a new test likely takes tens of seconds, ask for the
+  number from a targeted `build/sbt '<project>/testOnly <Suite> -- -z
+  "<name>"'` run. Don't ask for a speedup that drops an assertion or a case
+  without saying what still covers it.
+
   Watch documentation-link formatting: a Scaladoc `[[...]]` link only resolves
   to documented members, so a bare-name link to a companion-object member
   or a non-`val` constructor parameter renders as literal text instead of a
