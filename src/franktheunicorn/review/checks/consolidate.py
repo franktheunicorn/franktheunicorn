@@ -83,8 +83,9 @@ TOPICS: dict[str, re.Pattern[str]] = {
     "coverage": re.compile(r"(\btest|assert|suite|regress|covera|exercis|verif)", re.I),
     "test-runtime": re.compile(
         r"(runtime|\bslow|\bfast|second|minute|\b\d+\s?(ms|s|sec|min)\b|time|sleep|\bwait|"
-        r"partition|shuffle|\brows?\b|size|large|cost|\bCI\b|context|session|restart|"
-        r"order|matrix|subclass|speed|state store)",
+        r"partition|shuffle|\brows?\b|\brecords?\b|size|large|small|count|threshold|repeat|"
+        r"iteration|\btasks?\b|cost|\bCI\b|context|session|restart|order|matrix|subclass|"
+        r"speed|state store|harness)",
         re.I,
     ),
     "build-wiring": re.compile(
@@ -150,6 +151,13 @@ def is_hedge(body: str) -> bool:
 
 
 def off_topic(check_name: str, finding: ReviewFinding) -> bool:
+    if check_name == "test-runtime" and finding.file_path:
+        # Its subject is tests CI runs. Live on Spark it also commented on the
+        # source a PR changed, and on benchmarks, which CI never runs.
+        from franktheunicorn.review.checks.test_runtime import is_ci_test_path
+
+        if not is_ci_test_path(finding.file_path):
+            return True
     topic = TOPICS.get(check_name)
     return topic is not None and not topic.search(finding.body)
 

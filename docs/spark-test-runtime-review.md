@@ -19,6 +19,36 @@ shuffle-partitions setting, a streaming call, a wait, a broad `intercept`, or
 a per-test context. Of 60 Spark PRs opened 8–15 Dec 2026, 55 changed a test
 and 14 passed that gate, including all five below.
 
+## Live measurement of the check (2026-12-15, llm.apache.org)
+
+There were 22 cases, each run through frank's own check path
+(`_run_single_check`). Findings were then filtered the way consolidation
+filters them, dropping off-topic findings and findings on non-test files and
+capping hedges at nit:
+
+- **Planted:** the five PRs below applied in reverse, so each one
+  reintroduces its slow test, under a neutral title and description.
+- **Originals:** the five PRs as written.
+- **Noise:** twelve other Spark PRs opened 8–15 Dec that pass the gate.
+
+| Configuration | Planted caught | False findings on originals | False findings on noise |
+| --- | --- | --- | --- |
+| gemma4-26b, plain, first prompt | 1/5 | 0 | 0 |
+| gemma4-26b, plain, current prompt (two runs) | 3/5 | 0 | 0 |
+| gemma4-26b, candidate-first | 5/5 | 3 | 10 |
+| qwen3.8-27b, thinking on | 5/5 | 0 | 0 |
+| qwen3.8-27b, thinking off | 0/5 | 0 | 0 |
+
+Plain gemma4-26b misses the two 10×-size cases (ParquetGeoSuite rows,
+PushDownShuffleExchangeThroughUnionSuite partitions) and catches the three
+streaming ones. qwen3.8-27b with thinking on also named the row-order
+dependence in the FlatMapGroupsWithState case. Its one inaccuracy: it put the
+partition bound at 200 rather than 200 × 2.0 = 400, though its suggested 500
+still clears it. It takes 12–88s a call against 0.5–13s.
+`config/examples/operator.yaml` shows a `thinking` tier for it. The twelve
+noise PRs had no finding under any plain configuration. That shows the check
+stays quiet; it doesn't show they have no slow tests.
+
 ## Status of the sources (as of 2026-12-15)
 
 All five PRs are **open**. Only one has a review: uros-b approved

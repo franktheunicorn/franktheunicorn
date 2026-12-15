@@ -12,7 +12,11 @@ from franktheunicorn.review.backends.base import ReviewFinding
 from franktheunicorn.review.checks import BaseCheck, _get_registry, run_enabled_checks
 from franktheunicorn.review.checks.consolidate import off_topic
 from franktheunicorn.review.checks.relevance import check_applies
-from franktheunicorn.review.checks.test_runtime import TestRuntimeCheck, changed_test_text
+from franktheunicorn.review.checks.test_runtime import (
+    TestRuntimeCheck,
+    changed_test_text,
+    is_ci_test_path,
+)
 from franktheunicorn.review.drafter import _derive_category
 from tests.conftest import make_pr_context
 
@@ -49,8 +53,9 @@ class TestRegistration:
         assert check.tests_first
 
     def test_not_candidate_first(self) -> None:
-        # A runtime concern is an estimate, not a bug one line refutes: the
-        # promotion backstop would turn every "might be slow" into a finding.
+        # Measured live (module docstring): candidate-first kept 13 false
+        # findings on 17 clean PRs, because no quoted line refutes a runtime
+        # worry.
         assert not TestRuntimeCheck.candidate_first
 
     def test_spark_example_profile_enables_it(self) -> None:
@@ -90,8 +95,20 @@ class TestPrompt:
 
     def test_prompt_refuses_speculation_and_weaker_tests(self) -> None:
         system, _user = TestRuntimeCheck().build_prompt("+ diff", make_pr_context())
-        assert "Do NOT flag a test without a concrete cost driver" in system
+        assert "A cost you cannot name from the diff is not a finding" in system
+        assert "Do NOT ask the author to verify a runtime" in system
         assert "would weaken what the test proves" in system
+
+    def test_prompt_limits_the_partition_case_to_harnesses_without_the_default(self) -> None:
+        # Live, gemma4-26b flagged classic StreamTest suites, which already get 5.
+        system, _user = TestRuntimeCheck().build_prompt("+ diff", make_pr_context())
+        assert "already" in system and "gets 5 from TestSQLContext: do not flag it" in system
+
+    def test_severity_guidance_is_above_the_output_contract(self) -> None:
+        # The candidate protocol strips everything from the output contract on;
+        # severity guidance must not live there.
+        system, _user = TestRuntimeCheck().build_prompt("+ diff", make_pr_context())
+        assert system.index("Severity: important") < system.index("Return your review")
 
     def test_user_message_contains_diff_and_pr(self) -> None:
         ctx = make_pr_context(pr_number=61533, pr_title="Reduce repeated row count")
@@ -115,6 +132,11 @@ class TestGate:
     def test_a_cost_driver_in_source_does_not_count(self) -> None:
         diff = _section(SOURCE, "+  Thread.sleep(10000)") + PLAIN_TEST
         assert "no runtime cost driver" in self._skip(diff)
+
+    def test_benchmark_only_diff_is_skipped(self) -> None:
+        bench = "sql/core/src/test/scala/org/apache/spark/sql/KafkaBatchReadBenchmark.scala"
+        diff = _section(bench, "+    val numRecords = 2000000")
+        assert self._skip(diff) == "no test file in the diff"
 
     def test_empty_diff_means_unknown_and_runs(self) -> None:
         assert self._skip("") == ""
@@ -168,6 +190,18 @@ class TestGate:
         )
         assert self._skip(diff) == ""
 
+    @pytest.mark.parametrize(
+        ("path", "ci"),
+        [
+            (PARQUET_SUITE, True),
+            (PY_TEST, True),
+            (SOURCE, False),
+            ("sql/core/src/test/scala/org/apache/spark/sql/TPCDSQueryBenchmark.scala", False),
+        ],
+    )
+    def test_is_ci_test_path(self, path: str, ci: bool) -> None:
+        assert is_ci_test_path(path) is ci
+
     def test_changed_test_text_reads_only_test_sections(self) -> None:
         diff = _section(SOURCE, "+  source line") + _section(PY_TEST, "+  test line")
         text, count = changed_test_text(diff)
@@ -192,6 +226,24 @@ class TestRelevanceAndConsolidation:
             title="test-runtime: row count",
         )
         assert not off_topic("test-runtime", finding)
+
+    @pytest.mark.parametrize(
+        "path",
+        [SOURCE, "connector/kafka/src/test/scala/KafkaBatchReadBenchmark.scala"],
+    )
+    def test_a_finding_outside_ci_tests_is_dropped(self, path: str) -> None:
+        # Live, gemma4-26b commented on the rule a PR changed and on a benchmark.
+        finding = ReviewFinding(
+            file_path=path,
+            line_number=10,
+            body="200 shuffle partitions per micro-batch makes this slow.",
+            title="test-runtime: partitions",
+        )
+        assert off_topic("test-runtime", finding)
+
+    def test_the_path_rule_is_this_checks_alone(self) -> None:
+        finding = ReviewFinding(file_path=SOURCE, line_number=1, body="Off-by-one in the loop.")
+        assert not off_topic("correctness", finding)
 
     def test_off_topic_finding_is_dropped(self) -> None:
         finding = ReviewFinding(

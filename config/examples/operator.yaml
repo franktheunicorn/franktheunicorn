@@ -355,9 +355,20 @@ digest_enabled: false
 #       model: "gemma4-26b"
 #       temperature: 0.2
 #       max_tokens: 8192
+#     thinking:
+#       # test-runtime needs a model that reasons about cost. Measured
+#       # 2026-12-15 on 22 Spark PRs: this caught 5/5 planted slow tests with
+#       # no false findings (12-88s a call, no empty completions at a
+#       # 4096-token budget on diffs capped at 120K chars); gemma4-26b caught
+#       # 3/5, and this model with thinking off caught 0/5. Watch for the empty
+#       # completions described above on bigger prompts.
+#       model: "qwen3.8-27b"
+#       temperature: 0.2
+#       max_tokens: 8192
 #   tasks:                        # optional: re-point a task at another tier
 #     check:concurrency: reasoning
 #     check:correctness: reasoning
+#     check:test-runtime: thinking
 #     # llm_check: reasoning      # every check without its own default
 #     # ci_analysis: long-ctx     # custom tier names work too, define them above
 

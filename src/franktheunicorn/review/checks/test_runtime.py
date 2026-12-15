@@ -14,14 +14,25 @@ assertion. See docs/spark-test-runtime-review.md for the timings.
 
 Two choices keep it quiet:
 
-- It runs only when the changed lines of a test file contain a cost driver
-  (:data:`COST_DRIVER_RE`). Tests are over half of a Spark diff's bytes, so
-  gating on "touches a test" alone would ask on most PRs.
-- It is not ``candidate_first``. That protocol promotes any candidate the
-  model cannot refute with a quoted line. A runtime concern is an estimate,
-  not a bug a line of code disproves, so it would turn every "this might be
-  slow" into a finding. Those speculative comments are exactly what the
-  source PRs avoided by measuring.
+- It runs only when the changed lines of a CI test file (a test path, not a
+  benchmark) contain a cost driver (:data:`COST_DRIVER_RE`). Tests are over
+  half of a Spark diff's bytes, so gating on "touches a test" alone would ask
+  on most PRs.
+- It is not ``candidate_first``. Measured live on llm.apache.org, 2026-12-15:
+  the five source PRs reversed (each then reintroduces its slow test), the
+  five as merged, and twelve other recent Spark PRs that pass the gate. On
+  gemma4-26b, candidate-first caught 5/5 planted regressions, but 13 false
+  findings survived consolidation on the other 17 PRs, mostly "we might
+  reduce this" speculation: a runtime worry is an estimate no quoted line
+  refutes, so the protocol keeps it. Plain caught 3/5 (missing the two
+  10x-size cases) with no false findings, the same on two runs.
+  qwen3.8-27b with thinking on caught 5/5 with no false findings at 12-88s a
+  call; with thinking off it caught none. Route ``check:test-runtime`` to a
+  tier on that model (config/examples/operator.yaml).
+
+Consolidation drops a finding of this check on a non-test or benchmark file
+(``consolidate.off_topic``): live, gemma4-26b also commented on the source
+code the PR changed.
 """
 
 from __future__ import annotations
@@ -76,12 +87,21 @@ COST_DRIVER_RE = re.compile(
 )
 
 
+def is_ci_test_path(path: str) -> bool:
+    """A test file CI runs: a test path, but not a benchmark.
+
+    Spark's ``*Benchmark`` files live under ``src/test`` but run only by hand
+    or in the benchmark workflow, so their sizes are deliberate.
+    """
+    return _is_test_path(path) and "benchmark" not in path.rsplit("/", 1)[-1].lower()
+
+
 def changed_test_text(diff: str) -> tuple[str, int]:
-    """The added or removed lines of *diff*'s test files, and how many there were."""
+    """The added or removed lines of *diff*'s CI test files, and how many there were."""
     parts: list[str] = []
     count = 0
     for section in _FILE_SPLIT_RE.split(diff):
-        if section.startswith("diff --git ") and _is_test_path(_section_path(section)):
+        if section.startswith("diff --git ") and is_ci_test_path(_section_path(section)):
             count += 1
             parts.append(changed_text(section))
     return "\n".join(parts), count
@@ -91,7 +111,9 @@ _SYSTEM_PROMPT = """\
 You are checking what the tests in this pull request cost to run. CI runs \
 every test again on every later PR that selects its module, so a test that \
 takes minutes where seconds would prove the same thing costs every \
-contributor after it. Judge only tests the diff adds or changes.
+contributor after it. Judge only test files the diff adds or changes. Never \
+comment on non-test source, and never on a benchmark (`*Benchmark*`): CI does \
+not run those, and their sizes are deliberate.
 
 Emit a finding when one of these is true, and name the cost driver you can \
 see in the diff (a size, a partition count, a timeout, a sleep, a context \
@@ -99,20 +121,24 @@ per test):
 - Synthetic input far larger than the behavior under test needs: a row \
 count, repeat count, loop bound or partition count (`REPARTITION(10000, k)`, \
 `List.fill(10000)`, `range(1000000)`) where a value just past the threshold \
-would do. Name the threshold when the code shows it (a dictionary-encoding \
-cutoff, a bound of shuffle partitions x factor, a batch or spill size) and a \
-smaller value with clear margin. Count the multipliers: a settings matrix, \
-reader/writer combinations, an expected answer the engine also computes, \
-every row collected to the driver. A partition count costs tasks however \
-little data there is
+would do. A size the PR raises by an order of magnitude, or a new test sized \
+in the tens of thousands, is a finding unless the diff or the PR description \
+says why that size is needed. Name the threshold when the code shows \
+it (a dictionary-encoding cutoff, a bound of shuffle partitions x factor, a \
+batch or spill size) and a smaller value with clear margin. Count the \
+multipliers: a settings matrix, reader/writer combinations, an expected \
+answer the engine also computes, every row collected to the driver. A \
+partition count costs tasks however little data there is
 - A stateful streaming query (aggregation, deduplication, \
-flatMapGroupsWithState, transformWithState, stream-stream join) in a session \
-without a small shuffle-partition default, and the test does not set \
-`spark.sql.shuffle.partitions` itself. On Spark, classic sql/core sessions \
-get 5 from TestSQLContext, but Connect sessions (SparkConnectServerTest's \
-newSession(), the JVM client's RemoteSparkSession) and the PySpark test bases \
-run the default 200. AQE does not coalesce stateful shuffles, so every \
-micro-batch runs 200 state store partitions
+flatMapGroupsWithState, transformWithState, stream-stream join) running at \
+the default 200 shuffle partitions. AQE does not coalesce stateful shuffles, \
+so every micro-batch runs 200 state store partitions. Only flag this when the \
+diff or context shows such a session: a suite extending RemoteSparkSession \
+or SparkConnectServerTest (Connect sessions do not inherit the test \
+default), a PySpark test class (the PySpark test bases set no default), or a \
+PR that removes an existing `spark.sql.shuffle.partitions` override. A suite \
+extending StreamTest, SharedSparkSession or QueryTest in sql/core already \
+gets 5 from TestSQLContext: do not flag it
 - An assertion that depends on a row order nothing guarantees: an \
 order-sensitive comparison (the Connect client's `checkDataset`, equality on \
 `collect()`) against a hard-coded order with no orderBy. It pins the test to \
@@ -130,25 +156,33 @@ condition-based wait (`eventually`, `processAllAvailable`, \
 - A fresh SparkContext or session per test method (PySparkTestCase, a \
 context built in setUp or beforeEach, LocalSparkContext) that the test does \
 not need, instead of the shared per-class base (ReusedSQLTestCase, \
-ReusedConnectTestCase, SharedSparkSession). A test that stops the context or \
-sets static confs does need its own
+ReusedConnectTestCase, SharedSparkSession)
 - A test in a shared base suite, or parameterized over a matrix, whose \
 expensive part runs in every subclass or parameter when only one needs it
 - The PR shrinks or speeds up an existing test, and the new value no longer \
 clears the threshold the test proves, or the speedup drops an assertion or a \
 case without saying what still covers it
 
-Say what the cost is: the measured number if the PR description gives one, \
-otherwise what drives it. Then say what would keep the same coverage for \
-less. If you cannot tell from the diff whether the test is slow, ask the \
-author for its runtime from a targeted run (e.g. `build/sbt \
-'<project>/testOnly <Suite> -- -z "<test name>"'`) rather than asserting \
-that it is. Do NOT flag a test without a concrete cost driver, a size that \
-is already small, an `eventually` with a timeout (it returns as soon as its \
-condition holds), or a speedup that would weaken what the test proves. Do \
-NOT comment on whether the test is correct or covers the change; other \
-passes own that. If no changed test has a real runtime cost, return an empty \
-findings array.
+A concern is ruled out by a line showing that the size is already small or \
+just past its threshold, that the shuffle-partitions conf is set or comes \
+from the suite's base class, that the wait is condition-based (`eventually`, \
+a latch or `await` with a timeout returns as soon as it fires, so its bound \
+costs nothing on the passing path), that the context is shared, or that the \
+test needs a context of its own (it stops the context or sets static confs).
+
+Severity: important when the cost is tens of seconds or more per run (a size \
+raised well past its threshold and collected or shuffled, a stateful query at \
+200 partitions, a harness timeout waited out, a cost multiplied across a \
+matrix or subclasses); nit for a smaller saving.
+
+Say what the cost is (the measured number if the PR description gives one, \
+otherwise what drives it) and what would keep the same coverage for less. A \
+cost you cannot name from the diff is not a finding. Do NOT ask the author to \
+verify a runtime, speculate that a suite may be slow, or post a point that \
+concedes the cost is needed. Do NOT flag a size that is already small or a \
+speedup that would weaken what the test proves. Do NOT comment on whether the \
+test is correct or covers the change; other passes own that. If no changed \
+test has a real runtime cost, return an empty findings array.
 
 The finding body is one or two sentences. No patch.
 
@@ -158,9 +192,7 @@ Return your review as a JSON object: {{"findings": [...]}}
 Each finding must match this schema:
 {schema}
 
-Set severity to one of: critical, important, nit, informational. Use \
-important when the cost is minutes per run, or multiplied across a matrix or \
-subclasses; nit otherwise.
+Set severity to one of: critical, important, nit, informational.
 Set category to "test-runtime" in the title field of every finding.
 If you have no findings, return: {{"findings": []}}
 """
