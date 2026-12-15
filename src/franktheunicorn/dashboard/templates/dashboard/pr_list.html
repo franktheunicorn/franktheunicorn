@@ -82,6 +82,17 @@
     {% if ci_failure_tab.auto_projects %}Classified automatically each cycle for {{ ci_failure_tab.auto_projects|join:", " }}.
     {% else %}No project sets <code>ci_failure.enabled: true</code>, so nothing is classified on its own: this button, and the one on a PR's page, are the ways in.{% endif %}
     </p>
+    {% if ci_failure_tab.branch_incidents %}
+    <div class="warn-note bci-banner" style="margin-top: 0.5rem; font-size: 0.85rem;">
+        <strong>Red base branch{{ ci_failure_tab.branch_incidents|length|pluralize:"es" }}:</strong> a PR failing on the same jobs is diagnosed "already failing on the base branch", not blamed on its author.
+        <ul style="margin: 0.3rem 0 0 1.1rem; padding: 0;">
+        {% for row in ci_failure_tab.branch_incidents %}
+            <li><a href="{% url 'dashboard:branch_ci_detail' row.incident.pk %}">{{ row.incident.project.full_name }} <code>{{ row.incident.series.tested_branch }}</code> &mdash; {{ row.incident.series.workflow_name|default:row.incident.series.workflow_path }}</a>
+            red since <code>{{ row.incident.first_bad_sha|slice:":10" }}</code>{% if row.incident.first_bad_at %} ({{ row.incident.first_bad_at|timesince }} ago){% endif %}{% if row.incident.summary %}: {{ row.incident.summary|truncatechars:140 }}{% endif %}{% if row.affected %} &middot; <strong>{{ row.affected }}</strong> PR{{ row.affected|pluralize }} below red on the same jobs{% endif %}</li>
+        {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
 </div>
 {% endif %}
 

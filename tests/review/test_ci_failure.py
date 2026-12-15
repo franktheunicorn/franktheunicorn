@@ -54,6 +54,8 @@ from franktheunicorn.review.ci_failure import (
 )
 from tests.factories import (
     AntiPatternFactory,
+    BranchCIIncidentFactory,
+    BranchCISeriesFactory,
     CannedLLMBackend,
     CICheckHistoryFactory,
     CIFailureAssessmentFactory,
@@ -1331,3 +1333,78 @@ class TestQueueMembership:
             1,
             False,
         )
+
+
+@pytest.mark.django_db
+class TestBranchCIBreakage:
+    """An open branch-CI incident on the PR's base branch (review/branch_ci.py)
+    turns "your change broke this job" into "this job is red on the base branch"."""
+
+    def _incident(self, spark: Project, **kwargs: Any) -> Any:
+        series = BranchCISeriesFactory(
+            project=spark,
+            branch="master",
+            target_branch="branch-3.5",
+            event="schedule",
+            workflow_name="Build (branch-3.5, Scala 2.13, Hadoop 3, JDK 8)",
+        )
+        defaults: dict[str, Any] = {
+            "series": series,
+            "first_bad_sha": "badbadbad1",
+            "latest_bad_run_url": "https://github.com/apache/spark/actions/runs/99",
+            "failing_jobs": [SQL_JOB],
+            "failed_tests": ["JoinSuite"],
+            "dig_status": "dug",
+            "culprit_sha": "c0ffee1234",
+        }
+        defaults.update(kwargs)
+        return BranchCIIncidentFactory(**defaults)
+
+    def test_a_job_red_on_the_base_branch_is_pre_existing(self, spark: Project) -> None:
+        incident = self._incident(spark)
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark, base_branch="branch-3.5"))
+        client = _FakeClient(failures=[_job(SQL_JOB, "Run tests", "[info] - x *** FAILED ***")])
+        backend = CannedLLMBackend("must not be asked")
+        classify(row, SPARK, client, backend)
+        row.refresh_from_db()
+        assert backend.calls == []
+        (finding,) = ci_failure.findings_from(row.failures)
+        assert (finding.category, finding.cause, finding.source) == (
+            "base-broken",
+            "pre-existing",
+            "base",
+        )
+        assert finding.rule == f"branch-ci:{incident.pk}"
+        assert finding.branch_incident_id == incident.pk
+        assert "actions/runs/99" in finding.summary
+        assert "since `badbadb`" in finding.summary
+        # The suspected culprit is the maintainer's lead, not the PR author's business.
+        assert "c0ffee" not in row.comment_body
+
+    def test_a_failed_suite_the_base_branch_also_fails_matches_too(self, spark: Project) -> None:
+        self._incident(spark, failing_jobs=["Build modules: sql (nightly)"])
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark, base_branch="branch-3.5"))
+        log = "[error] Failed tests:\n[error] \torg.apache.spark.sql.JoinSuite\n"
+        classify(row, SPARK, _FakeClient(failures=[_job(SQL_JOB, "Run tests", log)]), None)
+        row.refresh_from_db()
+        assert row.categories == ["base-broken"]
+
+    def test_other_branches_and_resolved_incidents_change_nothing(self, spark: Project) -> None:
+        self._incident(spark, status="resolved")
+        master = BranchCIIncidentFactory(
+            series=BranchCISeriesFactory(project=spark), failing_jobs=[SQL_JOB]
+        )
+        assert master.series.tested_branch == "master"
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark, base_branch="branch-3.5"))
+        classify(row, SPARK, _FakeClient(failures=[_job(SQL_JOB, "Run tests")]), None)
+        row.refresh_from_db()
+        assert "base-broken" not in row.categories
+        assert all(f.branch_incident_id is None for f in ci_failure.findings_from(row.failures))
+
+    def test_a_project_rule_still_outranks_the_base_branch(self, spark: Project) -> None:
+        self._incident(spark, failing_jobs=[LINT_JOB])
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark, base_branch="branch-3.5"))
+        client = _FakeClient(failures=[_job(LINT_JOB, "Scala linter", "[error] Foo.scala:9")])
+        classify(row, SPARK, client, None)
+        row.refresh_from_db()
+        assert row.categories == ["lint"]

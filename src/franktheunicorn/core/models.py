@@ -629,6 +629,8 @@ class OperatorAction(models.Model):
         ("dismiss_fork_setup", "Dismissed Fork Setup"),
         ("restore_fork_setup", "Restored Fork Setup"),
         ("approve_fork_workflows", "Approved Fork Workflow Runs"),
+        # Branch CI (review/branch_ci.py): the operator's call on an incident.
+        ("branch_ci_verdict", "Branch-CI Verdict"),
     ]
     action_type = models.CharField(max_length=50, choices=ACTION_CHOICES)
     review_draft = models.ForeignKey(
@@ -2376,20 +2378,186 @@ class EmailScanRecord(models.Model):
         return f"EmailScanRecord({self.action}): {self.subject[:60]}"
 
 
+class BranchCISeries(models.Model):
+    """One CI series on one of a project's own branches (review/branch_ci.py).
+
+    A series is one workflow, on one branch, for one event: Spark's push
+    ``Build`` on master is one, its nightly "Build (branch-3.5, ...)" on master
+    another. Runs of a series are comparable — the same jobs against the next
+    commit — which is what makes "it was green, now it is red" mean something.
+    ``target_branch`` is the branch the runs actually test: the run's own
+    branch for a push, but a scheduled build on master that names a release
+    line in its workflow name tests that release line, and its suspects are
+    that branch's commits.
+    """
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="branch_ci_series")
+    branch = models.CharField(max_length=255)
+    target_branch = models.CharField(max_length=255, blank=True, default="")
+    workflow_id = models.BigIntegerField()
+    workflow_name = models.CharField(max_length=255, blank=True, default="")
+    workflow_path = models.CharField(max_length=255, blank=True, default="")
+    event = models.CharField(max_length=40)
+
+    # The newest completed run that gave a verdict (green or red).
+    last_run_id = models.BigIntegerField(null=True, blank=True)
+    last_run_url = models.CharField(max_length=500, blank=True, default="")
+    last_head_sha = models.CharField(max_length=64, blank=True, default="")
+    last_conclusion = models.CharField(max_length=30, blank=True, default="")
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    # The newest green run, which is where a breakage's suspect range starts.
+    last_green_run_id = models.BigIntegerField(null=True, blank=True)
+    last_green_sha = models.CharField(max_length=64, blank=True, default="")
+    last_green_at = models.DateTimeField(null=True, blank=True)
+
+    checked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    objects: models.Manager[BranchCISeries] = models.Manager()
+
+    class Meta:
+        ordering = ["project", "branch", "workflow_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "branch", "workflow_id", "event"],
+                name="unique_branch_ci_series",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workflow_name or self.workflow_path} on {self.branch} ({self.event})"
+
+    @property
+    def tested_branch(self) -> str:
+        return self.target_branch or self.branch
+
+    @property
+    def is_red(self) -> bool:
+        return bool(self.last_conclusion) and self.last_conclusion != "success"
+
+
+class BranchCIIncident(models.Model):
+    """One breakage of a :class:`BranchCISeries`: from its first red run to green again.
+
+    Opened when a series' newest verdict is red and none is open; closed by the
+    series' next green run. ``suspects`` are the commits that landed on the
+    tested branch between the last green run and the first red one, each
+    ``{"sha", "title", "author", "url", "committed_at", "files", "score",
+    "why"}`` — ``score``/``why`` are the file-overlap layer's reading of the
+    logs. ``root_causes`` is the dig: ``{"jobs", "category", "cause",
+    "culprit", "confidence", "summary", "next_step", "evidence", "source",
+    "url"}`` with ``category`` from ``CI_FAILURE_CATEGORIES`` and ``cause``
+    from ``BRANCH_CI_CAUSES``.
+
+    ``operator_verdict`` is the operator's, never the machine's: "it's a
+    flake" / "it's real" count for or against the jobs in ``CICheckHistory``,
+    the same ledger the CI Failures queue learns from.
+    """
+
+    STATUS_CHOICES = [("open", "Open"), ("resolved", "Back to green")]
+    DIG_STATUS_CHOICES = [
+        ("pending", "Not dug into yet"),
+        ("dug", "Dug into"),
+        ("failed", "Dig failed"),
+    ]
+    VERDICT_CHOICES = [
+        ("", "No verdict"),
+        ("flake", "It's a flake"),
+        ("real", "It's a real breakage"),
+        ("wrong-culprit", "Wrong culprit"),
+    ]
+
+    #: Dig attempts after which the sweep stops retrying a failing one.
+    MAX_DIG_ATTEMPTS = 3
+
+    series = models.ForeignKey(BranchCISeries, on_delete=models.CASCADE, related_name="incidents")
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, related_name="branch_ci_incidents"
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="open", db_index=True)
+
+    first_bad_run_id = models.BigIntegerField()
+    first_bad_run_url = models.CharField(max_length=500, blank=True, default="")
+    first_bad_sha = models.CharField(max_length=64, blank=True, default="")
+    first_bad_at = models.DateTimeField(null=True, blank=True)
+    latest_bad_run_id = models.BigIntegerField(null=True, blank=True)
+    latest_bad_run_url = models.CharField(max_length=500, blank=True, default="")
+    latest_bad_sha = models.CharField(max_length=64, blank=True, default="")
+    latest_bad_at = models.DateTimeField(null=True, blank=True)
+    # Red runs of the series seen since it opened (min_failed_runs counts these).
+    red_runs = models.IntegerField(default=1)
+    last_good_run_id = models.BigIntegerField(null=True, blank=True)
+    last_good_sha = models.CharField(max_length=64, blank=True, default="")
+    last_good_at = models.DateTimeField(null=True, blank=True)
+
+    failing_jobs = models.JSONField(default=list, blank=True)
+    # Suites / test cases the failed jobs' logs name. The CI Failures queue
+    # matches a PR's red run against these as well as the job names, because a
+    # nightly's jobs are not named like a PR build's.
+    failed_tests = models.JSONField(default=list, blank=True)
+    suspects = models.JSONField(default=list, blank=True)
+    # Why the suspect list is what it is: none landed, the range was cut, no
+    # green run to start from.
+    suspects_note = models.CharField(max_length=300, blank=True, default="")
+    root_causes = models.JSONField(default=list, blank=True)
+    # One of BRANCH_CI_CAUSES, or "mixed", for the row's chip.
+    cause = models.CharField(max_length=20, blank=True, default="")
+    culprit_sha = models.CharField(max_length=64, blank=True, default="")
+    summary = models.TextField(blank=True, default="")
+    dig_status = models.CharField(max_length=20, choices=DIG_STATUS_CHOICES, default="pending")
+    dig_error = models.CharField(max_length=500, blank=True, default="")
+    dig_attempts = models.IntegerField(default=0)
+    backend_used = models.CharField(max_length=100, blank=True, default="")
+    dug_at = models.DateTimeField(null=True, blank=True)
+
+    # Whether the breakage alert was raised (an Alert row exists for it).
+    alerted = models.BooleanField(default=False)
+
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_run_id = models.BigIntegerField(null=True, blank=True)
+    resolved_run_url = models.CharField(max_length=500, blank=True, default="")
+    resolved_sha = models.CharField(max_length=64, blank=True, default="")
+
+    operator_verdict = models.CharField(
+        max_length=20, choices=VERDICT_CHOICES, blank=True, default=""
+    )
+    operator_note = models.TextField(blank=True, default="")
+
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    objects: models.Manager[BranchCIIncident] = models.Manager()
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["project", "status"])]
+
+    def __str__(self) -> str:
+        return f"Branch CI incident: {self.series} [{self.status}]"
+
+    @property
+    def gave_up(self) -> bool:
+        return self.dig_status != "dug" and self.dig_attempts >= self.MAX_DIG_ATTEMPTS
+
+
 class Alert(models.Model):
     """An alert-mode notification raised by the worker.
 
-    Two kinds today: someone else's PR overlaps work the operator has in
-    flight ("working-overlap"), and a security report is sitting in the
-    queue or in triage ("security-report"). Rows double as the dedup
-    ledger — ``dedup_key`` is unique, so each PR/report alerts at most
-    once — and as the audit log of what frank emailed (or would have
-    emailed, when no recipient is configured).
+    Four kinds today: someone else's PR overlaps work the operator has in
+    flight ("working-overlap"), a security report is sitting in the queue
+    or in triage ("security-report"), and CI broke ("branch-ci-failure") or
+    recovered ("branch-ci-recovered") on one of a project's own branches.
+    Rows double as the dedup ledger — ``dedup_key`` is unique, so each
+    PR/report/incident alerts at most once per kind — and as the audit log
+    of what frank emailed (or would have emailed, when no recipient is
+    configured).
     """
 
     ALERT_TYPE_CHOICES = [
         ("working-overlap", "Working Overlap"),
         ("security-report", "Security Report"),
+        ("branch-ci-failure", "Branch CI Broken"),
+        ("branch-ci-recovered", "Branch CI Green Again"),
     ]
 
     alert_type = models.CharField(max_length=30, choices=ALERT_TYPE_CHOICES)
@@ -2407,6 +2575,11 @@ class Alert(models.Model):
     security_report = models.ForeignKey(
         SecurityReport, on_delete=models.CASCADE, related_name="alerts", null=True, blank=True
     )
+    branch_ci_incident = models.ForeignKey(
+        BranchCIIncident, on_delete=models.CASCADE, related_name="alerts", null=True, blank=True
+    )
+    # Where to look, when it is not a PR's page (a workflow run, for branch CI).
+    url = models.CharField(max_length=500, blank=True, default="")
 
     title = models.CharField(max_length=500)
     # Human-readable reason strings, e.g. which files overlap which of the
@@ -2455,6 +2628,8 @@ class WorkerCommand(models.Model):
         ("classify_pr_ci", "Classify a PR's CI failure and draft the fix for its author"),
         ("diagnose_fork_setup", "Read a PR's fork and say why its CI never ran"),
         ("scan_fork_setup", "Sweep: find PRs whose CI never ran because of fork setup"),
+        ("scan_branch_ci", "Sweep: CI on the projects' own branches; dig into breakages"),
+        ("dig_branch_ci", "Dig into one branch-CI breakage again"),
     ]
 
     STATUS_CHOICES = [

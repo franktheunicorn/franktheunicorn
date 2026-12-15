@@ -1374,6 +1374,194 @@ class TestForkSetupReads:
             lambda: forge.list_repo_workflows("a", "b"),
             lambda: forge.list_workflow_runs_for_commit("a", "b", "s"),
             lambda: forge.file_exists("a", "b", "p", "r"),
+            lambda: forge.list_branches("a", "b"),
+            lambda: forge.list_branch_workflow_runs("a", "b", "master"),
+            lambda: forge.get_workflow_run_failures("a", "b", 1),
+            lambda: forge.compare_commits("a", "b", "x", "y"),
+            lambda: forge.list_branch_commits("a", "b", "master"),
+            lambda: forge.get_commit_files("a", "b", "s"),
         ):
             with pytest.raises(NotImplementedError):
                 call()
+
+
+class TestBranchCIReads:
+    """The reads behind review/branch_ci.py: branches, their runs, a run's jobs, commits."""
+
+    API = "https://api.github.test"
+
+    @pytest.fixture
+    def client(self) -> GitHubClient:
+        c = GitHubClient(token="test-token", base_url=self.API)
+        yield c
+        c.close()
+
+    def test_list_branches_pages_until_a_short_page(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        url = f"{self.API}/repos/apache/spark/branches?per_page=100"
+        httpx_mock.add_response(
+            url=f"{url}&page=1",
+            json=[{"name": f"b{i}", "commit": {"sha": f"s{i}"}} for i in range(100)],
+        )
+        httpx_mock.add_response(
+            url=f"{url}&page=2",
+            json=[{"name": "branch-3.5", "commit": {"sha": "abc"}}, {"bogus": True}, "x"],
+        )
+        branches = client.list_branches("apache", "spark")
+        assert len(branches) == 101
+        assert branches[-1] == {"name": "branch-3.5", "sha": "abc"}
+
+    def test_list_branch_workflow_runs_keeps_only_that_branch(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(
+            url=(
+                f"{self.API}/repos/apache/spark/actions/runs?branch=master&status=completed"
+                "&exclude_pull_requests=true&per_page=50"
+            ),
+            json={
+                "workflow_runs": [
+                    {
+                        "id": 7,
+                        "workflow_id": 11,
+                        "name": "Build (branch-3.5, Scala 2.13, Hadoop 3, JDK 8)",
+                        "path": ".github/workflows/build_branch35.yml@refs/heads/master",
+                        "event": "schedule",
+                        "conclusion": "failure",
+                        "head_sha": "abc",
+                        "head_branch": "master",
+                        "html_url": "https://github.com/apache/spark/actions/runs/7",
+                        "created_at": "2026-12-01T00:00:00Z",
+                        "run_attempt": 2,
+                    },
+                    {"id": 8, "head_branch": "SPARK-1-fix"},
+                    {"id": "not-an-int", "head_branch": "master"},
+                ]
+            },
+        )
+        runs = client.list_branch_workflow_runs("apache", "spark", "master", limit=50)
+        assert runs == [
+            {
+                "id": 7,
+                "workflow_id": 11,
+                "name": "Build (branch-3.5, Scala 2.13, Hadoop 3, JDK 8)",
+                "path": ".github/workflows/build_branch35.yml",
+                "event": "schedule",
+                "conclusion": "failure",
+                "head_sha": "abc",
+                "head_branch": "master",
+                "url": "https://github.com/apache/spark/actions/runs/7",
+                "created_at": "2026-12-01T00:00:00Z",
+                "run_attempt": 2,
+            }
+        ]
+
+    def test_get_workflow_run_failures_reads_jobs_and_logs_in_the_repo_itself(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/actions/runs/7",
+            json={"name": "Build", "html_url": "https://github.com/apache/spark/actions/runs/7"},
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/actions/runs/7/jobs?filter=latest&per_page=100&page=1",
+            json={
+                "jobs": [
+                    {"id": 1, "name": "Run / Check changes", "conclusion": "success"},
+                    {
+                        "id": 2,
+                        "name": "Run / Build modules: sql - slow tests",
+                        "conclusion": "failure",
+                        "html_url": "https://github.com/apache/spark/actions/runs/7/job/2",
+                        "steps": [{"name": "Run tests", "conclusion": "failure"}],
+                    },
+                ]
+            },
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/actions/jobs/2/logs",
+            text="2026-12-01T00:00:00.0000000Z [info] - FooSuite *** FAILED ***",
+        )
+        failures = client.get_workflow_run_failures("apache", "spark", 7)
+        assert len(failures) == 1
+        failure = failures[0]
+        assert failure["check"] == "Build"
+        assert failure["job"] == "Run / Build modules: sql - slow tests"
+        assert failure["step"] == "Run tests"
+        assert failure["url"] == "https://github.com/apache/spark/actions/runs/7/job/2"
+        assert failure["linked_run"] == "apache/spark#7"
+        assert "FooSuite" in failure["log"]
+
+    def _commit(self, sha: str, message: str, **extra: object) -> dict[str, object]:
+        return {
+            "sha": sha,
+            "html_url": f"https://github.com/apache/spark/commit/{sha}",
+            "commit": {
+                "message": message,
+                "author": {"name": "Committer Name", "date": "2026-12-01T00:00:00Z"},
+                "committer": {"date": "2026-12-01T01:00:00Z"},
+            },
+            **extra,
+        }
+
+    def test_compare_commits_oldest_first_with_login_or_name(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/compare/good...bad?per_page=100",
+            json={
+                "commits": [
+                    self._commit("c1", "[SPARK-1] One\n\nbody", author={"login": "alice"}),
+                    self._commit("c2", "[SPARK-2] Two", author=None),
+                    {"sha": ""},
+                ]
+            },
+        )
+        commits = client.compare_commits("apache", "spark", "good", "bad")
+        assert commits == [
+            {
+                "sha": "c1",
+                "title": "[SPARK-1] One",
+                "author": "alice",
+                "url": "https://github.com/apache/spark/commit/c1",
+                "committed_at": "2026-12-01T01:00:00Z",
+            },
+            {
+                "sha": "c2",
+                "title": "[SPARK-2] Two",
+                "author": "Committer Name",
+                "url": "https://github.com/apache/spark/commit/c2",
+                "committed_at": "2026-12-01T01:00:00Z",
+            },
+        ]
+
+    def test_list_branch_commits_sends_the_window_in_utc(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        from datetime import UTC, datetime, timedelta, timezone
+
+        httpx_mock.add_response(
+            url=(
+                f"{self.API}/repos/apache/spark/commits?sha=branch-3.5&per_page=5"
+                "&since=2026-12-01T00%3A00%3A00Z&until=2026-12-02T00%3A00%3A00Z"
+            ),
+            json=[self._commit("c1", "One")],
+        )
+        pacific = timezone(timedelta(hours=-8))
+        commits = client.list_branch_commits(
+            "apache",
+            "spark",
+            "branch-3.5",
+            since=datetime(2026, 12, 1, tzinfo=UTC),
+            until=datetime(2026, 12, 1, 16, tzinfo=pacific),
+            limit=5,
+        )
+        assert [c["sha"] for c in commits] == ["c1"]
+
+    def test_get_commit_files(self, httpx_mock: HTTPXMock, client: GitHubClient) -> None:
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/commits/c1",
+            json={"files": [{"filename": "sql/core/Foo.scala"}, {"status": "removed"}]},
+        )
+        assert client.get_commit_files("apache", "spark", "c1") == ["sql/core/Foo.scala"]

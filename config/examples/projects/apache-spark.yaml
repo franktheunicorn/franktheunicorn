@@ -416,6 +416,7 @@ alerts:
   enabled: true
   working_overlap: true     # PRs overlapping your in-flight work
   security_reports: true    # security reports filed against this project
+  branch_ci: true           # CI red on master / a release line (see branch_ci: below)
   working_paths:
     - "core/src/main/scala/org/apache/spark/storage/"  # e.g. decommissioning work
     - "python/pyspark/sql/connect/"
@@ -574,6 +575,35 @@ fork_setup:
   # build_workflow: .github/workflows/build_main.yml   # the Spark profile's default
   # comment_intro: "Hi @{author}, thanks for the PR! CI has not run on `{sha}` yet ..."
   # comment_outro: "If something here doesn't match what you see, say so ..."
+
+# Branch CI — is CI green on master and the release lines, and if not, why.
+# Every interval_minutes the worker reads the completed push and scheduled
+# workflow runs on each watched branch (one listing per branch, conditional
+# requests, so mostly free), and a workflow that was green and is now red
+# opens an incident on the Branch CI page. The dig is automatic: the failed
+# jobs and their logs, the commits that landed since the last green run, the
+# CI rules below, the flake history, and one model call for what nothing
+# else explains — naming the likeliest culprit commit and its author. With
+# operator.yaml `alerts.enabled` you are emailed the breakage (and, with
+# notify_recovery, when it is green again). Open PRs into the broken branch
+# that fail on the same jobs are re-diagnosed in the CI Failures tab as
+# "already failing on the base branch". Nothing is ever posted to GitHub.
+# Spark's per-branch nightlies ("Build (branch-3.5, Scala 2.13, ...)") run
+# on master and name the branch they build; their suspects are read from
+# that branch. GitHub only (other forges are skipped with a log line).
+branch_ci:
+  enabled: true
+  # branches: [master, branch-4.1]   # an explicit list; empty = default + active release lines
+  branch_patterns: ['^branch-\d']   # what counts as a release line
+  active_within_days: 180            # a release line with no commit in this long is retired
+  max_branches: 12                   # release lines watched, newest first (master always is)
+  events: [push, schedule]           # run events that count (PR runs never do)
+  ignore_workflows: []               # glob on workflow name or path, e.g. "*Publish*"
+  interval_minutes: 30
+  use_llm: true                      # one model call per new incident, for what rules can't say
+  min_failed_runs: 1                 # 2 = email only once the next run is red too
+  notify_recovery: true
+  max_suspects: 25                   # commits read (newest) when a range is longer
 
 # Merge queue — track and merge PRs meeting configurable criteria
 merge_queue:

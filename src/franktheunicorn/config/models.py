@@ -1692,6 +1692,99 @@ class ForkSetupConfig(BaseModel):
         return v
 
 
+#: Whose problem a broken branch build is. ``commit`` — a commit that landed
+#: since the last green run broke it (``culprit`` names it when one can be
+#: told apart); ``flake`` — nothing that landed explains it (a flaky test, the
+#: CI infrastructure, a moving dependency); ``unknown`` — frank could not tell.
+BRANCH_CI_CAUSES: tuple[str, ...] = ("commit", "flake", "unknown")
+
+
+class BranchCIConfig(BaseModel):
+    """Watch CI on the project's own branches and dig into a breakage.
+
+    ``review/branch_ci.py``, the "Branch CI" dashboard tab. Every
+    ``interval_minutes`` the worker lists the completed workflow runs on the
+    default branch and the release lines and groups them into *series* — one
+    workflow, on one branch, for one event. A series whose latest verdict
+    turns red opens an incident; the incident is dug into straight away (the
+    failed jobs and their logs, the commits that landed since the series was
+    last green, the project's rules, the job's flake history, then one model
+    call naming the likeliest culprit) and raised as an alert, which emails
+    the operator when alert mode is on. A green run closes it, and says so.
+
+    Scheduled builds count: Apache Spark's per-branch builds
+    (``build_branch35.yml`` and friends) run on ``master`` and name the branch
+    they test in the workflow's name, which is how a red "Build (branch-3.5,
+    ...)" is blamed on branch-3.5's commits rather than master's.
+
+    On by default: a sweep is one branch listing and one runs listing per
+    watched branch, a commits read per new incident, and one model call per
+    new incident. Nothing is posted anywhere; the alert is the output.
+    GitHub Actions only — another forge is skipped with one line saying so.
+    """
+
+    enabled: bool = True
+    #: Branches to watch, exactly. Empty means discover them: the default
+    #: branch, plus every branch matching ``branch_patterns`` that has had a
+    #: commit within ``active_within_days``, newest first, at most
+    #: ``max_branches`` of those.
+    branches: list[str] = Field(default_factory=list)
+    branch_patterns: list[str] = Field(
+        default_factory=lambda: [r"^branch-\d", r"^release[-/]", r"^v?\d+\.\d+$", r"^stable[-/]"]
+    )
+    active_within_days: int = 180
+    max_branches: int = 12
+    #: Run events that count. ``push`` is a commit landing; ``schedule`` the
+    #: nightlies. ``pull_request`` runs are never read.
+    events: list[str] = Field(default_factory=lambda: ["push", "schedule"])
+    #: Workflow name or path globs (case-insensitive) to leave out, e.g. a
+    #: publish job that is red whenever a mirror is down.
+    ignore_workflows: list[str] = Field(default_factory=list)
+    #: How often the worker sweeps this project.
+    interval_minutes: int = 30
+    #: Completed runs read per branch per sweep (one page; at most 100).
+    runs_per_branch: int = 100
+    #: Ask a model to name the culprit and the cause. The rule, history and
+    #: file-overlap layers run either way.
+    use_llm: bool = True
+    #: Consecutive red runs of a series before it alerts. 1 alerts on the first
+    #: one; 2 waits for a second red run, which is how to stop a one-off flake
+    #: emailing you (the incident is on the dashboard from the first).
+    min_failed_runs: int = 1
+    #: Raise a "back to green" alert when an incident closes.
+    notify_recovery: bool = True
+    #: Commits read (with their changed files) per incident.
+    max_suspects: int = 25
+
+    @field_validator("branch_patterns")
+    @classmethod
+    def branch_patterns_compile(cls, v: list[str]) -> list[str]:
+        for pattern in v:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                msg = f"branch_ci.branch_patterns entry {pattern!r} is not a valid regex: {exc}"
+                raise ValueError(msg) from exc
+        return v
+
+    @field_validator("interval_minutes", "runs_per_branch", "min_failed_runs", "max_suspects")
+    @classmethod
+    def positive(cls, v: int) -> int:
+        if v <= 0:
+            msg = "branch_ci: interval_minutes, runs_per_branch, min_failed_runs and max_suspects "
+            msg += "must be positive"
+            raise ValueError(msg)
+        return v
+
+    @field_validator("active_within_days", "max_branches")
+    @classmethod
+    def non_negative(cls, v: int) -> int:
+        if v < 0:
+            msg = "branch_ci: active_within_days and max_branches must be >= 0 (0 disables)"
+            raise ValueError(msg)
+        return v
+
+
 class SupportedAgentConfig(BaseModel):
     """Config for a supported AI agent type in direct feedback."""
 
@@ -1726,6 +1819,11 @@ class AlertsConfig(BaseModel):
     # Alert on security reports in the queue (status "new") or in triage
     # (status "triaging"). Also covers reports not tied to any project.
     security_reports: bool = True
+    # Alert when CI goes red (and back to green) on a project's own branches
+    # — master and the release lines (review/branch_ci.py, ``branch_ci:`` in
+    # the project YAML). The branch-CI sweep sends its alert at once rather
+    # than waiting for the end of the poll cycle.
+    branch_ci: bool = True
 
 
 class ProjectAlertsConfig(BaseModel):
@@ -1742,6 +1840,8 @@ class ProjectAlertsConfig(BaseModel):
     working_overlap: bool = True
     # Alert on security reports attached to this project.
     security_reports: bool = True
+    # Alert when CI breaks (or recovers) on this project's branches.
+    branch_ci: bool = True
     # Path patterns (glob or prefix, like watched_paths) describing code
     # the operator is actively working on.
     working_paths: list[str] = Field(default_factory=list)
@@ -3762,6 +3862,9 @@ class ProjectConfig(BaseModel):
     # needs a settings change, or whose upstream workflow runs wait for a
     # maintainer's approval (see ForkSetupConfig).
     fork_setup: ForkSetupConfig = Field(default_factory=ForkSetupConfig)
+    # CI on the project's own branches (master, the release lines): a red run
+    # opens an incident, is dug into, and raises an alert (see BranchCIConfig).
+    branch_ci: BranchCIConfig = Field(default_factory=BranchCIConfig)
     # Shepherding pass over the operator's own PRs (draft replies to
     # reviewers, rebase/staleness alerts). v2 — opt-in per project.
     shepherding_enabled: bool = False

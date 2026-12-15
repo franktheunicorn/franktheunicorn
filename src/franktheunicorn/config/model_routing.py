@@ -67,6 +67,8 @@ TASK_DEFAULT_TIERS: dict[str, str] = {
     "security_guidance": TIER_REASONING,
     "security_learning": TIER_REASONING,
     "zombie_assessment": TIER_REASONING,
+    # "Which commit broke master": the maintainer reverts or pings on it.
+    "branch_ci": TIER_REASONING,
 }
 
 _disabled_lock = threading.Lock()

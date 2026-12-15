@@ -1167,6 +1167,179 @@ class GitHubClient(ForgeClient):
         response.raise_for_status()
         return True
 
+    # -- Branch CI ------------------------------------------------------------
+
+    def list_branches(self, owner: str, repo: str) -> list[dict[str, Any]]:
+        """Up to 1000 branches (10 pages). Spark keeps every release line it ever cut."""
+        branches: list[dict[str, Any]] = []
+        for page in range(1, 11):
+            response = self._get(
+                f"/repos/{owner}/{repo}/branches", params={"per_page": 100, "page": page}
+            )
+            response.raise_for_status()
+            items = response.json()
+            if not isinstance(items, list):
+                break
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                    continue
+                commit = item.get("commit")
+                sha = commit.get("sha") if isinstance(commit, dict) else ""
+                branches.append({"name": item["name"], "sha": str(sha or "")})
+            if len(items) < 100:
+                break
+        return branches
+
+    def list_branch_workflow_runs(
+        self, owner: str, repo: str, branch: str, *, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """One page of completed, non-PR runs on *branch* (``status=completed``).
+
+        One page is the point: the sweep wants each series' latest verdict and
+        the green run before it, and on a busy master a page of 100 is a day or
+        more of runs. ``exclude_pull_requests`` keeps the response small — the
+        runs are filtered by ``head_branch`` already, and the PR list on each
+        run is the expensive part of the payload.
+        """
+        response = self._get(
+            f"/repos/{owner}/{repo}/actions/runs",
+            params={
+                "branch": branch,
+                "status": "completed",
+                "exclude_pull_requests": "true",
+                "per_page": max(1, min(limit, 100)),
+            },
+        )
+        response.raise_for_status()
+        payload = response.json()
+        runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+        out: list[dict[str, Any]] = []
+        for run in runs:
+            if not isinstance(run, dict) or not isinstance(run.get("id"), int):
+                continue
+            if str(run.get("head_branch") or "") != branch:
+                continue
+            out.append(
+                {
+                    "id": run["id"],
+                    "workflow_id": int(run.get("workflow_id") or 0),
+                    "name": str(run.get("name") or ""),
+                    "path": str(run.get("path") or "").split("@", 1)[0],
+                    "event": str(run.get("event") or ""),
+                    "conclusion": str(run.get("conclusion") or ""),
+                    "head_sha": str(run.get("head_sha") or ""),
+                    "head_branch": branch,
+                    "url": str(run.get("html_url") or ""),
+                    "created_at": str(run.get("created_at") or ""),
+                    "run_attempt": int(run.get("run_attempt") or 1),
+                }
+            )
+        return out
+
+    def get_workflow_run_failures(self, owner: str, repo: str, run_id: int) -> list[dict[str, Any]]:
+        """The run's failed jobs (``_failed_run_jobs``), each with a log excerpt."""
+        from franktheunicorn.scoring.ci_analysis import excerpt_log
+
+        response = self._get(f"/repos/{owner}/{repo}/actions/runs/{run_id}")
+        response.raise_for_status()
+        run = response.json()
+        name = str(run.get("name") or "") if isinstance(run, dict) else ""
+        run_url = str(run.get("html_url") or "") if isinstance(run, dict) else ""
+        failures: list[dict[str, Any]] = []
+        for index, job in enumerate(self._failed_run_jobs(owner, repo, run_id)):
+            log = (
+                self._actions_job_log(owner, repo, int(job["id"])) if index < _MAX_JOB_LOGS else ""
+            )
+            failures.append(
+                {
+                    "check": name or f"run {run_id}",
+                    "job": job["name"],
+                    "step": job["step"],
+                    "conclusion": job["conclusion"],
+                    "url": job["url"] or run_url,
+                    "title": "",
+                    "summary": "",
+                    "log": excerpt_log(log) if log else "",
+                    "linked_run": f"{owner}/{repo}#{run_id}",
+                }
+            )
+        return failures
+
+    @staticmethod
+    def _commit_entry(item: dict[str, Any]) -> dict[str, Any] | None:
+        sha = item.get("sha")
+        if not isinstance(sha, str) or not sha:
+            return None
+
+        def obj(value: object) -> dict[str, Any]:
+            return value if isinstance(value, dict) else {}
+
+        commit = obj(item.get("commit"))
+        message = str(commit.get("message") or "")
+        login = obj(item.get("author")).get("login")
+        commit_author = obj(commit.get("author"))
+        committer = obj(commit.get("committer"))
+        return {
+            "sha": sha,
+            "title": message.split("\n", 1)[0][:300],
+            "author": str(login or commit_author.get("name") or ""),
+            "url": str(item.get("html_url") or ""),
+            "committed_at": str(committer.get("date") or commit_author.get("date") or ""),
+        }
+
+    def compare_commits(self, owner: str, repo: str, base: str, head: str) -> list[dict[str, Any]]:
+        """``GET /compare/{base}...{head}``: up to 250 commits, oldest first."""
+        response = self._get(
+            f"/repos/{owner}/{repo}/compare/{base}...{head}", params={"per_page": 100}
+        )
+        response.raise_for_status()
+        payload = response.json()
+        items = payload.get("commits", []) if isinstance(payload, dict) else []
+        return [
+            entry
+            for entry in (self._commit_entry(i) for i in items if isinstance(i, dict))
+            if entry is not None
+        ]
+
+    def list_branch_commits(
+        self,
+        owner: str,
+        repo: str,
+        branch: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """``GET /commits?sha=<branch>`` with GitHub's own ``since``/``until`` filter."""
+        params: dict[str, Any] = {"sha": branch, "per_page": max(1, min(limit, 100))}
+        if since is not None:
+            params["since"] = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if until is not None:
+            params["until"] = until.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        response = self._get(f"/repos/{owner}/{repo}/commits", params=params)
+        response.raise_for_status()
+        items = response.json()
+        if not isinstance(items, list):
+            return []
+        return [
+            entry
+            for entry in (self._commit_entry(i) for i in items if isinstance(i, dict))
+            if entry is not None
+        ]
+
+    def get_commit_files(self, owner: str, repo: str, sha: str) -> list[str]:
+        """The first page of a commit's files (GitHub's own cap is 300)."""
+        response = self._get(f"/repos/{owner}/{repo}/commits/{sha}")
+        response.raise_for_status()
+        payload = response.json()
+        files = payload.get("files", []) if isinstance(payload, dict) else []
+        return [
+            str(f["filename"])
+            for f in files
+            if isinstance(f, dict) and isinstance(f.get("filename"), str)
+        ]
+
     def create_issue_comment(
         self, owner: str, repo: str, issue_number: int, body: str
     ) -> dict[str, Any]:

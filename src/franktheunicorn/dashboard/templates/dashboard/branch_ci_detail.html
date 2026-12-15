@@ -1,0 +1,97 @@
+{% extends "dashboard/base.html" %}
+{% load markdown_filters %}
+{% block title %}{{ series.tested_branch }} CI — franktheunicorn{% endblock %}
+{% block content %}
+<p style="margin-bottom: 0.75rem;"><a class="back-link" href="{% url 'dashboard:branch_ci_list' %}">&larr; Branch CI</a></p>
+
+<h2><code>{{ series.tested_branch }}</code> &mdash; {{ series.workflow_name|default:series.workflow_path }}
+    <span class="cif-chip">{% if incident.status == "open" %}red{% else %}green again{% endif %}</span></h2>
+<p class="muted" style="font-size: 0.85rem;">
+    {{ incident.project.full_name }} &middot; {{ series.event }} runs on <code>{{ series.branch }}</code>{% if series.target_branch and series.target_branch != series.branch %}, building <code>{{ series.target_branch }}</code>{% endif %}
+    &middot; first red run {% if incident.first_bad_run_url %}<a href="{{ incident.first_bad_run_url }}" target="_blank" rel="noopener noreferrer">{{ incident.first_bad_sha|slice:":10" }} &nearr;</a>{% else %}<code>{{ incident.first_bad_sha|slice:":10" }}</code>{% endif %}{% if incident.first_bad_at %} ({{ incident.first_bad_at|timesince }} ago){% endif %}
+    &middot; {{ incident.red_runs }} red run{{ incident.red_runs|pluralize }}{% if incident.latest_bad_run_url and incident.latest_bad_run_id != incident.first_bad_run_id %}, <a href="{{ incident.latest_bad_run_url }}" target="_blank" rel="noopener noreferrer">latest &nearr;</a>{% endif %}
+    &middot; last green {% if incident.last_good_sha %}<code>{{ incident.last_good_sha|slice:":10" }}</code>{% if incident.last_good_at %} ({{ incident.last_good_at|timesince }} ago){% endif %}{% else %}unknown{% endif %}
+    {% if incident.status == "resolved" %}&middot; green again at {% if incident.resolved_run_url %}<a href="{{ incident.resolved_run_url }}" target="_blank" rel="noopener noreferrer">{{ incident.resolved_sha|slice:":10" }} &nearr;</a>{% else %}<code>{{ incident.resolved_sha|slice:":10" }}</code>{% endif %}{% endif %}
+</p>
+
+<div class="zombie-toolbar cif-toolbar">
+    <form method="post" action="{% url 'dashboard:branch_ci_redig' incident.pk %}" style="display: inline;">
+        {% csrf_token %}
+        <button type="submit" class="action-btn" title="Re-read the failed jobs and the suspects and ask the model again (worker command)">Dig again</button>
+    </form>
+    {% if dig_in_flight %}<span class="queued-note" style="font-size: 0.85rem;">A dig is queued or running &mdash; reload in a minute.</span>{% endif %}
+    <span class="fainter" style="font-size: 0.8rem;">{{ incident.get_dig_status_display }}{% if incident.dug_at %} {{ incident.dug_at|timesince }} ago{% endif %}{% if incident.backend_used %} &middot; {{ incident.backend_used }}{% endif %}{% if incident.alerted %} &middot; alerted{% endif %}</span>
+    {% if incident.dig_error %}<div class="warn-note" style="font-size: 0.8rem; margin-top: 0.3rem;">{{ incident.dig_error }}</div>{% endif %}
+</div>
+
+<h3>What broke</h3>
+{% if causes %}
+    {% for row in causes %}
+    <div class="cif-finding" style="margin-bottom: 0.8rem;">
+        <strong>{{ row.cause.label }}</strong> <span class="cif-chip" title="decided by: {{ row.cause.source }}">{{ row.cause.cause }}</span>
+        <span class="muted">&mdash; {{ row.cause.jobs|slice:":4"|join:", " }}{% if row.cause.jobs|length > 4 %} and {{ row.cause.jobs|length|add:"-4" }} more{% endif %}</span>
+        {% if row.cause.url %}<a href="{{ row.cause.url }}" target="_blank" rel="noopener noreferrer">log &nearr;</a>{% endif %}
+        <div class="cif-summary">{{ row.cause.summary|render_markdown_inline }}</div>
+        {% if row.cause.culprit %}<div><span class="muted">Likely culprit{% if row.cause.confidence %} ({{ row.cause.confidence }} confidence){% endif %}:</span>
+            {% if row.suspect and row.suspect.url %}<a href="{{ row.suspect.url }}" target="_blank" rel="noopener noreferrer"><code>{{ row.cause.culprit|slice:":10" }}</code></a>{% else %}<code>{{ row.cause.culprit|slice:":10" }}</code>{% endif %}
+            {% if row.suspect %}{{ row.suspect.title }} <span class="muted">by {{ row.suspect.author|default:"?" }}</span>{% endif %}</div>{% endif %}
+        {% if row.cause.next_step %}<div class="cif-fix"><span class="muted">Next:</span> {{ row.cause.next_step|render_markdown_inline }}</div>{% endif %}
+        {% if row.cause.evidence %}<details><summary>From the log</summary><pre>{{ row.cause.evidence }}</pre></details>{% endif %}
+    </div>
+    {% endfor %}
+{% else %}
+    <p class="muted">Not dug into yet.{% if incident.failing_jobs %} Failed jobs: {{ incident.failing_jobs|join:", " }}.{% endif %}</p>
+{% endif %}
+
+<h3>Commits since the last green run ({{ suspects|length }})</h3>
+{% if incident.suspects_note %}<p class="muted" style="font-size: 0.85rem;">{{ incident.suspects_note }}</p>{% endif %}
+{% if suspects %}
+<div style="overflow-x: auto;">
+<table>
+    <thead><tr><th>Commit</th><th>Author</th><th>Title</th><th>Log overlap</th></tr></thead>
+    <tbody>
+    {% for s in suspects %}
+        <tr{% if s.sha == incident.culprit_sha %} style="font-weight: 600;"{% endif %}>
+            <td>{% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer"><code>{{ s.sha|slice:":10" }}</code></a>{% else %}<code>{{ s.sha|slice:":10" }}</code>{% endif %}</td>
+            <td style="font-size: 0.85rem;">{{ s.author|default:"?" }}</td>
+            <td style="font-size: 0.85rem;">{{ s.title|truncatechars:110 }}</td>
+            <td style="font-size: 0.8rem;" class="muted">{% if s.score %}{{ s.score }}: {{ s.why }}{% else %}—{% endif %}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% endif %}
+
+<h3>Open PRs red on the same jobs ({{ affected|length }})</h3>
+{% if affected %}
+<ul>
+{% for row in affected %}
+    <li><a href="{% url 'dashboard:pr_detail' row.pull_request.pk %}">#{{ row.pull_request.number }}</a> {{ row.pull_request.title|truncatechars:90 }} <span class="muted">by {{ row.pull_request.author }}</span> &mdash; {{ row.summary|truncatechars:100 }}</li>
+{% endfor %}
+</ul>
+<p class="muted" style="font-size: 0.8rem;">From the CI Failures queue's classified rows. When this incident opened, their drafts were re-queued so the base-branch breakage is what they say.</p>
+{% else %}
+<p class="muted">None in the CI Failures queue.</p>
+{% endif %}
+
+<h3>Your call</h3>
+<form method="post" action="{% url 'dashboard:branch_ci_verdict' incident.pk %}">
+    {% csrf_token %}
+    {% for value, label in verdict_choices %}
+    <label style="margin-right: 0.8rem;"><input type="radio" name="verdict" value="{{ value }}" {% if incident.operator_verdict == value %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+    <div style="margin-top: 0.4rem;"><input type="text" name="note" value="{{ incident.operator_note }}" placeholder="Note (optional): which commit it really was, why it flaked" style="width: 100%; max-width: 40rem;"></div>
+    <button type="submit" class="action-btn" style="margin-top: 0.4rem;">Record</button>
+    <p class="muted" style="font-size: 0.8rem;">"It's a flake" and "it's a real breakage" count for or against the failed jobs in the flake history that both this dig and the CI Failures queue read.</p>
+</form>
+
+{% if alerts %}
+<h3>Alerts</h3>
+<ul style="font-size: 0.85rem;">
+{% for alert in alerts %}
+    <li>{{ alert.get_alert_type_display }} &mdash; {{ alert.created_at|timesince }} ago{% if alert.email_sent %}, emailed{% else %}, not emailed{% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

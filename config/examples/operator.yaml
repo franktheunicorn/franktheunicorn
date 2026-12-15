@@ -183,8 +183,12 @@ digest_enabled: false
 # --- Alert Mode ---
 # Frank alerts you when someone raises a PR matching something you're
 # working on (files touched by your own open PRs, or per-project
-# working_paths/working_keywords), or when a security report is waiting
-# in the queue or in triage. One batched email per worker cycle, sent
+# working_paths/working_keywords), when a security report is waiting
+# in the queue or in triage, or when CI goes red on one of a project's own
+# branches (master and the active release lines — see `branch_ci:` in
+# config/examples/projects/apache-spark.yaml), with what the dig found.
+# One batched email per worker cycle (a branch breakage goes out from the
+# branch-CI sweep itself, within `branch_ci.interval_minutes`), sent
 # with the same SMTP settings as the digest (`email:` above). Alerts are
 # always recorded (visible in the admin) even without an email recipient.
 # Per-project tuning lives in each project YAML under `alerts:` — see
@@ -193,6 +197,7 @@ digest_enabled: false
 #   enabled: true
 #   email: "you@example.com"   # empty falls back to digest_email
 #   security_reports: true     # also covers reports not tied to a project
+#   branch_ci: true            # a red master/release line, and when it is green again
 
 # --- LLM Backend Configuration ---
 # Multiple backends can run simultaneously. Each produces findings

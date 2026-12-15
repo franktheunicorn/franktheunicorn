@@ -50,6 +50,7 @@
       <strong>{{ finding.label }}</strong>
       <span class="muted">&mdash; {{ finding.jobs|slice:":3"|join:", " }}{% if finding.jobs|length > 3 %} and {{ finding.jobs|length|add:"-3" }} more{% endif %}{% if finding.step %} &middot; step <em>{{ finding.step }}</em>{% endif %}</span>
       {% if finding.url %}<a href="{{ finding.url }}" target="_blank" rel="noopener noreferrer" title="Open the failed job">log &nearr;</a>{% endif %}
+      {% if finding.branch_incident_id %}<a href="{% url 'dashboard:branch_ci_detail' finding.branch_incident_id %}" title="The base branch is red on this job too: the branch-CI incident">base branch incident</a>{% endif %}
       {# Rule or model text: inline markdown only (code, emphasis), HTML escaped, no links. #}
       <div class="cif-summary">{{ finding.summary|render_markdown_inline }}</div>
       {% if finding.remediation %}<div class="cif-fix"><span class="muted">Fix:</span> {{ finding.remediation|render_markdown_inline }}</div>{% endif %}

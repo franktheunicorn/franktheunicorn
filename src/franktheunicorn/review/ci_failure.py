@@ -25,7 +25,11 @@ Three layers, cheapest first, and the first that answers wins:
    ``update_build_status.js``); a project adds its own under
    ``ci_failure.rules``. No model call, so a rule-explained PR costs nothing.
 2. **The base branch.** A job that is also red on the base branch is not this
-   PR's (``ci_analysis.base_failing_checks``).
+   PR's (``ci_analysis.base_failing_checks``). The branch-CI sweep
+   (``review/branch_ci.py``) knows more: an open incident on the PR's base
+   branch whose failed jobs, or failed suites, match this run's says so with a
+   link to the base branch's red run — and when such an incident opens, the
+   drafts it explains are re-queued so none of them blames the author.
 3. **A model**, once per PR, for what is left — a test failure, where the
    question is whether the test exercises what the diff touched. It is handed
    the log excerpts and the diff as fenced, untrusted data and answers with a
@@ -60,6 +64,7 @@ from django.utils import timezone
 
 from franktheunicorn.config.models import CI_FAILURE_CATEGORIES, CI_FAILURE_CAUSES
 from franktheunicorn.core.models import (
+    BranchCIIncident,
     CIFailureAssessment,
     ForkSetupAssessment,
     PullRequest,
@@ -214,6 +219,14 @@ class Finding:
     @property
     def label(self) -> str:
         return CI_FAILURE_CATEGORIES.get(self.category, CI_FAILURE_CATEGORIES["unknown"])
+
+    @property
+    def branch_incident_id(self) -> int | None:
+        """The branch-CI incident this base-broken finding cites, for the panel's link."""
+        prefix = "branch-ci:"
+        if self.rule.startswith(prefix) and self.rule[len(prefix) :].isdigit():
+            return int(self.rule[len(prefix) :])
+        return None
 
 
 def findings_from(raw: object) -> list[Finding]:
@@ -1529,6 +1542,57 @@ def _fetch_failures(client: ForgeClient | None, pr: PullRequest) -> tuple[list[C
     return by_name, note
 
 
+def _base_breakages(pr: PullRequest, failures: Sequence[CIFailure]) -> dict[str, BranchCIIncident]:
+    """``failed job name -> open branch-CI incident`` on *pr*'s base branch that explains it."""
+    from franktheunicorn.review import branch_ci
+
+    try:
+        incidents = branch_ci.open_breakages(pr.project, pr.base_branch)
+    except Exception:
+        logger.debug("CI-failure classification: no branch-CI incidents read", exc_info=True)
+        return {}
+    found: dict[str, BranchCIIncident] = {}
+    for failure in failures:
+        incident = branch_ci.breakage_for(failure, incidents)
+        if incident is not None:
+            found[failure.name] = incident
+    return found
+
+
+def branch_breakage_finding(
+    failure: CIFailure, incident: BranchCIIncident, base_branch: str
+) -> Finding:
+    """The base-broken finding when the branch-CI sweep has an incident for it.
+
+    Says since when and links the base branch's red run, so the author can see
+    for themselves that it is not their change. Never names the incident's
+    suspected culprit: that is the maintainer's lead to follow, not something
+    to put in a public comment on somebody else's PR.
+    """
+    base = base_branch or incident.series.tested_branch or "the base branch"
+    workflow = incident.series.workflow_name or "CI"
+    run_url = incident.latest_bad_run_url or incident.first_bad_run_url
+    where = f"[{workflow}]({run_url})" if run_url else f"`{workflow}`"
+    since = f" since `{incident.first_bad_sha[:7]}`" if incident.first_bad_sha else ""
+    return Finding(
+        jobs=[failure.name],
+        category="base-broken",
+        cause="pre-existing",
+        summary=(
+            f"`{failure.name}` is failing on `{base}` itself right now ({where} there has "
+            f"been red{since}), so it is probably not this change."
+        ),
+        remediation=(
+            f"Nothing to change in the PR for this one. Once `{base}` is green again, "
+            "rebase (or re-run the job) to pick the fix up."
+        ),
+        step=failure.step,
+        source="base",
+        url=failure.url,
+        rule=f"branch-ci:{incident.pk}",
+    )
+
+
 def _base_failing(client: ForgeClient | None, pr: PullRequest) -> set[str]:
     from franktheunicorn.scoring.ci_analysis import base_failing_checks
     from franktheunicorn.scoring.merge_readiness import current_ci_analysis
@@ -1587,6 +1651,12 @@ def classify(
     history = check_history_for(pr.project)
     spark = uses_spark_profile(project_config)
     rules = rules_for(project_config)
+    # What the branch-CI sweep knows about the base branch (review/branch_ci.py):
+    # a job, or a failed suite, that is red on the base branch's own builds
+    # right now. Better evidence than the base sha's checks, which on Spark
+    # are one push build that may not have finished, and it names the run.
+    breakages = _base_breakages(pr, failures)
+    base_failing = set(base_failing) | set(breakages)
 
     findings: list[Finding] = []
     unexplained: list[CIFailure] = []
@@ -1599,6 +1669,8 @@ def classify(
             deterministic_checks=project_config.merge_readiness.deterministic_checks,
             spark=spark,
         )
+        if finding is not None and finding.source == "base" and failure.name in breakages:
+            finding = branch_breakage_finding(failure, breakages[failure.name], pr.base_branch)
         if finding is None:
             unexplained.append(failure)
         else:
