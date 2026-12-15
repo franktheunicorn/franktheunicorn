@@ -290,6 +290,7 @@ def _derive_category(title: str) -> str:
         "security",
         "test-coverage",
         "test-pinning",
+        "test-runtime",
         "parity",
         "config-docs",
         "error-framework",

@@ -3844,6 +3844,7 @@ class ProjectConfig(BaseModel):
             "security-disclosure",
             "simplification",
             "test-pinning",
+            "test-runtime",
             "type-semantics",
         }
         for name in v:

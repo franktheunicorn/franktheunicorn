@@ -345,6 +345,7 @@ llm_checks:
   - platform          # Windows/POSIX, runtime versions, inherited process state
   - observability     # logs at an off-by-default level, metrics that count the wrong thing
   - build-wiring      # new tests/files/entry points the module map or CI never runs
+  - test-runtime      # changed tests that cost more CI time than they need (SPARK-62997)
 
 # api-misuse look-up config.  Only active when "api-misuse" is in llm_checks.
 # Issues requests to Maven Central (and optionally hosted Javadoc).

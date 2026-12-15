@@ -81,6 +81,12 @@ TOPICS: dict[str, re.Pattern[str]] = {
         r"(\btest|assert|suite|regress|\bcheck(s|ed)? (that|whether))", re.I
     ),
     "coverage": re.compile(r"(\btest|assert|suite|regress|covera|exercis|verif)", re.I),
+    "test-runtime": re.compile(
+        r"(runtime|\bslow|\bfast|second|minute|\b\d+\s?(ms|s|sec|min)\b|time|sleep|\bwait|"
+        r"partition|shuffle|\brows?\b|size|large|cost|\bCI\b|context|session|restart|"
+        r"order|matrix|subclass|speed|state store)",
+        re.I,
+    ),
     "build-wiring": re.compile(
         r"\b(build|maven|sbt|pom|module|dependency|classpath|ci|workflow|test "
         r"suite|registered|packag|shad|profile|artifact)",

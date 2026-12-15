@@ -8,9 +8,16 @@ block of `config/examples/projects/apache-spark.yaml`. Agent-CLI reviewers
 get that block prepended to their prompt. Copy it into
 `config/active/projects/apache-spark.yaml` to use it.
 
-Why it needs saying: frank's `performance` check has `diff_scope = "source"`,
-so it never sees a test file. Nothing else in the check list asks what a new
-test costs.
+The same cases drive the `test-runtime` LLM check
+(`src/franktheunicorn/review/checks/test_runtime.py`). Enable it with
+`llm_checks: [test-runtime]`; the Spark example profile has it on. It was
+needed because frank's `performance` check has `diff_scope = "source"`, so it
+never sees a test file, and nothing else in the check list asked what a new
+test costs. The check makes no model call unless a test file's changed lines
+contain a cost driver (`COST_DRIVER_RE`): a size literal of 10,000 or more, a
+shuffle-partitions setting, a streaming call, a wait, a broad `intercept`, or
+a per-test context. Of 60 Spark PRs opened 8–15 Dec 2026, 55 changed a test
+and 14 passed that gate, including all five below.
 
 ## Status of the sources (as of 2026-12-15)
 
