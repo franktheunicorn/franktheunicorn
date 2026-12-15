@@ -2770,12 +2770,16 @@ class JudgeConfig(BaseModel):
 
 #: The built-in difficulty tiers. ``standard`` is the review model — unset, it
 #: *is* ``llm_backends[0]``; ``fast`` and ``reasoning`` fall back to it when
-#: unset. Operators may define further tier names (e.g. ``long-context``) and
-#: point tasks at them; an unconfigured custom tier also falls back to standard.
+#: unset. ``thinking`` is a model that reasons before it answers (qwen3.8-27b
+#: with thinking on, at llm.apache.org): unset, it falls back to ``reasoning``
+#: and then ``standard``. Operators may define further tier names (e.g.
+#: ``long-context``) and point tasks at them; an unconfigured custom tier also
+#: falls back to standard.
 TIER_FAST = "fast"
 TIER_STANDARD = "standard"
 TIER_REASONING = "reasoning"
-KNOWN_MODEL_TIERS: tuple[str, ...] = (TIER_FAST, TIER_STANDARD, TIER_REASONING)
+TIER_THINKING = "thinking"
+KNOWN_MODEL_TIERS: tuple[str, ...] = (TIER_FAST, TIER_STANDARD, TIER_REASONING, TIER_THINKING)
 
 #: Fields a tier entry inherits from ``llm_backends[0]`` when it does not set
 #: them: how to *reach* the model, not which model or how to sample it. So a

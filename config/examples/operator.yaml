@@ -326,6 +326,8 @@ digest_enabled: false
 #               ci_analysis, ci_failure, shepherding. Unset = llm_backends[0].
 #   reasoning — verdicts someone acts on: security_triage, security_guidance,
 #               security_learning, zombie_assessment
+#   thinking  — a check that has to work something out before it can answer:
+#               check:test-runtime. Unset = reasoning, then standard.
 #
 # The main review always runs every llm_backends entry, and is not routed.
 # Precedence at each call site: the feature's own explicit backend
@@ -356,19 +358,20 @@ digest_enabled: false
 #       temperature: 0.2
 #       max_tokens: 8192
 #     thinking:
-#       # test-runtime needs a model that reasons about cost. Measured
-#       # 2026-12-15 on 22 Spark PRs: this caught 5/5 planted slow tests with
-#       # no false findings (12-88s a call, no empty completions at a
-#       # 4096-token budget on diffs capped at 120K chars); gemma4-26b caught
-#       # 3/5, and this model with thinking off caught 0/5. Watch for the empty
-#       # completions described above on bigger prompts.
+#       # check:test-runtime routes here by default: it has to work out what a
+#       # test costs. Measured 2026-12-15 on 22 Spark PRs: this caught 5/5
+#       # planted slow tests with no false findings (12-88s a call, no empty
+#       # completions at a 4096-token budget on diffs capped at 120K chars; 8192
+#       # here is headroom); gemma4-26b caught 3/5, and this model with thinking
+#       # off caught 0/5. Watch for the empty completions described above on
+#       # bigger prompts. tests/review/checks/test_test_runtime_live.py re-runs
+#       # that measurement when LLMAO_KEY is set.
 #       model: "qwen3.8-27b"
 #       temperature: 0.2
 #       max_tokens: 8192
 #   tasks:                        # optional: re-point a task at another tier
 #     check:concurrency: reasoning
 #     check:correctness: reasoning
-#     check:test-runtime: thinking
 #     # llm_check: reasoning      # every check without its own default
 #     # ci_analysis: long-ctx     # custom tier names work too, define them above
 

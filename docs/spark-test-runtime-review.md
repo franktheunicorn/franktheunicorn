@@ -45,9 +45,18 @@ streaming ones. qwen3.8-27b with thinking on also named the row-order
 dependence in the FlatMapGroupsWithState case. Its one inaccuracy: it put the
 partition bound at 200 rather than 200 × 2.0 = 400, though its suggested 500
 still clears it. It takes 12–88s a call against 0.5–13s.
-`config/examples/operator.yaml` shows a `thinking` tier for it. The twelve
-noise PRs had no finding under any plain configuration. That shows the check
-stays quiet; it doesn't show they have no slow tests.
+`check:test-runtime` routes to the built-in `thinking` tier by default;
+`config/examples/operator.yaml` shows that tier on qwen3.8-27b. Without a
+`thinking` tier the check falls back to `reasoning`, then the review model.
+The twelve noise PRs had no finding under any plain configuration. That shows
+the check stays quiet; it doesn't show they have no slow tests.
+
+`tests/review/checks/test_test_runtime_live.py` re-runs the planted and
+original cases against the model (qwen3.8-27b unless `LLMAO_TEST_MODEL` says
+otherwise). It runs only when `LLMAO_KEY` is set and the gateway accepts it,
+and skips otherwise. Without the key, the same harness runs against a scripted
+stub, so the fixtures and the scoring are still tested. Leave the live test
+out with `-m "not live_llm"`.
 
 ## Status of the sources (as of 2026-12-15)
 

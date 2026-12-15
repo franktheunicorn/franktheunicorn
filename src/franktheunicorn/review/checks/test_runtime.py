@@ -27,8 +27,11 @@ Two choices keep it quiet:
   refutes, so the protocol keeps it. Plain caught 3/5 (missing the two
   10x-size cases) with no false findings, the same on two runs.
   qwen3.8-27b with thinking on caught 5/5 with no false findings at 12-88s a
-  call; with thinking off it caught none. Route ``check:test-runtime`` to a
-  tier on that model (config/examples/operator.yaml).
+  call; with thinking off it caught none. So ``check:test-runtime`` routes
+  to the ``thinking`` tier by default (config/model_routing.py; the tier is
+  in config/examples/operator.yaml), and
+  tests/review/checks/test_test_runtime_live.py re-runs the planted and
+  original cases against it when ``LLMAO_KEY`` is set.
 
 Consolidation drops a finding of this check on a non-test or benchmark file
 (``consolidate.off_topic``): live, gemma4-26b also commented on the source
