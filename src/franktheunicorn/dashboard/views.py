@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from franktheunicorn.config.models import OperatorConfig, ProjectConfig
+    from franktheunicorn.core.models import BranchCIIncident
     from franktheunicorn.security.sheet_sync import SheetImportResult
     from franktheunicorn.security.zip_import import ZipImportResult
 
@@ -1158,10 +1159,16 @@ def _ci_failure_tab_context() -> dict[str, object]:
     except Exception:
         logger.debug("Could not build the CI Failures tab header", exc_info=True)
         return {}
+    try:
+        branch_incidents = _branch_ci_banner()
+    except Exception:
+        logger.debug("Could not read the branch-CI incidents", exc_info=True)
+        branch_incidents = []
     return {
         "auto_projects": state.auto_projects,
         "in_flight": state.in_flight,
         "backend_configured": state.backend_configured,
+        "branch_incidents": branch_incidents,
     }
 
 
@@ -7168,3 +7175,213 @@ def health(request: HttpRequest) -> HttpResponse:
     process that was fine. Readiness (k8s) still uses ``/``.
     """
     return HttpResponse("ok", content_type="text/plain")
+
+
+# --------------------------------------------------------------------------
+# Branch CI (review/branch_ci.py): CI on the projects' own branches
+# --------------------------------------------------------------------------
+
+
+def _branch_ci_banner() -> list[dict[str, object]]:
+    """Open branch-CI incidents for the CI Failures tab's banner, with their blast radius."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_ci import affected_assessments
+
+    rows: list[dict[str, object]] = []
+    for incident in (
+        BranchCIIncident.objects.filter(status="open")
+        .select_related("series", "project")
+        .order_by("-created_at")[:20]
+    ):
+        try:
+            affected = len(affected_assessments(incident))
+        except Exception:
+            logger.debug("Could not count PRs hit by incident #%d", incident.pk, exc_info=True)
+            affected = 0
+        rows.append({"incident": incident, "affected": affected})
+    return rows
+
+
+def branch_ci_list(request: HttpRequest) -> HttpResponse:
+    """Every watched series' latest verdict, and the incidents, open ones first."""
+    from franktheunicorn.core.models import BranchCIIncident, BranchCISeries
+    from franktheunicorn.review.branch_ci import SWEEP_COMMAND
+
+    parsed_project = _parse_project_slug(request.GET.get("project", ""))
+    series_qs = BranchCISeries.objects.select_related("project")
+    incidents_qs = BranchCIIncident.objects.select_related("series", "project")
+    if parsed_project is not None:
+        series_qs = series_qs.filter(
+            project__owner=parsed_project[0], project__repo=parsed_project[1]
+        )
+        incidents_qs = incidents_qs.filter(
+            project__owner=parsed_project[0], project__repo=parsed_project[1]
+        )
+    open_incidents = list(incidents_qs.filter(status="open").order_by("-created_at"))
+    resolved = list(incidents_qs.filter(status="resolved").order_by("-resolved_at")[:50])
+    series = list(series_qs.order_by("project__owner", "project__repo", "branch", "workflow_name"))
+    last_sweep = WorkerCommand.objects.filter(command=SWEEP_COMMAND).order_by("-created_at").first()
+    configs = _project_configs_by_name()
+    enabled = sorted(name for name, pc in configs.items() if pc.enabled and pc.branch_ci.enabled)
+    return render(
+        request,
+        "dashboard/branch_ci_list.html",
+        {
+            "open_incidents": open_incidents,
+            "resolved_incidents": resolved,
+            "series": series,
+            "red_series": sum(1 for s in series if s.is_red),
+            "last_sweep": last_sweep,
+            "enabled_projects": enabled,
+            "active_project": request.GET.get("project", "") if parsed_project else "",
+        },
+    )
+
+
+def branch_ci_detail(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """One breakage: the dig, the suspects, the PRs it hits in the CI Failures queue."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_ci import DIG_COMMAND, affected_assessments, causes_from
+
+    incident = get_object_or_404(
+        BranchCIIncident.objects.select_related("series", "project"), pk=incident_id
+    )
+    suspects = [s for s in incident.suspects if isinstance(s, dict)]
+    by_sha = {str(s.get("sha") or ""): s for s in suspects}
+    causes = []
+    for cause in causes_from(incident.root_causes):
+        causes.append({"cause": cause, "suspect": by_sha.get(cause.culprit)})
+    dig_in_flight = any(
+        (kwargs or {}).get("incident_id") == incident.pk
+        for kwargs in WorkerCommand.objects.filter(
+            command=DIG_COMMAND, status__in=in_flight_statuses()
+        ).values_list("kwargs", flat=True)
+    )
+    return render(
+        request,
+        "dashboard/branch_ci_detail.html",
+        {
+            "incident": incident,
+            "series": incident.series,
+            "causes": causes,
+            "suspects": suspects,
+            "affected": affected_assessments(incident),
+            "alerts": list(incident.alerts.order_by("created_at")),
+            "dig_in_flight": dig_in_flight,
+            "verdict_choices": [c for c in BranchCIIncident.VERDICT_CHOICES if c[0]],
+            **_branch_ci_bisect_context(incident),
+        },
+    )
+
+
+def _bisect_gate(incident: BranchCIIncident) -> str:
+    """Why the incident cannot be bisected from here, or ``""``."""
+    from franktheunicorn.review.branch_ci import _project_config_for
+
+    pc = _project_config_for(incident.project)
+    if not pc.tests.enabled:
+        return (
+            f"Bisecting re-runs the failed part in the test runner's container, so it needs "
+            f"tests.enabled (and an image: container_image, dockerfile or auto_build) in "
+            f"{incident.project.full_name}'s project config."
+        )
+    return ""
+
+
+def _branch_ci_bisect_context(incident: BranchCIIncident) -> dict[str, object]:
+    from franktheunicorn.review.branch_bisect import COMMAND, in_flight, latest_bisect, results_from
+
+    bisect = latest_bisect(incident)
+    results = results_from(bisect.targets) if bisect is not None else []
+    for result in results:
+        result.steps.reverse()  # newest first
+    return {
+        "bisect": bisect,
+        "bisect_results": results,
+        "bisect_in_flight": incident.pk in in_flight([incident.pk]),
+        "bisect_gate": _bisect_gate(incident),
+        "bisect_command": COMMAND,
+    }
+
+
+@require_POST
+def branch_ci_bisect(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """ "Bisect": re-run only the failed part on the range until one commit is to blame."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.security.queue import queue_branch_ci_bisect
+
+    incident = get_object_or_404(
+        BranchCIIncident.objects.select_related("series", "project"), pk=incident_id
+    )
+    gate = _bisect_gate(incident)
+    if gate:
+        messages.error(request, gate)
+    elif queue_branch_ci_bisect(incident.pk):
+        messages.success(
+            request,
+            "Queued the bisect for the worker. Each step is one container run of the failed "
+            "part; this page shows the steps as they finish.",
+        )
+    else:
+        messages.info(request, "A bisect of this incident is already queued or running.")
+    return redirect(reverse("dashboard:branch_ci_detail", args=[incident.pk]))
+
+
+@require_POST
+def branch_ci_check_now(request: HttpRequest) -> HttpResponse:
+    """ "Check now": sweep every enabled project's branches, due or not (worker command)."""
+    from franktheunicorn.security.queue import PRIORITY_INTERACTIVE, queue_branch_ci_sweep
+
+    if queue_branch_ci_sweep(priority=PRIORITY_INTERACTIVE, force=True):
+        messages.success(
+            request,
+            "Queued a branch-CI sweep of every project with branch_ci.enabled. Reload in a "
+            "minute; a new breakage is dug into and alerted from the same sweep.",
+        )
+    else:
+        messages.info(request, "A branch-CI sweep is already queued or running.")
+    return redirect(reverse("dashboard:branch_ci_list"))
+
+
+@require_POST
+def branch_ci_redig(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """ "Dig again": re-read the failed jobs and the suspects, ask the model again."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.security.queue import queue_branch_ci_dig
+
+    incident = get_object_or_404(BranchCIIncident, pk=incident_id)
+    if queue_branch_ci_dig(incident.pk):
+        messages.success(request, "Queued the dig for the worker; reload in a minute.")
+    else:
+        messages.info(request, "A dig of this incident is already queued or running.")
+    return redirect(reverse("dashboard:branch_ci_detail", args=[incident.pk]))
+
+
+@require_POST
+def branch_ci_verdict(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """The operator's call. "Flake" / "real" teach ``CICheckHistory`` about the jobs."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_ci import record_verdict
+
+    incident = get_object_or_404(
+        BranchCIIncident.objects.select_related("series", "project"), pk=incident_id
+    )
+    verdict = request.POST.get("verdict", "")
+    note = request.POST.get("note", "").strip()[:2000]
+    try:
+        record_verdict(incident, verdict, note)
+    except ValueError:
+        messages.error(request, f"Unknown verdict {verdict!r}.")
+    else:
+        label = dict(BranchCIIncident.VERDICT_CHOICES).get(verdict, verdict)
+        messages.success(
+            request,
+            f"Recorded: {label}."
+            + (
+                " Counted against the failed jobs in the flake history, which the CI Failures "
+                "queue reads too."
+                if verdict in ("flake", "real")
+                else ""
+            ),
+        )
+    return redirect(reverse("dashboard:branch_ci_detail", args=[incident.pk]))

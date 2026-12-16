@@ -1,0 +1,88 @@
+{% extends "dashboard/base.html" %}
+{% load markdown_filters %}
+{% block title %}Branch CI — franktheunicorn{% endblock %}
+{% block content %}
+<h2>Branch CI</h2>
+
+<div class="zombie-toolbar cif-toolbar">
+    <p class="muted" style="margin: 0 0 0.4rem; font-size: 0.85rem;">CI on the projects' own branches &mdash; the default branch and the active release lines, push builds and the nightlies. A series (one workflow, one branch, one event) that was green and is now red opens an incident. frank reads the failed jobs, lines up the commits that landed since the last green run, and names the likeliest culprit. Then it alerts you, by email when alert mode is on. Open PRs red on the same jobs are diagnosed "already failing on the base branch" in the <a href="{% url 'dashboard:index' %}?queue=ci-failures">CI Failures</a> tab instead of being blamed on their authors. Nothing is ever posted from here.</p>
+    <form method="post" action="{% url 'dashboard:branch_ci_check_now' %}" style="display: inline;">
+        {% csrf_token %}
+        <button type="submit" class="action-btn" title="Sweep every project with branch_ci.enabled now, due or not (worker command)">Check now</button>
+    </form>
+    {% if last_sweep %}
+        {% if last_sweep.status == "pending" or last_sweep.status == "running" %}<span class="queued-note" style="font-size: 0.85rem;">A sweep is {{ last_sweep.status }} &mdash; reload in a minute.</span>
+        {% elif last_sweep.status == "failed" %}<span class="error-note" style="font-size: 0.85rem;">Last sweep failed: {{ last_sweep.error|truncatechars:160 }}</span>
+        {% elif last_sweep.finished_at %}<span class="fainter" style="font-size: 0.8rem;">last sweep {{ last_sweep.finished_at|timesince }} ago</span>{% endif %}
+    {% endif %}
+    <p class="muted" style="font-size: 0.8rem; margin: 0.4rem 0 0;">
+    {% if enabled_projects %}Watched: {{ enabled_projects|join:", " }} (every <code>branch_ci.interval_minutes</code>).
+    {% else %}No project has <code>branch_ci.enabled</code>.{% endif %}
+    </p>
+</div>
+
+<h3>Open incidents ({{ open_incidents|length }})</h3>
+{% if open_incidents %}
+<div style="overflow-x: auto;">
+<table>
+    <thead><tr><th>Branch</th><th>Workflow</th><th>Red since</th><th>What broke</th><th>Dig</th></tr></thead>
+    <tbody>
+    {% for incident in open_incidents %}
+        <tr>
+            <td><a href="{% url 'dashboard:branch_ci_detail' incident.pk %}"><code>{{ incident.series.tested_branch }}</code></a><div class="fainter" style="font-size: 0.75rem;">{{ incident.project.full_name }}</div></td>
+            <td style="font-size: 0.85rem;">{{ incident.series.workflow_name|default:incident.series.workflow_path }} <span class="cif-chip">{{ incident.series.event }}</span></td>
+            <td style="font-size: 0.8rem; white-space: nowrap;"><code>{{ incident.first_bad_sha|slice:":10" }}</code>{% if incident.first_bad_at %}<div class="fainter">{{ incident.first_bad_at|timesince }} ago, {{ incident.red_runs }} red run{{ incident.red_runs|pluralize }}</div>{% endif %}</td>
+            <td style="font-size: 0.85rem;">{{ incident.summary|default:"—"|truncatechars:200 }}{% if incident.cause %} <span class="cif-chip">{{ incident.cause }}</span>{% endif %}</td>
+            <td style="font-size: 0.8rem;">{{ incident.get_dig_status_display }}{% if incident.alerted %} &middot; alerted{% endif %}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">Nothing is red.</p>
+{% endif %}
+
+<h3>Series ({{ series|length }}, {{ red_series }} red)</h3>
+{% if series %}
+<div style="overflow-x: auto;">
+<table>
+    <thead><tr><th>Project</th><th>Branch</th><th>Workflow</th><th>Latest</th><th>Last green</th><th>Checked</th></tr></thead>
+    <tbody>
+    {% for s in series %}
+        <tr>
+            <td style="font-size: 0.8rem;">{{ s.project.full_name }}</td>
+            <td><code>{{ s.branch }}</code>{% if s.target_branch and s.target_branch != s.branch %} <span class="fainter" style="font-size: 0.75rem;">builds <code>{{ s.target_branch }}</code></span>{% endif %}</td>
+            <td style="font-size: 0.85rem;">{{ s.workflow_name|default:s.workflow_path }} <span class="cif-chip">{{ s.event }}</span></td>
+            <td style="font-size: 0.8rem;">{% if s.last_run_url %}<a href="{{ s.last_run_url }}" target="_blank" rel="noopener noreferrer">{% endif %}<span class="{% if s.is_red %}error-note{% else %}fainter{% endif %}">{{ s.last_conclusion|default:"no verdict yet" }}</span>{% if s.last_run_url %}</a>{% endif %}{% if s.last_head_sha %} <code>{{ s.last_head_sha|slice:":7" }}</code>{% endif %}</td>
+            <td style="font-size: 0.8rem;">{% if s.last_green_sha %}<code>{{ s.last_green_sha|slice:":7" }}</code>{% if s.last_green_at %} <span class="fainter">{{ s.last_green_at|timesince }} ago</span>{% endif %}{% else %}—{% endif %}</td>
+            <td style="font-size: 0.8rem;" class="fainter">{% if s.checked_at %}{{ s.checked_at|timesince }} ago{% endif %}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No series yet: the first sweep has not run, or no completed push/schedule runs were found on the watched branches.</p>
+{% endif %}
+
+{% if resolved_incidents %}
+<h3>Back to green (latest {{ resolved_incidents|length }})</h3>
+<div style="overflow-x: auto;">
+<table>
+    <thead><tr><th>Branch</th><th>Workflow</th><th>Red</th><th>What broke</th><th>Your call</th></tr></thead>
+    <tbody>
+    {% for incident in resolved_incidents %}
+        <tr>
+            <td><a href="{% url 'dashboard:branch_ci_detail' incident.pk %}"><code>{{ incident.series.tested_branch }}</code></a><div class="fainter" style="font-size: 0.75rem;">{{ incident.project.full_name }}</div></td>
+            <td style="font-size: 0.85rem;">{{ incident.series.workflow_name|default:incident.series.workflow_path }}</td>
+            <td style="font-size: 0.8rem; white-space: nowrap;"><code>{{ incident.first_bad_sha|slice:":7" }}</code> &rarr; <code>{{ incident.resolved_sha|slice:":7" }}</code>{% if incident.resolved_at %}<div class="fainter">green {{ incident.resolved_at|timesince }} ago</div>{% endif %}</td>
+            <td style="font-size: 0.85rem;">{{ incident.summary|default:"—"|truncatechars:160 }}</td>
+            <td style="font-size: 0.8rem;">{{ incident.get_operator_verdict_display }}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

@@ -23,6 +23,7 @@
         <h1><img src="{% static 'dashboard/img/rubber-duck.svg' %}" alt="" width="28" height="22" style="vertical-align: middle; margin-right: 0.3rem;"><a href="/">franktheunicorn</a></h1>
         <nav>
             <a href="{% url 'dashboard:index' %}" {% if request.resolver_match.url_name == 'index' %}class="active"{% endif %}>Inbox</a>
+            <a href="{% url 'dashboard:branch_ci_list' %}" {% if request.resolver_match.url_name|slice:":9" == 'branch_ci' %}class="active"{% endif %}>Branch CI</a>
             <a href="{% url 'dashboard:anti_patterns' %}" {% if request.resolver_match.url_name == 'anti_patterns' %}class="active"{% endif %}>Anti-Patterns</a>
             <a href="{% url 'dashboard:security_list' %}" {% if request.resolver_match.url_name|slice:":8" == 'security' %}class="active"{% endif %}>Security</a>
             <a href="{% url 'dashboard:bug_review_list' %}" {% if request.resolver_match.url_name|slice:":9" == 'bug_review' %}class="active"{% endif %}>Bugs</a>

@@ -55,6 +55,14 @@ urlpatterns = [
     ),
     path("pr/<int:pr_id>/ci-failure/post/", views.ci_failure_post, name="ci_failure_post"),
     path("pr/<int:pr_id>/ci-failure/dismiss/", views.ci_failure_dismiss, name="ci_failure_dismiss"),
+    # Branch CI (review/branch_ci.py): CI on the projects' own branches. The
+    # sweep and the dig are worker commands; the verdict is a database write.
+    path("branch-ci/", views.branch_ci_list, name="branch_ci_list"),
+    path("branch-ci/check/", views.branch_ci_check_now, name="branch_ci_check_now"),
+    path("branch-ci/<int:incident_id>/", views.branch_ci_detail, name="branch_ci_detail"),
+    path("branch-ci/<int:incident_id>/dig/", views.branch_ci_redig, name="branch_ci_redig"),
+    path("branch-ci/<int:incident_id>/bisect/", views.branch_ci_bisect, name="branch_ci_bisect"),
+    path("branch-ci/<int:incident_id>/verdict/", views.branch_ci_verdict, name="branch_ci_verdict"),
     # Fork Setup queue (review/fork_setup.py): PRs whose CI never ran. The scan
     # and the per-PR check queue worker commands; post and approve are forge
     # writes behind a live re-read.

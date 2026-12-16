@@ -381,6 +381,7 @@ def run_worker(argv: Sequence[str] | None = None) -> None:
             elapsed = 0.0
             while elapsed < poll_interval:
                 window_start = time.monotonic()
+                _schedule_branch_ci(project_configs)
                 _drain_worker_commands(
                     operator_config,
                     # Interactive-only: the bulk pool (separate threads) handles
@@ -2760,12 +2761,17 @@ def _run_cycle_in(
             reviewed_pks=reviewed_pks,
             pool=pool,
         )
+        _schedule_branch_ci(project_configs)
         _drain_worker_commands(operator_config, min_priority=PRIORITY_INTERACTIVE)
 
     pool.work = review
     pool.start()
     if not pool.inline:
         logger.info("Reviewing with %d concurrent runner(s) this cycle", pool.size)
+
+    # Branch CI rides on a bulk thread; queue it first so a broken master is
+    # read while the poll works through the listings.
+    _schedule_branch_ci(project_configs)
 
     # The operator's PRs first: the runners start on them while the main thread
     # works through the project listings, and a PR refreshed here is "unchanged"
@@ -2867,6 +2873,7 @@ def _run_cycle_in(
         # takes the same turn when due — polling Spark alone can take a while.
         _drain_worker_commands(operator_config, min_priority=PRIORITY_INTERACTIVE)
         operator_scan()
+        _schedule_branch_ci(project_configs)
 
     # Every project is polled; now wait for the runners, taking the mid-cycle
     # sync's and the button presses' turns while they work.
@@ -3477,6 +3484,48 @@ def _run_fork_setup_pass(project_configs: Sequence[object]) -> None:
         queue_fork_setup_scan()
     except Exception:
         logger.exception("Could not queue the fork setup sweep")
+
+
+#: How often the main thread asks whether a project's branch CI is due. The
+#: per-project cadence is ``branch_ci.interval_minutes``; this is only how
+#: often that question is asked (one indexed query per enabled project).
+_BRANCH_CI_CHECK_SECONDS = 60.0
+_last_branch_ci_check = float("-inf")
+
+
+def _schedule_branch_ci(project_configs: Sequence[object]) -> None:
+    """Queue the branch-CI sweep when a project with ``branch_ci.enabled`` is due.
+
+    Called from the main thread's turns — the start of a cycle, between
+    projects, the mid-cycle tick, the sleep between cycles — rather than once
+    per cycle, because a cycle on Spark runs for hours and a broken master
+    should be in the operator's inbox within ``interval_minutes``. The sweep
+    itself is a bulk command, so the poll never waits on it. Never raises.
+    """
+    global _last_branch_ci_check
+    now = time.monotonic()
+    if now - _last_branch_ci_check < _BRANCH_CI_CHECK_SECONDS:
+        return
+    _last_branch_ci_check = now
+    try:
+        from franktheunicorn.config.models import ProjectConfig
+        from franktheunicorn.core.models import Project
+        from franktheunicorn.review.branch_ci import is_due
+        from franktheunicorn.security.queue import queue_branch_ci_sweep
+
+        due: list[str] = []
+        for pc in project_configs:
+            if not (isinstance(pc, ProjectConfig) and pc.enabled and pc.branch_ci.enabled):
+                continue
+            project = Project.objects.filter(owner=pc.owner, repo=pc.repo).first()
+            if project is None or is_due(project, pc.branch_ci):
+                due.append(pc.full_name)
+        if not due:
+            return
+        if queue_branch_ci_sweep():
+            logger.info("Branch CI due for %s; sweep queued", ", ".join(due))
+    except Exception:
+        logger.exception("Could not schedule the branch-CI sweep")
 
 
 def _run_shepherding_pass(

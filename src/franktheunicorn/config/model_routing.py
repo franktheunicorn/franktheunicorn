@@ -70,6 +70,8 @@ TASK_DEFAULT_TIERS: dict[str, str] = {
     "security_guidance": TIER_REASONING,
     "security_learning": TIER_REASONING,
     "zombie_assessment": TIER_REASONING,
+    # "Which commit broke master": the maintainer reverts or pings on it.
+    "branch_ci": TIER_REASONING,
     # Working out before answering. test-runtime has to multiply out what a test
     # costs (rows x partitions x batches, a wait x its retries) rather than spot
     # a pattern. Measured on llm.apache.org, 2026-12-15: qwen3.8-27b caught 5/5

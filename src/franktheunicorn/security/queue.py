@@ -477,6 +477,68 @@ def queue_fork_setup_scan(*, priority: int = PRIORITY_BULK, every_project: bool 
     return True
 
 
+def queue_branch_ci_sweep(*, priority: int = PRIORITY_BULK, force: bool = False) -> bool:
+    """Queue the branch-CI sweep (review/branch_ci.py) unless one in flight covers it.
+
+    Targetless and bulk: forge reads plus a model call per new incident, on a
+    bulk-pool thread so the poll cycle never waits on it. *force* is the
+    dashboard's "Check now" — every enabled project, due or not — and an
+    in-flight automatic sweep (only the due ones) does not cover that press.
+    """
+    command = "scan_branch_ci"
+    in_flight = WorkerCommand.objects.filter(command=command, status__in=_IN_FLIGHT_STATUSES)
+    for kwargs in in_flight.values_list("kwargs", flat=True):
+        if not force or (kwargs or {}).get("force"):
+            logger.info("%s already in flight", command)
+            return False
+    WorkerCommand.objects.create(
+        command=command, priority=priority, kwargs={"force": True} if force else {}
+    )
+    logger.info("Queued %s (priority %d, force: %s)", command, priority, force)
+    return True
+
+
+def queue_branch_ci_dig(incident_id: int, *, priority: int = PRIORITY_INTERACTIVE) -> bool:
+    """Queue "dig into this branch-CI incident again" unless one is in flight for it."""
+    command = "dig_branch_ci"
+    in_flight = WorkerCommand.objects.filter(command=command, status__in=_IN_FLIGHT_STATUSES)
+    for kwargs in in_flight.values_list("kwargs", flat=True):
+        if (kwargs or {}).get("incident_id") == incident_id:
+            logger.info("%s already in flight for incident #%d", command, incident_id)
+            return False
+    WorkerCommand.objects.create(
+        command=command, priority=priority, kwargs={"incident_id": incident_id}
+    )
+    logger.info("Queued %s for incident #%d (priority %d)", command, incident_id, priority)
+    return True
+
+
+def queue_branch_ci_bisect(
+    incident_id: int, *, priority: int = PRIORITY_INTERACTIVE, trigger: str = "operator"
+) -> bool:
+    """Queue a bisect of one branch-CI incident (review/branch_bisect.py) unless one is in flight.
+
+    The automatic one, after the dig, is bulk; the incident page's button is
+    interactive. Either way it is hours of container runs on a bulk thread's
+    budget, so a second press while one is pending or running is refused.
+    """
+    command = "bisect_branch_ci"
+    in_flight = WorkerCommand.objects.filter(command=command, status__in=_IN_FLIGHT_STATUSES)
+    for kwargs in in_flight.values_list("kwargs", flat=True):
+        if (kwargs or {}).get("incident_id") == incident_id:
+            logger.info("%s already in flight for incident #%d", command, incident_id)
+            return False
+    WorkerCommand.objects.create(
+        command=command,
+        priority=priority,
+        kwargs={"incident_id": incident_id, "trigger": trigger},
+    )
+    logger.info(
+        "Queued %s for incident #%d (priority %d, %s)", command, incident_id, priority, trigger
+    )
+    return True
+
+
 def cancel_pending_for_reports(report_ids: list[int]) -> int:
     """Drop pending worker jobs for *report_ids* before the reports themselves go.
 

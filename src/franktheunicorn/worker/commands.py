@@ -39,6 +39,14 @@ Commands supported:
   fork (an ``action_required`` check) or that wait for a maintainer to approve
   their workflow runs, and diagnose them by reading the fork. Forge reads only.
 - ``diagnose_fork_setup``: the per-PR re-check of that diagnosis.
+- ``scan_branch_ci``: read the completed workflow runs on every project's own
+  branches (master, the release lines), open and close incidents, dig into the
+  new ones, and send their alerts. Forge reads plus one model call per new
+  incident.
+- ``dig_branch_ci``: dig into one incident again (``kwargs["incident_id"]``).
+- ``bisect_branch_ci``: bisect one incident on the failed part in the test
+  runner's container (``kwargs["incident_id"]``, ``kwargs["trigger"]``),
+  review/branch_bisect.py. Bulk after a dig, interactive from the button.
 """
 
 from __future__ import annotations
@@ -132,6 +140,8 @@ _COMMAND_COST_TIER: dict[str, int] = {
     "classify_pr_ci": 1,
     "assess_zombie_pr": 1,
     "scan_zombie_prs": 1,
+    "scan_branch_ci": 1,
+    "dig_branch_ci": 1,
     "poll_security_rechecks": 1,
     "match_cves_to_reports": 1,
     # Tier 2 — coding agent, real money.
@@ -145,6 +155,8 @@ _COMMAND_COST_TIER: dict[str, int] = {
     "scan_security_variants": 2,
     "run_agents": 2,
     "run_dual_tests": 2,
+    # A bisect is hours of container runs, not money, but it holds a thread.
+    "bisect_branch_ci": 2,
 }
 _DEFAULT_COMMAND_TIER = 2
 
@@ -429,6 +441,9 @@ def _dispatch(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
         "classify_pr_ci": _classify_pr_ci,
         "diagnose_fork_setup": _diagnose_fork_setup,
         "scan_fork_setup": _scan_fork_setup,
+        "scan_branch_ci": _scan_branch_ci,
+        "dig_branch_ci": _dig_branch_ci,
+        "bisect_branch_ci": _bisect_branch_ci,
         "match_cves_to_reports": _match_cves_to_reports,
         "scan_introduced_cves": _scan_introduced_cves,
         "scan_security_variants": _scan_security_variants,
@@ -1136,6 +1151,68 @@ def _scan_fork_setup(cmd: WorkerCommand, operator_config: OperatorConfig) -> Non
         logger.info(cmd.log)
         return
     cmd.log = "\n".join(r.summary() for r in results)
+
+
+def _scan_branch_ci(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
+    """The branch-CI sweep: due projects, or every one with ``kwargs["force"]``."""
+    from django.conf import settings
+
+    from franktheunicorn.alerts.service import run_branch_ci_alerts
+    from franktheunicorn.config.loader import load_project_configs
+    from franktheunicorn.review.branch_ci import sweep
+
+    force = bool((cmd.kwargs or {}).get("force"))
+    configs = load_project_configs(getattr(settings, "FRANK_PROJECTS_DIR", ""))
+    results = sweep(configs, operator_config, force=force)
+    emailed = run_branch_ci_alerts(configs, operator_config)
+    if not results:
+        cmd.log = "branch CI: no project due" + (
+            "" if force else " (or none has branch_ci.enabled)"
+        )
+        logger.info(cmd.log)
+        return
+    lines = [r.summary() for r in results]
+    if emailed:
+        lines.append(f"emailed {emailed} alert(s)")
+    cmd.log = "\n".join(lines)
+
+
+def _dig_branch_ci(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
+    """Dig into one branch-CI incident again (the incident page's button)."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_ci import redig
+
+    incident_id = (cmd.kwargs or {}).get("incident_id")
+    if not isinstance(incident_id, int):
+        msg = "dig_branch_ci requires kwargs.incident_id"
+        raise ValueError(msg)
+    incident = BranchCIIncident.objects.select_related("series", "project").get(pk=incident_id)
+    cmd.log = redig(incident, operator_config)
+
+
+def _bisect_branch_ci(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
+    """Bisect one branch-CI incident on the failed part, then raise its alert."""
+    from django.conf import settings
+
+    from franktheunicorn.alerts.service import run_branch_ci_alerts
+    from franktheunicorn.config.loader import load_project_configs
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_bisect import bisect_incident
+
+    kwargs = cmd.kwargs or {}
+    incident_id = kwargs.get("incident_id")
+    if not isinstance(incident_id, int):
+        msg = "bisect_branch_ci requires kwargs.incident_id"
+        raise ValueError(msg)
+    incident = BranchCIIncident.objects.select_related("series", "project").get(pk=incident_id)
+    repo_path = _ensure_fresh_repo(incident.project.owner, incident.project.repo)
+    trigger = "auto" if kwargs.get("trigger") == "auto" else "operator"
+    cmd.log = bisect_incident(incident, operator_config, repo_path=repo_path, trigger=trigger)
+    emailed = run_branch_ci_alerts(
+        load_project_configs(getattr(settings, "FRANK_PROJECTS_DIR", "")), operator_config
+    )
+    if emailed:
+        cmd.log += f"\nemailed {emailed} alert(s)"
 
 
 def _match_cves_to_reports(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:

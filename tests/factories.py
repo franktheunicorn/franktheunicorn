@@ -18,6 +18,9 @@ from franktheunicorn.core.models import (
     AgentFeedback,
     Alert,
     AntiPattern,
+    BranchCIBisect,
+    BranchCIIncident,
+    BranchCISeries,
     CICheckHistory,
     CIFailureAssessment,
     CostRecord,
@@ -532,6 +535,69 @@ class ForkSetupAssessmentFactory(factory.django.DjangoModelFactory):  # type: ig
     covers_ci_failure = True
     comment_body = "Hi @newbie, please enable GitHub Actions on your fork."
     disposition = "pending"
+
+
+class BranchCISeriesFactory(factory.django.DjangoModelFactory):  # type: ignore[misc]
+    """Factory for BranchCISeries: master's push build, last seen green."""
+
+    class Meta:
+        model = BranchCISeries
+
+    project = factory.SubFactory(ProjectFactory)
+    branch = "master"
+    target_branch = "master"
+    workflow_id = factory.Sequence(lambda n: 1000 + n)
+    workflow_name = "Build"
+    workflow_path = ".github/workflows/build_main.yml"
+    event = "push"
+
+
+class BranchCIIncidentFactory(factory.django.DjangoModelFactory):  # type: ignore[misc]
+    """Factory for BranchCIIncident: an open, undug breakage of its series.
+
+    Green at ``good1``, red from ``bad1``; ``project`` follows the series.
+    """
+
+    class Meta:
+        model = BranchCIIncident
+
+    series = factory.SubFactory(BranchCISeriesFactory)
+    project = factory.LazyAttribute(lambda o: o.series.project)
+    status = "open"
+    first_bad_run_id = factory.Sequence(lambda n: 50_000 + n)
+    first_bad_run_url = factory.LazyAttribute(
+        lambda o: f"https://github.com/{o.project.full_name}/actions/runs/{o.first_bad_run_id}"
+    )
+    first_bad_sha = "bad1"
+    latest_bad_run_id = factory.LazyAttribute(lambda o: o.first_bad_run_id)
+    latest_bad_run_url = factory.LazyAttribute(lambda o: o.first_bad_run_url)
+    latest_bad_sha = "bad1"
+    red_runs = 1
+    last_good_run_id = factory.Sequence(lambda n: 40_000 + n)
+    last_good_sha = "good1"
+    failing_jobs = factory.LazyFunction(list)
+    failed_tests = factory.LazyFunction(list)
+    suspects = factory.LazyFunction(list)
+    root_causes = factory.LazyFunction(list)
+    dig_status = "pending"
+
+
+class BranchCIBisectFactory(factory.django.DjangoModelFactory):  # type: ignore[misc]
+    """Factory for BranchCIBisect: a finished bisect of its incident, no answer yet."""
+
+    class Meta:
+        model = BranchCIBisect
+
+    incident = factory.SubFactory(BranchCIIncidentFactory)
+    status = "done"
+    verdict = ""
+    trigger = "auto"
+    good_sha = "good1"
+    bad_sha = "bad1"
+    range_size = 1
+    targets = factory.LazyFunction(list)
+    runs_used = 0
+    max_runs = 10
 
 
 class ZombieScanStateFactory(factory.django.DjangoModelFactory):  # type: ignore[misc]
