@@ -639,7 +639,16 @@ class TestCursorReviewer:
     def test_the_prompt_is_the_trailing_argument(self) -> None:
         argv = list(self._cursor().cli_argv) + self._cursor().build_invocation("REVIEW")
 
-        assert argv == ["cursor-agent", "--trust", "--mode", "ask", "-p", "REVIEW"]
+        assert argv == [
+            "cursor-agent",
+            "--trust",
+            "--mode",
+            "ask",
+            "--output-format",
+            "stream-json",
+            "-p",
+            "REVIEW",
+        ]
 
     def test_it_passes_trust_because_otherwise_it_refuses_to_run(self) -> None:
         """Not a nicety. Every checkout frank drives an agent in is one frank

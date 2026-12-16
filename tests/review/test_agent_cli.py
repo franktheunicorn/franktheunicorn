@@ -940,6 +940,7 @@ class TestTwoModelsOneCommand:
         assert resolved["cursor-glm"].trust_args == ["--trust"]
         assert resolved["cursor-glm"].readonly_args == ["--mode", "ask"]
         assert resolved["cursor-k3"].readonly_args == ["--mode", "ask"]
+        assert resolved["cursor-k3"].output_args == ["--output-format", "stream-json"]
 
     def test_explicit_empty_extra_args_are_not_replaced(self) -> None:
         oc = OperatorConfig(
@@ -1111,6 +1112,9 @@ class TestUntrustedFramingInAgentPrompts:
         assert "[data, not a marker]" in prompt
 
 
+_STREAM = ["--output-format", "stream-json"]
+
+
 class TestReadOnlyFlags:
     """A reviewer reads someone else's PR; it gets no tool that writes, executes,
     fetches or reaches the operator's MCP servers. The flags live in their own
@@ -1154,7 +1158,7 @@ class TestReadOnlyFlags:
         shell access. Its argv is unchanged."""
         cursor = self._by_name(OperatorConfig())["cursor-agent"]
         assert cursor.readonly_args == ["--mode", "ask"]
-        assert cursor.build_invocation("R") == ["--trust", "--mode", "ask", "-p", "R"]
+        assert cursor.build_invocation("R") == ["--trust", "--mode", "ask", *_STREAM, "-p", "R"]
 
         oc = OperatorConfig(
             agent_cli_reviewers=[
@@ -1162,6 +1166,7 @@ class TestReadOnlyFlags:
             ]
         )
         argv = self._by_name(oc)["cursor-agent"].build_invocation("R")
+        # The operator's format replaces the seeded one; text passes through.
         assert argv == ["--trust", "--mode", "ask", "--output-format", "text", "-p", "R"]
 
     def test_a_config_that_restates_the_flags_passes_them_once(self) -> None:
@@ -1173,7 +1178,7 @@ class TestReadOnlyFlags:
             ]
         )
         argv = self._by_name(oc)["cursor-agent"].build_invocation("R")
-        assert argv == ["--trust", "--mode", "ask", "-p", "R"]
+        assert argv == ["--trust", *_STREAM, "--mode", "ask", "-p", "R"]
 
     def test_overriding_extra_args_keeps_the_read_only_flags(self) -> None:
         oc = OperatorConfig(

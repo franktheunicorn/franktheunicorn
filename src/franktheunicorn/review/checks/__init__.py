@@ -143,6 +143,7 @@ def _get_registry() -> dict[str, type[BaseCheck]]:
     from franktheunicorn.review.checks.security_disclosure import SecurityDisclosureCheck
     from franktheunicorn.review.checks.simplification import SimplificationCheck
     from franktheunicorn.review.checks.test_pinning import TestPinningCheck
+    from franktheunicorn.review.checks.test_runtime import TestRuntimeCheck
     from franktheunicorn.review.checks.type_semantics import TypeSemanticsCheck
 
     return {
@@ -175,6 +176,7 @@ def _get_registry() -> dict[str, type[BaseCheck]]:
         "security-disclosure": SecurityDisclosureCheck,
         "simplification": SimplificationCheck,
         "test-pinning": TestPinningCheck,
+        "test-runtime": TestRuntimeCheck,
     }
 
 

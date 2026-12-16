@@ -23,7 +23,9 @@ from franktheunicorn.review.tool_executor import (
     LocalExecutor,
     RemoteSSHExecutor,
     _git_verbosity_flag,
+    final_agent_text,
     make_executor,
+    run_agent,
 )
 
 # ---------------------------------------------------------------------------
@@ -103,12 +105,28 @@ class TestLocalExecutorRun:
         assert result is not None
         assert result.stdout == "done\n"
         assert time.monotonic() - started < 10
+        # The group's SIGKILL is sent before run() returns, but it lands when
+        # the helper next leaves the kernel: under a loaded suite it can still
+        # read R (waiting for a CPU) or D (paging in its own exec) for a moment.
+        # Measured: 78 of 300 single reads under load saw R or D; none lasted a
+        # 5s wait. So wait for it — gone, or killed but not yet reaped (Z), is
+        # the pass, and a helper the kill missed sleeps 30s and fails.
         status = Path(f"/proc/{pidfile.read_text().strip()}/status")
-        if status.exists():  # killed but not yet reaped is fine; running is not
-            state = next(
-                line for line in status.read_text().splitlines() if line.startswith("State:")
-            )
-            assert "Z" in state
+        state = _proc_state(status)
+        deadline = time.monotonic() + 5
+        while state not in ("", "Z") and time.monotonic() < deadline:
+            time.sleep(0.05)
+            state = _proc_state(status)
+        assert state in ("", "Z"), f"the helper outlived the run: State {state}"
+
+
+def _proc_state(status: Path) -> str:
+    """The one-letter state in a /proc/<pid>/status file, or "" once it is gone."""
+    try:
+        lines = status.read_text().splitlines()
+    except (FileNotFoundError, ProcessLookupError):
+        return ""
+    return next((line.split()[1] for line in lines if line.startswith("State:")), "")
 
 
 class TestAuthFailure:
@@ -2509,3 +2527,79 @@ class TestLocalChildrenAtShutdown:
             _run_local(guard_agent_argv(["sleep", "60"]), str(repo), 120, None)
 
         assert _snapshot(repo) == before
+
+
+# ---------------------------------------------------------------------------
+# final_agent_text — cursor-agent stream-json
+# ---------------------------------------------------------------------------
+
+
+def _stream(*events: dict[str, Any]) -> str:
+    return "\n".join(json.dumps(e) for e in events) + "\n"
+
+
+def _said(text: str) -> dict[str, Any]:
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}
+
+
+#: The shape of a real ``cursor-agent --output-format stream-json`` run (2026-12-03):
+#: narration, a file read, then the answer. Text output printed "STARTDONE.".
+_TRANSCRIPT = _stream(
+    {"type": "system", "subtype": "init", "model": "Auto"},
+    {"type": "user", "message": {"content": [{"type": "text", "text": "the prompt"}]}},
+    _said("> Auto routed to Claude Sonnet 5.5\n\nSTART"),
+    {"type": "tool_call", "subtype": "started", "call_id": "1"},
+    {"type": "tool_call", "subtype": "completed", "call_id": "1"},
+    _said("DONE."),
+    {"type": "result", "subtype": "success", "result": "STARTDONE."},
+)
+
+
+class TestFinalAgentText:
+    def test_each_message_is_its_own_paragraph(self) -> None:
+        """Text output printed "STARTDONE."; the routing banner is not the answer."""
+        assert final_agent_text(_TRANSCRIPT) == "START\n\nDONE."
+
+    def test_findings_before_a_last_tool_call_survive(self) -> None:
+        block = "m.py:4 - [Critical] correctness: Loop skips the first element\n\nbody"
+        out = _stream(
+            {"type": "system", "subtype": "init"},
+            _said(f"> Auto routed to X\n\n{block}"),
+            {"type": "tool_call", "subtype": "completed"},
+            _said("Review completed"),
+        )
+        assert final_agent_text(out) == f"{block}\n\nReview completed"
+
+    def test_a_line_that_is_not_an_event_is_skipped(self) -> None:
+        assert final_agent_text(_TRANSCRIPT + '{"type": "assist') == "START\n\nDONE."
+
+    def test_a_failed_run_says_so(self) -> None:
+        out = _stream(
+            {"type": "system", "subtype": "init"},
+            _said("partial"),
+            {"type": "result", "subtype": "error", "is_error": True, "result": "usage limit"},
+        )
+        assert final_agent_text(out) == "partial\n\nusage limit"
+
+    @pytest.mark.parametrize(
+        "stdout",
+        [
+            "Review completed\n",
+            "",
+            "> Auto routed to X\n\nnot a stream",
+            '{"type": "finding", "file": "a.py"}\n',  # a text-mode answer that is JSON
+        ],
+    )
+    def test_anything_else_passes_through(self, stdout: str) -> None:
+        assert final_agent_text(stdout) == stdout
+
+    def test_run_agent_guards_and_cuts(self) -> None:
+        class _Recorder:
+            def run(self, cmd: list[str], cwd: str, timeout: int = 0, stdin: str | None = None):
+                self.cmd = cmd
+                return ExecResult(0, _TRANSCRIPT, "")
+
+        executor = _Recorder()
+        result = run_agent(executor, ["cursor-agent", "-p", "x"], cwd=".", timeout=5)  # type: ignore[arg-type]
+        assert result is not None and result.stdout == "START\n\nDONE."
+        assert executor.cmd[:2] == ["sh", "-c"] and executor.cmd[-3:] == ["cursor-agent", "-p", "x"]

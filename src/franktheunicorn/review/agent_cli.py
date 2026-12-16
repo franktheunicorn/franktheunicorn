@@ -501,15 +501,15 @@ def run_agent_cli_review(
     )
     from franktheunicorn.review.tool_executor import (
         agent_stderr,
-        guard_agent_argv,
         guard_notes,
         guard_refusal,
+        run_agent,
     )
 
     started = time.monotonic()
     # The checkout is the PR author's; its agent config is moved out for the
     # run (see tool_executor.AGENT_CONFIG_ENTRIES).
-    result = executor.run(guard_agent_argv(cmd), cwd=cwd, timeout=timeout)
+    result = run_agent(executor, cmd, cwd=cwd, timeout=timeout)
     elapsed = time.monotonic() - started
     if result is not None and (refused := guard_refusal(result.returncode, result.stderr)):
         # Not "the CLI exited 97": the agent never started, and the reason is

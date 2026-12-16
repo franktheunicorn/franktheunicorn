@@ -985,14 +985,14 @@ def _verify_one_branch(
     argv = [*reviewer.cli_argv, *_invocation(reviewer, verifier, prompt)]
     from franktheunicorn.review.tool_executor import (
         agent_stderr,
-        guard_agent_argv,
         guard_notes,
         guard_refusal,
+        run_agent,
     )
 
     # The release branches are the project's own, but anything merged there,
     # including a hooks file, is someone's; the agent runs without them.
-    result = executor.run(guard_agent_argv(argv), cwd=cwd, timeout=verifier.timeout_seconds)
+    result = run_agent(executor, argv, cwd=cwd, timeout=verifier.timeout_seconds)
     duration = time.monotonic() - started
     for note in guard_notes(result.stderr if result is not None else ""):
         logger.warning("Verifying report #%s on %s: %s", report.pk, branch, note)

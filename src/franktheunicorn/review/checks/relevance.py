@@ -205,6 +205,8 @@ CHECK_REQUIRED_CATEGORIES: dict[str, frozenset[str]] = {
     "backport": frozenset({"code"}),
     # Version pins and config docs live in build files as much as in source.
     "test-pinning": frozenset({"code", "config"}),
+    # Test files are code; the check's own gate then needs a test file.
+    "test-runtime": frozenset({"code"}),
     "config-docs": frozenset({"code", "config"}),
     # Doc accuracy is the check docs-only PRs keep: prose is its subject,
     # and doc comments ride along in code files.
