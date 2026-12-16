@@ -10,10 +10,11 @@ case it does exactly what it did before routing existed. That is the whole
 compatibility story: an operator.yaml with no ``model_routing`` block routes
 nothing.
 
-Fallback when the routed tier is missing: ``fast`` / ``reasoning`` / custom
-tiers fall to ``standard``, and ``standard`` falls to the call site's own
-default (``llm_backends[0]`` almost everywhere). So configuring only
-``reasoning`` moves the hard tasks and leaves everything else alone.
+Fallback when the routed tier is missing: ``thinking`` tries ``reasoning``
+first; ``fast`` / ``reasoning`` / custom tiers fall to ``standard``, and
+``standard`` falls to the call site's own default (``llm_backends[0]`` almost
+everywhere). So configuring only ``reasoning`` moves the hard tasks and leaves
+everything else alone.
 
 A tier the worker's boot preflight disabled (:func:`mark_tier_disabled`) is
 treated as unconfigured, so a dead reasoning model costs a fallback to the
@@ -31,6 +32,7 @@ from franktheunicorn.config.models import (
     TIER_FAST,
     TIER_REASONING,
     TIER_STANDARD,
+    TIER_THINKING,
     ModelRoutingConfig,
 )
 
@@ -48,7 +50,8 @@ LLM_CHECK_TASK = "llm_check"
 #: rewrites text it was handed is ``fast``; a call that reads a diff and has to
 #: find something is ``standard``; a call whose answer is a verdict somebody
 #: acts on without re-deriving it (is this report real, should this dead PR be
-#: revived) is ``reasoning``.
+#: revived) is ``reasoning``; a check that has to work something out before it
+#: can answer at all is ``thinking``.
 TASK_DEFAULT_TIERS: dict[str, str] = {
     # Screens and rewrites: small context, constrained output.
     "judge": TIER_FAST,
@@ -67,7 +70,18 @@ TASK_DEFAULT_TIERS: dict[str, str] = {
     "security_guidance": TIER_REASONING,
     "security_learning": TIER_REASONING,
     "zombie_assessment": TIER_REASONING,
+    # Working out before answering. test-runtime has to multiply out what a test
+    # costs (rows x partitions x batches, a wait x its retries) rather than spot
+    # a pattern. Measured on llm.apache.org, 2026-12-15: qwen3.8-27b caught 5/5
+    # planted slow tests with thinking on and 0/5 with it off; gemma4-26b 3/5
+    # (docs/spark-test-runtime-review.md).
+    "check:test-runtime": TIER_THINKING,
 }
+
+#: Where an unset (or preflight-disabled) tier looks before ``standard``. A
+#: thinking model is a stronger reasoning model, so an operator who configured
+#: only ``reasoning`` still gets more than the review model for these tasks.
+_TIER_FALLBACK: dict[str, str] = {TIER_THINKING: TIER_REASONING}
 
 _disabled_lock = threading.Lock()
 _disabled_tiers: set[str] = set()
@@ -121,8 +135,9 @@ def routed_backend(operator_config: OperatorConfig | None, task: str) -> LLMBack
 
     ``None`` means "routing has no opinion" — the caller then uses whatever it
     used before (``llm_backends[0]``, its own fallthrough list...). A missing
-    non-standard tier tries ``standard`` first, so a configured standard tier
-    is honoured by tasks whose own tier is unset.
+    non-standard tier tries ``standard`` (``thinking`` tries ``reasoning`` before
+    that), so a configured standard tier is honoured by tasks whose own tier is
+    unset.
     """
     # isinstance, not truthiness: callers pass test doubles and partially-built
     # configs, and a Mock's ``.tiers.get`` would hand back a Mock "backend".
@@ -133,6 +148,8 @@ def routed_backend(operator_config: OperatorConfig | None, task: str) -> LLMBack
         return None
     tier = tier_for(operator_config, task)
     cfg = _tier_backend(operator_config, tier)
+    if cfg is None and tier in _TIER_FALLBACK:
+        cfg = _tier_backend(operator_config, _TIER_FALLBACK[tier])
     if cfg is None and tier != TIER_STANDARD:
         cfg = _tier_backend(operator_config, TIER_STANDARD)
     if cfg is not None:

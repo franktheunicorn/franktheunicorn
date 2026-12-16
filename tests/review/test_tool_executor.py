@@ -105,12 +105,28 @@ class TestLocalExecutorRun:
         assert result is not None
         assert result.stdout == "done\n"
         assert time.monotonic() - started < 10
+        # The group's SIGKILL is sent before run() returns, but it lands when
+        # the helper next leaves the kernel: under a loaded suite it can still
+        # read R (waiting for a CPU) or D (paging in its own exec) for a moment.
+        # Measured: 78 of 300 single reads under load saw R or D; none lasted a
+        # 5s wait. So wait for it — gone, or killed but not yet reaped (Z), is
+        # the pass, and a helper the kill missed sleeps 30s and fails.
         status = Path(f"/proc/{pidfile.read_text().strip()}/status")
-        if status.exists():  # killed but not yet reaped is fine; running is not
-            state = next(
-                line for line in status.read_text().splitlines() if line.startswith("State:")
-            )
-            assert "Z" in state
+        state = _proc_state(status)
+        deadline = time.monotonic() + 5
+        while state not in ("", "Z") and time.monotonic() < deadline:
+            time.sleep(0.05)
+            state = _proc_state(status)
+        assert state in ("", "Z"), f"the helper outlived the run: State {state}"
+
+
+def _proc_state(status: Path) -> str:
+    """The one-letter state in a /proc/<pid>/status file, or "" once it is gone."""
+    try:
+        lines = status.read_text().splitlines()
+    except (FileNotFoundError, ProcessLookupError):
+        return ""
+    return next((line.split()[1] for line in lines if line.startswith("State:")), "")
 
 
 class TestAuthFailure:
