@@ -125,6 +125,32 @@ nav a:hover, nav a.active { color: var(--accent); font-weight: 600; }
 .tab-bar a.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 .tab-count { font-size: 0.7rem; background: var(--border); border-radius: 8px; padding: 0.1rem 0.4rem; margin-left: 0.3rem; }
 
+/* The inbox's grouped queue tabs (pr_list.html). Each group is a flex item
+   led by a small caps label, with space rather than a rule between groups (a
+   rule came out ragged once groups wrapped); a group wraps whole where it
+   fits. Tabs with nothing in them sit behind a native <details> at the end.
+   Under 600px the bar gives way to the filter bar's queue picker. */
+.tab-bar-grouped { align-items: flex-end; column-gap: 1.25rem; row-gap: 0.15rem; }
+.tab-bar-grouped a { padding: 0.5rem 0.7rem; }
+.tab-group { display: flex; flex-wrap: wrap; align-items: baseline; }
+.queue-picker { display: none; }
+.tab-group-label {
+    font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--muted); padding-left: 0.3rem; white-space: nowrap;
+}
+.tab-group-empty { display: block; }
+.tab-group-empty[open] { flex-basis: 100%; }
+.tab-group-empty summary {
+    display: inline-block; cursor: pointer; list-style: none;
+    padding: 0.5rem 0.7rem; font-size: 0.8rem; color: var(--muted); white-space: nowrap;
+}
+.tab-group-empty summary::-webkit-details-marker { display: none; }
+.tab-group-empty summary::before { content: "\25B8\00A0"; }
+.tab-group-empty[open] summary::before { content: "\25BE\00A0"; }
+.tab-group-empty summary:hover { color: var(--text); }
+.tab-group-empty a { display: inline-block; }
+.tab-group-empty .tab-count { opacity: 0.7; }
+
 .pr-list { list-style: none; }
 .pr-item { background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 0.75rem 1rem; margin-bottom: 0.5rem; }
 .pr-item:hover { border-color: var(--muted); }
@@ -849,6 +875,11 @@ td code { overflow-wrap: anywhere; }
        (Bugs, Hardening, Merge Queue and Anti-Patterns were 530-730px wide). */
     table { display: block; overflow-x: auto; }
     .tab-bar a { padding: 0.4rem 0.6rem; font-size: 0.75rem; }
+    /* Seventeen tabs took ~230px of a phone's first screen; one native
+       select with an optgroup per tab group takes a line. */
+    .tab-bar-grouped { display: none; }
+    .queue-picker { display: flex; align-items: center; gap: 0.5rem; flex-basis: 100%; }
+    .queue-picker select { flex: 1; }
     .empty-state img { max-width: 80px; }
     header h1 img { width: 22px; height: 17px; }
     .filter-bar { gap: 0.4rem 0.5rem; }

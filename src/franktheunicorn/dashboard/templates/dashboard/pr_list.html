@@ -5,11 +5,27 @@
 {% block title %}PRs — franktheunicorn{% endblock %}
 {% block content %}
 {% comment %} Filter bar: project type + specific project selects.
-   hx-select ensures only #pr-content is swapped from the full-page response. {% endcomment %}
+   hx-select ensures only #pr-content is swapped from the full-page response;
+   hx-select-oob also swaps the queue picker, so its counts follow a filter
+   change. The picker is the phone's queue navigation (the tab bar is hidden
+   under 600px); on wider screens it is display:none and does the job the old
+   hidden input did — carry the active queue through a filter change. {% endcomment %}
 <form class="filter-bar" method="get"
       hx-get="/" hx-target="#pr-content" hx-select="#pr-content" hx-swap="outerHTML"
-      hx-push-url="true" hx-trigger="change">
-    <input type="hidden" name="queue" value="{{ active_queue }}">
+      hx-select-oob="#filter-queue" hx-push-url="true" hx-trigger="change">
+    <span class="queue-picker">
+        <label for="filter-queue">Queue:</label>
+        <select name="queue" id="filter-queue">
+            {% if not active_queue_is_tab %}<option value="{{ active_queue }}" selected>{{ active_queue }}</option>{% endif %}
+            {% for group in queue_picker_groups %}
+            <optgroup label="{{ group.label }}">
+                {% for tab in group.tabs %}
+                <option value="{{ tab.key }}"{% if active_queue == tab.key %} selected{% endif %}>{{ tab.label }} ({{ tab.count }})</option>
+                {% endfor %}
+            </optgroup>
+            {% endfor %}
+        </select>
+    </span>
     {% if available_project_types %}
     <label for="filter-type">Type:</label>
     <select name="project_type" id="filter-type">
@@ -33,15 +49,24 @@
 </form>
 
 <div id="pr-content">
-<div class="tab-bar">
-    {% for tab in queue_tabs %}
-    <a href="?queue={{ tab.key }}{% if active_project_type %}&amp;project_type={{ active_project_type }}{% endif %}{% if active_project %}&amp;project={{ active_project }}{% endif %}"
-       {% if active_queue == tab.key %}class="active"{% endif %}>
-        {% if tab.icon %}<img class="tab-icon" src="{% static tab.icon %}" alt="" width="20" height="16">{% endif %}{{ tab.label }}
-        <span class="tab-count">{{ tab.count }}</span>
-    </a>
+{% comment %} Queue tabs in labelled groups (views.QUEUE_TAB_GROUPS). Tabs with
+   nothing in them fold behind one native <details> — no JS — rather than
+   vanish: the Zombie, CI Failures and Fork Setup tabs carry the buttons that
+   fill them. The active tab is never folded. {% endcomment %}
+<nav class="tab-bar tab-bar-grouped" aria-label="Queues">
+    {% for group in queue_tab_groups %}
+    <div class="tab-group" role="group" aria-label="{{ group.label }}">
+        <span class="tab-group-label" aria-hidden="true">{{ group.label }}</span>
+        {% for tab in group.tabs %}{% include "dashboard/_queue_tab.html" %}{% endfor %}
+    </div>
     {% endfor %}
-</div>
+    {% if empty_queue_tabs %}
+    <details class="tab-group tab-group-empty">
+        <summary>{{ empty_queue_tabs|length }} empty</summary>
+        {% for tab in empty_queue_tabs %}{% include "dashboard/_queue_tab.html" %}{% endfor %}
+    </details>
+    {% endif %}
+</nav>
 
 {% if active_queue == almost_ready_queue %}
 <div class="mc-intro">
