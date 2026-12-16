@@ -308,6 +308,17 @@ def score_of(suspect: Mapping[str, object]) -> int:
     return score if isinstance(score, int) else 0
 
 
+def in_range_order(suspects: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    """*suspects* oldest first, whatever order they were stored in (see score_suspects)."""
+
+    def position(item: tuple[int, Mapping[str, object]]) -> int:
+        index, suspect = item
+        value = suspect.get("position")
+        return value if isinstance(value, int) else index
+
+    return [s for _, s in sorted(enumerate(suspects), key=position)]
+
+
 def _same_file(path: str, logged: str) -> bool:
     """Whether a repo-relative *path* and a path the log printed are the same file.
 
@@ -329,15 +340,18 @@ def score_suspects(
     failed suite is usually a file called after it. A path the log names
     scores 3, a file named after a failed test 3, a file whose name the log
     merely mentions 1. A lone suspect gets "the only commit in the range".
-    Returned in score order, stable, highest first.
+    Returned in score order, stable, highest first; ``position`` keeps each
+    one's place in the range (0 is the oldest), which is the order anything
+    that walks the range — the bisect — must read them in.
     """
     text = "\n".join(f.text for f in failures)
     log_paths = {m.group(0).lstrip("./") for m in _LOG_PATH.finditer(text)}
     log_basenames = {p.rsplit("/", 1)[-1] for p in log_paths}
     tests = {t.rsplit(".", 1)[-1] for f in failures for t in failed_tests(f.log)}
     scored: list[dict[str, object]] = []
-    for raw in suspects:
+    for position, raw in enumerate(suspects):
         entry = dict(raw)
+        entry["position"] = position
         files = files_of(raw)
         score = 0
         why: list[str] = []
@@ -912,6 +926,33 @@ def watched_branches(
     return choose_branches(candidates, cfg, default, now=now), names
 
 
+def _green_since(incident: BranchCIIncident, good: Run) -> bool:
+    """Whether the green run *good* came after *incident*'s streak began."""
+    if good.created_at is not None and incident.first_bad_at is not None:
+        return good.created_at > incident.first_bad_at
+    # Run ids only grow, so they order runs when a timestamp is missing.
+    return good.id > incident.first_bad_run_id
+
+
+def _resolve(
+    incident: BranchCIIncident, green: Run, series: BranchCISeries, result: SweepResult
+) -> None:
+    incident.status = "resolved"
+    incident.resolved_at = timezone.now()
+    incident.resolved_run_id = green.id
+    incident.resolved_run_url = green.url[:500]
+    incident.resolved_sha = green.head_sha
+    incident.save()
+    result.resolved += 1
+    logger.info(
+        "Branch CI: %s on %s is green again at %s (incident #%d closed)",
+        series.workflow_name,
+        series.branch,
+        green.head_sha[:10],
+        incident.pk,
+    )
+
+
 def _apply_reading(
     series: BranchCISeries,
     reading: Reading,
@@ -940,24 +981,17 @@ def _apply_reading(
     open_incident = series.incidents.filter(status="open").order_by("-created_at").first()
     if not reading.red:
         if open_incident is not None:
-            open_incident.status = "resolved"
-            open_incident.resolved_at = timezone.now()
-            open_incident.resolved_run_id = latest.id
-            open_incident.resolved_run_url = latest.url[:500]
-            open_incident.resolved_sha = latest.head_sha
-            open_incident.save()
-            result.resolved += 1
-            logger.info(
-                "Branch CI: %s on %s is green again at %s (incident #%d closed)",
-                series.workflow_name,
-                series.branch,
-                latest.head_sha[:10],
-                open_incident.pk,
-            )
+            _resolve(open_incident, latest, series, result)
         return None
 
     result.red += 1
     first_bad = reading.first_bad or latest
+    between = reading.last_good
+    if open_incident is not None and between is not None and _green_since(open_incident, between):
+        # It went green and red again between two sweeps: the old streak is
+        # over, and this one has its own first red run, suspects and dig.
+        _resolve(open_incident, between, series, result)
+        open_incident = None
     if open_incident is not None:
         if open_incident.latest_bad_run_id != latest.id:
             open_incident.latest_bad_run_id = latest.id

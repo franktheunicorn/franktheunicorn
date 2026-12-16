@@ -551,8 +551,7 @@ def branch_ci_bisect_title(bisect: BranchCIBisect) -> str:
             return f"{where}: bisect narrowed the {workflow} breakage down"
         case "not-reproduced":
             return f"{where}: the {workflow} failure did not reproduce in a bisect (a flake?)"
-        case _:
-            return f"{where}: the {workflow} failure reproduces before its range too"
+    return f"{where}: the {workflow} failure reproduces before its range too"
 
 
 def branch_ci_bisect_reasons(bisect: BranchCIBisect) -> list[str]:

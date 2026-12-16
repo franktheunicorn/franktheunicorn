@@ -625,6 +625,40 @@ class TestCommitRange:
         assert good == shas[1]
         assert chain == shas[2:]
 
+    def test_a_scheduled_series_reads_the_range_order_not_the_score_order(self, repo: Path) -> None:
+        # Stored as the dig left them: the likeliest first. The bad end is
+        # still the newest commit, which the score put first.
+        a, b, c = _history(repo, 3)
+        series = BranchCISeriesFactory(
+            branch="master", target_branch="branch-3.5", event="schedule"
+        )
+        incident = BranchCIIncidentFactory(
+            series=series,
+            first_bad_sha="master-head",
+            last_good_at=START + timedelta(minutes=30),
+            suspects=[
+                {"sha": c, "position": 2, "score": 3},
+                {"sha": a, "position": 0, "score": 0},
+                {"sha": b, "position": 1, "score": 0},
+            ],
+        )
+        good, chain, _ = commit_range(repo, incident, SPARK_CFG)
+        assert chain == [a, b, c]
+        assert good == _git(repo, "rev-parse", f"{a}^")
+
+    def test_score_ordered_suspects_without_a_green_run(self, repo: Path) -> None:
+        shas = _history(repo, 4)
+        incident = BranchCIIncidentFactory(
+            last_good_sha="",
+            first_bad_sha=shas[3],
+            suspects=[
+                {"sha": shas[3], "position": 1, "score": 3},
+                {"sha": shas[2], "position": 0, "score": 0},
+            ],
+        )
+        good, chain, _ = commit_range(repo, incident, SPARK_CFG)
+        assert (good, chain) == (shas[1], shas[2:])
+
     def test_no_green_run_starts_from_the_oldest_suspects_parent(self, repo: Path) -> None:
         shas = _history(repo, 4)
         incident = BranchCIIncidentFactory(
@@ -652,7 +686,11 @@ class TestCommitRange:
         incident = BranchCIIncidentFactory(
             last_good_sha="0" * 40,
             first_bad_sha=shas[2],
-            suspects=[{"sha": s} for s in shas[1:]],
+            # Score order; the range is still oldest first.
+            suspects=[
+                {"sha": shas[2], "position": 1, "score": 3},
+                {"sha": shas[1], "position": 0, "score": 0},
+            ],
         )
         with patch.object(branch_bisect, "_have", side_effect=lambda _r, sha: sha in shas):
             _good, chain, note = commit_range(repo, incident, SPARK_CFG)

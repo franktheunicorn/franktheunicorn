@@ -68,6 +68,7 @@ from franktheunicorn.review.branch_ci import (
     RootCause,
     causes_from,
     describe,
+    in_range_order,
     overall_cause,
     overall_culprit,
     top_suspect,
@@ -859,9 +860,10 @@ def commit_range(
     it". If git cannot say, the dig's suspects are the range.
     """
     series = incident.series
-    suspects = [
-        str(s.get("sha") or "") for s in incident.suspects if isinstance(s, dict) and s.get("sha")
-    ]
+    # Stored in score order (the page shows the likeliest first); the ends of
+    # the range are the ends of the range's own order.
+    stored = [s for s in incident.suspects if isinstance(s, dict)]
+    suspects = [str(s.get("sha") or "") for s in in_range_order(stored) if s.get("sha")]
     notes: list[str] = []
     if series.tested_branch == series.branch:
         good, bad = incident.last_good_sha, incident.first_bad_sha

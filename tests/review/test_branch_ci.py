@@ -4,6 +4,7 @@ culprit, and the hand-off to the CI Failures queue."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -395,6 +396,20 @@ class TestScoreSuspects:
         scored = score_suspects([_suspect(C1), _suspect(C2)], [_failure()])
         assert [s["sha"] for s in scored] == [C1, C2]
 
+    def test_the_range_order_survives_the_score_order(self) -> None:
+        # C1 is older but scores lower: stored second, it is still position 1.
+        scored = score_suspects(
+            [_suspect(C2, "docs/index.md"), _suspect(C1, FOO)], [_failure(log=COMPILE_LOG)]
+        )
+        assert [(s["sha"], s["position"]) for s in scored] == [(C1, 1), (C2, 0)]
+        assert [s["sha"] for s in branch_ci.in_range_order(scored)] == [C2, C1]
+
+    def test_without_positions_the_stored_order_stands(self) -> None:
+        assert [s["sha"] for s in branch_ci.in_range_order([_suspect(C2), _suspect(C1)])] == [
+            C2,
+            C1,
+        ]
+
 
 class TestClassifyCheaply:
     def _classify(
@@ -729,6 +744,38 @@ class TestSweepProject:
         assert incident.resolved_at is not None
         series = BranchCISeries.objects.get()
         assert series.last_green_sha == "fixed"
+
+    def test_green_and_red_again_between_sweeps_is_a_new_incident(self, spark: Project) -> None:
+        _sweep(spark, self._forge([_run(3, "failure", BAD, hours_ago=3)]), dig=False)
+        result = _sweep(
+            spark,
+            self._forge(
+                [
+                    _run(5, "failure", "again", hours_ago=1),
+                    _run(4, "success", "fixed", hours_ago=2),
+                    _run(3, "failure", BAD, hours_ago=3),
+                ]
+            ),
+            dig=False,
+        )
+        assert (result.resolved, result.opened) == (1, 1)
+        old, new = BranchCIIncident.objects.order_by("created_at")
+        assert (old.status, old.resolved_sha, old.resolved_run_id) == ("resolved", "fixed", 4)
+        assert (new.status, new.first_bad_sha, new.last_good_sha, new.red_runs) == (
+            "open",
+            "again",
+            "fixed",
+            1,
+        )
+        assert new.dig_status == "pending"
+
+    def test_without_timestamps_run_ids_order_the_green_run(self, spark: Project) -> None:
+        incident = BranchCIIncidentFactory(first_bad_run_id=3, first_bad_at=None)
+        older, newer = _runs((2, "success", GOOD, 4), (4, "success", "fixed", 2))
+        assert not branch_ci._green_since(incident, older)
+        assert branch_ci._green_since(incident, newer)
+        dated = BranchCIIncidentFactory(first_bad_run_id=3, first_bad_at=NOW)
+        assert branch_ci._green_since(dated, dataclasses.replace(newer, created_at=None))
 
     def test_a_new_breakage_after_a_resolved_one_is_a_new_incident(self, spark: Project) -> None:
         _sweep(spark, self._forge([_run(3, "failure", BAD, hours_ago=3)]), dig=False)
