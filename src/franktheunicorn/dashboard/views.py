@@ -2956,6 +2956,10 @@ def security_report_list(request: HttpRequest) -> HttpResponse:
             # the operator isn't offered a press that does nothing. Cheap to check
             # (one indexed lookup) and done once per page load, not per row.
             "has_undo": _has_sheet_undo(),
+            # Opens the folded Import panel on an install with no reports at all,
+            # where importing is the first thing to do. Whole backlog, not this
+            # view's filters: an empty tab is not an empty install.
+            "backlog_empty": not SecurityReport.objects.exists(),
         },
     )
 

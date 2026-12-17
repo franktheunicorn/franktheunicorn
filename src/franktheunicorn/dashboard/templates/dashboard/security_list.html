@@ -38,11 +38,13 @@
 </p>
 {% endif %}
 
+{# The page used to open on four links, fourteen bulk buttons, the zip import, #}
+{# the PMC sheet and the token card, in that order: the first report sat ~1500px #}
+{# down on a laptop. The everyday two (+ New Report, Re-run Triage) stay in view; #}
+{# every other bulk door folds into a native <details> whose summary says what is #}
+{# inside, so nothing is more than a click away and no JS is needed. #}
 <div class="security-actions">
     <a href="{% url 'dashboard:security_create' %}" class="action-btn post" style="font-size: 0.85rem; padding: 0.4rem 0.8rem; text-decoration: none;">+ New Report</a>
-    <a href="{% url 'dashboard:email_activity' %}" class="action-btn" style="font-size: 0.85rem; padding: 0.4rem 0.8rem; text-decoration: none;" title="Read-only audit of every email the scanner has read">📬 Email Activity</a>
-    <a href="{% url 'dashboard:security_guidance' %}" class="action-btn" style="font-size: 0.85rem; padding: 0.4rem 0.8rem; text-decoration: none;" title="Learned guidance distilled from operator agree/disagree feedback">🎓 Learned Guidance</a>
-    <a href="{% url 'dashboard:security_cve_match' %}" class="action-btn" style="font-size: 0.85rem; padding: 0.4rem 0.8rem; text-decoration: none;" title="Paste assigned-but-not-public CVEs and have an agent tentatively match them to reports">🔗 Match CVEs</a>
     {# Bulk re-triage: procedural close → LLM → (for valid-looking) version map + verify. #}
     {# Skips reports the operator already ruled on: notes, a CVE, or a fix branch. Plain form #}
     {# so it works without htmx; htmx gets HX-Redirect back to this page with a flash. #}
@@ -56,306 +58,345 @@
             ↻ Re-run Triage
         </button>
     </form>
-    {# Confirm / re-verify: is each issue actually in the code? The question to ask #}
-    {# of another agent's output before anyone spends time on it, and worth asking #}
-    {# again after the code moves. "git" maps cited files and whether the proposed #}
-    {# patch applies on every active branch — no agent, no cap. "+ coding agent" #}
-    {# also puts a coding agent in a checkout per report per branch: capped at N #}
-    {# outstanding, least-recently-verified first, so later presses walk the backlog. #}
-    <form method="post" action="{% url 'dashboard:security_reverify' %}" style="display: inline-flex; gap: 0.3rem; align-items: center;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <select name="depth" aria-label="How deep to verify">
-            <option value="git">git: cited files + patch</option>
-            <option value="agent">+ coding agent (max {{ reverify_cap }})</option>
-        </select>
-        <button type="submit" class="action-btn post"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_reverify' %}"
-                hx-confirm="Confirm / re-verify open reports against the code? The git check maps cited files and whether each proposed patch applies on every active release branch — no agent. With the coding agent it is also a full agent run per report per active branch, at most {{ reverify_cap }} verifications queued or running at once, least recently verified first. Reports ruled invalid, expected or duplicate are skipped. Acting on: {{ agent_scope_label }}.">
-            ✓ Confirm / Re-verify
-        </button>
-    </form>
-    {# The narrow sibling: only reports whose last triage run FAILED in the #}
-    {# worker. The full pass re-bills every unruled report to reach those; #}
-    {# this goes straight to them. #}
-    <form method="post" action="{% url 'dashboard:security_rerun_triage_failed' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_rerun_triage_failed' %}"
-                hx-confirm="Re-queue triage for reports whose last triage run failed? Reports you've ruled on since (status, notes, a CVE, or a fix branch) are skipped. Acting on: {{ agent_scope_label }}.">
-            ↻ Re-run Failed Triage
-        </button>
-    </form>
-    {# The cheap-only sibling: re-run the procedural auth-disabled close with #}
-    {# zero LLM cost. Works with no backend configured at all. #}
-    <form method="post" action="{% url 'dashboard:security_rerun_procedural' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_rerun_procedural' %}"
-                hx-confirm="Re-run only the cheap procedural close across the queue? Zero LLM cost — it just re-applies the auth-disabled regex to reports you haven't ruled on. Acting on: {{ agent_scope_label }}.">
-            ↻ Re-close (procedural)
-        </button>
-    </form>
-    {# Re-check duplicates across the backlog: the LLM groups the backlog's #}
-    {# titles (one call per project per few hundred reports), links the groups, #}
-    {# and clears stale auto-links it saw both halves of and didn't group. #}
-    <form method="post" action="{% url 'dashboard:security_rerun_duplicates' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_rerun_duplicates' %}"
-                hx-confirm="Re-check duplicates across the whole backlog? One LLM call per project per few hundred reports. Links the groups the model calls out and clears stale auto-links it saw both titles of and didn't group — hand-set links are left alone. Acting on: {{ agent_scope_label }}.">
-            ↻ Re-check Duplicates
-        </button>
-    </form>
-    {# The expensive one: one Cursor cloud agent per project walks the last #}
-    {# month of commits against every untriaged report and writes a per-report #}
-    {# verdict (still plausibly valid / likely fixed). Batch, not per-item. #}
-    <form method="post" action="{% url 'dashboard:security_recheck_fixed' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_recheck_fixed' %}"
-                hx-confirm="Check every untriaged report against the last month's commits? Launches one Cursor cloud agent per project — real money, minutes per run. Verdicts land on the reports as runs finish. Acting on: {{ agent_scope_label }}.">
-            ↻ Check Untriaged vs Recent Changes
-        </button>
-    </form>
-    {# The triaged-real fan-out: one cheap cloud agent per valid report reads #}
-    {# the repo and answers "is this issue fixed yet?". Per-report, not #}
-    {# batched — each run is small, and a report already being checked is #}
-    {# left to the run in flight. #}
-    <form method="post" action="{% url 'dashboard:security_check_valid_fixed' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_check_valid_fixed' %}"
-                hx-confirm="Fan out one Cursor cloud agent per valid report to check whether each confirmed issue is fixed upstream? One paid run per report — real money, minutes each. Verdicts land on the reports as the runs finish. Acting on: {{ agent_scope_label }}.">
-            ↻ Check Valid Reports Fixed
-        </button>
-    </form>
-    {# The two git-only sweeps. No agent and no model, so cents rather than #}
-    {# dollars — but slow: a fetch plus two git logs per branch per project. #}
-    {# Worker commands at bulk priority; the flash says where to watch. #}
-    <form method="post" action="{% url 'dashboard:security_mine_hardening_ideas' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_mine_hardening_ideas' %}"
-                hx-confirm="Mine ordinary hardening / improvement ideas from unscanned CVE reports? A coding agent reads each report against the default branch, confirms each idea still exists, and files action items under Hardening. Each report is stamped so a re-press does not re-issue. Cap per press is configured (default 20). Acting on: {{ agent_scope_label }}.">
-            ⌂ Mine Hardening Ideas
-        </button>
-    </form>
-    <form method="post" action="{% url 'dashboard:security_match_branches' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_match_branches' %}"
-                hx-confirm="Fetch origin and look for the branch carrying each report's fix? Git only, no agent — but it walks every recently-touched branch of every project, so it takes a while. Only a branch NAME containing the CVE id, or a branch frank itself pushed for the report, is recorded as the fix branch — marked as auto-filled, and clearing it rejects it. Everything softer, including a CVE merely mentioned in a commit, is left as a suggestion. Acting on: {{ agent_scope_label }}.">
-            ⑃ Find Fix Branches
-        </button>
-    </form>
-    <form method="post" action="{% url 'dashboard:security_scan_fixed' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_scan_fixed' %}"
-                hx-confirm="Reverse-apply every proposed patch to see which fixes already landed? Git only, no agent, and it's proof rather than a guess — a patch that reverse-applies is already in the tree. Slow: a checkout per branch. Reports with no patch are skipped; the cloud recheck above is the one for those. Acting on: {{ agent_scope_label }}.">
-            ⑃ Check Fixed (git)
-        </button>
-    </form>
-    {# The follow-up for reports that HAVE a branch: did it land? Git answers #}
-    {# by ancestry and release tag; what it can't prove comes back #}
-    {# indeterminate, and the second button pays a cloud agent to read the log. #}
-    <form method="post" action="{% url 'dashboard:security_check_fixes_landed' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_check_fixes_landed' %}"
-                hx-confirm="Check whether every recorded fix branch landed upstream? Git only, no agent — each branch's tip is tested against master, the release lines and the release tags, which is proof rather than a guess. Reports git can't settle come back indeterminate. Acting on: {{ agent_scope_label }}.">
-            ⑃ Check Fixes Landed (git)
-        </button>
-    </form>
-    <form method="post" action="{% url 'dashboard:security_fix_landed_recheck' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_fix_landed_recheck' %}"
-                hx-confirm="Ask a cloud agent about the reports git couldn't settle? One Cursor agent per project reads the log for each indeterminate report — real money, minutes per run. Its answer is a pointer; the git check's is proof. Acting on: {{ agent_scope_label }}.">
-            ↻ Ask Agent About Indeterminate
-        </button>
-    </form>
-    {# The CVE-centric one press: tie CVE-named branches to reports that lack #}
-    {# one (the matcher's strongest signal), then test every recorded branch #}
-    {# for landed-ness. Both halves git-only, both at bulk priority. #}
-    <form method="post" action="{% url 'dashboard:security_check_cve_fixes_landed' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_check_cve_fixes_landed' %}"
-                hx-confirm="Check whether fixes have landed for everything with a CVE? First ties CVE-named branches to reports that lack one, then tests every recorded branch against master, the release lines and the release tags. Git only, no agent — but it walks every recently-touched branch of every project, so it takes a while. Acting on: {{ agent_scope_label }}.">
-            ⑃ Check CVE Fixes Landed
-        </button>
-    </form>
-    {# The last step after the checks: read the recheck/fix-landed verdicts #}
-    {# and move matching reports to the closed archive. No git, no agent — #}
-    {# it closes what the buttons above already found. Run those first; #}
-    {# with no verdicts on the queue this presses to "nothing to close". #}
-    <form method="post" action="{% url 'dashboard:security_close_addressed' %}" style="display: inline;">
-        {% csrf_token %}
-        <input type="hidden" name="agent" value="{{ agent_scope }}">
-        <button type="submit" class="action-btn post"
-                style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
-                hx-post="{% url 'dashboard:security_close_addressed' %}"
-                hx-confirm="Close every report the checks ruled fixed? Reads the likely-fixed and fix-landed verdicts from the buttons above and moves matching reports to the Closed tab. No git, no agent — it closes what those already found, so run them first. Reports ruled invalid or duplicate keep their verdict. Acting on: {{ agent_scope_label }}.">
-            ✓ Close Addressed
-        </button>
-    </form>
+    {# Pages, not actions: plain links, so they don't compete with the two buttons. #}
+    <nav class="sec-links" aria-label="Related security pages">
+        <a href="{% url 'dashboard:email_activity' %}" title="Read-only audit of every email the scanner has read">📬 Email Activity</a>
+        <a href="{% url 'dashboard:security_guidance' %}" title="Learned guidance distilled from operator agree/disagree feedback">🎓 Learned Guidance</a>
+        <a href="{% url 'dashboard:security_cve_match' %}" title="Paste assigned-but-not-public CVEs and have an agent tentatively match them to reports">🔗 Match CVEs</a>
+    </nav>
 </div>
 
-{% include "dashboard/_security_cve_token_card.html" %}
+<div class="sec-tools">
+<details class="sec-tool sec-tool-bulk">
+    <summary>More bulk actions
+        <span class="sec-tool-note">triage, fixed-yet checks, paid agents, close &mdash; act on {{ agent_scope_label }}</span>
+    </summary>
+    <div class="sec-tool-group">
+        <h4>Triage <span class="sec-tool-note">free (procedural, git) to LLM calls; the coding-agent depth is paid</span></h4>
+        <div class="sec-tool-buttons">
+            {# Confirm / re-verify: is each issue actually in the code? The question to ask #}
+            {# of another agent's output before anyone spends time on it, and worth asking #}
+            {# again after the code moves. "git" maps cited files and whether the proposed #}
+            {# patch applies on every active branch — no agent, no cap. "+ coding agent" #}
+            {# also puts a coding agent in a checkout per report per branch: capped at N #}
+            {# outstanding, least-recently-verified first, so later presses walk the backlog. #}
+            <form method="post" action="{% url 'dashboard:security_reverify' %}" style="display: inline-flex; gap: 0.3rem; align-items: center;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <select name="depth" aria-label="How deep to verify">
+                    <option value="git">git: cited files + patch</option>
+                    <option value="agent">+ coding agent (max {{ reverify_cap }})</option>
+                </select>
+                <button type="submit" class="action-btn post"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_reverify' %}"
+                        hx-confirm="Confirm / re-verify open reports against the code? The git check maps cited files and whether each proposed patch applies on every active release branch — no agent. With the coding agent it is also a full agent run per report per active branch, at most {{ reverify_cap }} verifications queued or running at once, least recently verified first. Reports ruled invalid, expected or duplicate are skipped. Acting on: {{ agent_scope_label }}.">
+                    ✓ Confirm / Re-verify
+                </button>
+            </form>
+            {# The narrow sibling: only reports whose last triage run FAILED in the #}
+            {# worker. The full pass re-bills every unruled report to reach those; #}
+            {# this goes straight to them. #}
+            <form method="post" action="{% url 'dashboard:security_rerun_triage_failed' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_rerun_triage_failed' %}"
+                        hx-confirm="Re-queue triage for reports whose last triage run failed? Reports you've ruled on since (status, notes, a CVE, or a fix branch) are skipped. Acting on: {{ agent_scope_label }}.">
+                    ↻ Re-run Failed Triage
+                </button>
+            </form>
+            {# The cheap-only sibling: re-run the procedural auth-disabled close with #}
+            {# zero LLM cost. Works with no backend configured at all. #}
+            <form method="post" action="{% url 'dashboard:security_rerun_procedural' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_rerun_procedural' %}"
+                        hx-confirm="Re-run only the cheap procedural close across the queue? Zero LLM cost — it just re-applies the auth-disabled regex to reports you haven't ruled on. Acting on: {{ agent_scope_label }}.">
+                    ↻ Re-close (procedural)
+                </button>
+            </form>
+            {# Re-check duplicates across the backlog: the LLM groups the backlog's #}
+            {# titles (one call per project per few hundred reports), links the groups, #}
+            {# and clears stale auto-links it saw both halves of and didn't group. #}
+            <form method="post" action="{% url 'dashboard:security_rerun_duplicates' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_rerun_duplicates' %}"
+                        hx-confirm="Re-check duplicates across the whole backlog? One LLM call per project per few hundred reports. Links the groups the model calls out and clears stale auto-links it saw both titles of and didn't group — hand-set links are left alone. Acting on: {{ agent_scope_label }}.">
+                    ↻ Re-check Duplicates
+                </button>
+            </form>
+        </div>
+    </div>
+    <div class="sec-tool-group">
+        <h4>Is it fixed yet? <span class="sec-tool-note">git only, no agent &mdash; slow, cents</span></h4>
+        <div class="sec-tool-buttons">
+            {# The two git-only sweeps. No agent and no model, so cents rather than #}
+            {# dollars — but slow: a fetch plus two git logs per branch per project. #}
+            {# Worker commands at bulk priority; the flash says where to watch. #}
+            <form method="post" action="{% url 'dashboard:security_match_branches' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_match_branches' %}"
+                        hx-confirm="Fetch origin and look for the branch carrying each report's fix? Git only, no agent — but it walks every recently-touched branch of every project, so it takes a while. Only a branch NAME containing the CVE id, or a branch frank itself pushed for the report, is recorded as the fix branch — marked as auto-filled, and clearing it rejects it. Everything softer, including a CVE merely mentioned in a commit, is left as a suggestion. Acting on: {{ agent_scope_label }}.">
+                    ⑃ Find Fix Branches
+                </button>
+            </form>
+            <form method="post" action="{% url 'dashboard:security_scan_fixed' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_scan_fixed' %}"
+                        hx-confirm="Reverse-apply every proposed patch to see which fixes already landed? Git only, no agent, and it's proof rather than a guess — a patch that reverse-applies is already in the tree. Slow: a checkout per branch. Reports with no patch are skipped; the cloud recheck above is the one for those. Acting on: {{ agent_scope_label }}.">
+                    ⑃ Check Fixed (git)
+                </button>
+            </form>
+            {# The follow-up for reports that HAVE a branch: did it land? Git answers #}
+            {# by ancestry and release tag; what it can't prove comes back #}
+            {# indeterminate, and the second button pays a cloud agent to read the log. #}
+            <form method="post" action="{% url 'dashboard:security_check_fixes_landed' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_check_fixes_landed' %}"
+                        hx-confirm="Check whether every recorded fix branch landed upstream? Git only, no agent — each branch's tip is tested against master, the release lines and the release tags, which is proof rather than a guess. Reports git can't settle come back indeterminate. Acting on: {{ agent_scope_label }}.">
+                    ⑃ Check Fixes Landed (git)
+                </button>
+            </form>
+            {# The CVE-centric one press: tie CVE-named branches to reports that lack #}
+            {# one (the matcher's strongest signal), then test every recorded branch #}
+            {# for landed-ness. Both halves git-only, both at bulk priority. #}
+            <form method="post" action="{% url 'dashboard:security_check_cve_fixes_landed' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_check_cve_fixes_landed' %}"
+                        hx-confirm="Check whether fixes have landed for everything with a CVE? First ties CVE-named branches to reports that lack one, then tests every recorded branch against master, the release lines and the release tags. Git only, no agent — but it walks every recently-touched branch of every project, so it takes a while. Acting on: {{ agent_scope_label }}.">
+                    ⑃ Check CVE Fixes Landed
+                </button>
+            </form>
+        </div>
+    </div>
+    <div class="sec-tool-group">
+        <h4>Paid agents <span class="sec-tool-note">real money, minutes per run</span></h4>
+        <div class="sec-tool-buttons">
+            {# The expensive one: one Cursor cloud agent per project walks the last #}
+            {# month of commits against every untriaged report and writes a per-report #}
+            {# verdict (still plausibly valid / likely fixed). Batch, not per-item. #}
+            <form method="post" action="{% url 'dashboard:security_recheck_fixed' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_recheck_fixed' %}"
+                        hx-confirm="Check every untriaged report against the last month's commits? Launches one Cursor cloud agent per project — real money, minutes per run. Verdicts land on the reports as runs finish. Acting on: {{ agent_scope_label }}.">
+                    ↻ Check Untriaged vs Recent Changes
+                </button>
+            </form>
+            {# The triaged-real fan-out: one cheap cloud agent per valid report reads #}
+            {# the repo and answers "is this issue fixed yet?". Per-report, not #}
+            {# batched — each run is small, and a report already being checked is #}
+            {# left to the run in flight. #}
+            <form method="post" action="{% url 'dashboard:security_check_valid_fixed' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_check_valid_fixed' %}"
+                        hx-confirm="Fan out one Cursor cloud agent per valid report to check whether each confirmed issue is fixed upstream? One paid run per report — real money, minutes each. Verdicts land on the reports as the runs finish. Acting on: {{ agent_scope_label }}.">
+                    ↻ Check Valid Reports Fixed
+                </button>
+            </form>
+            <form method="post" action="{% url 'dashboard:security_fix_landed_recheck' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_fix_landed_recheck' %}"
+                        hx-confirm="Ask a cloud agent about the reports git couldn't settle? One Cursor agent per project reads the log for each indeterminate report — real money, minutes per run. Its answer is a pointer; the git check's is proof. Acting on: {{ agent_scope_label }}.">
+                    ↻ Ask Agent About Indeterminate
+                </button>
+            </form>
+            <form method="post" action="{% url 'dashboard:security_mine_hardening_ideas' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_mine_hardening_ideas' %}"
+                        hx-confirm="Mine ordinary hardening / improvement ideas from unscanned CVE reports? A coding agent reads each report against the default branch, confirms each idea still exists, and files action items under Hardening. Each report is stamped so a re-press does not re-issue. Cap per press is configured (default 20). Acting on: {{ agent_scope_label }}.">
+                    ⌂ Mine Hardening Ideas
+                </button>
+            </form>
+        </div>
+    </div>
+    <div class="sec-tool-group">
+        <h4>Close <span class="sec-tool-note">closes what the checks above found &mdash; run them first</span></h4>
+        <div class="sec-tool-buttons">
+            {# The last step after the checks: read the recheck/fix-landed verdicts #}
+            {# and move matching reports to the closed archive. No git, no agent — #}
+            {# it closes what the buttons above already found. Run those first; #}
+            {# with no verdicts on the queue this presses to "nothing to close". #}
+            <form method="post" action="{% url 'dashboard:security_close_addressed' %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="agent" value="{{ agent_scope }}">
+                <button type="submit" class="action-btn post"
+                        style="font-size: 0.85rem; padding: 0.4rem 0.8rem;"
+                        hx-post="{% url 'dashboard:security_close_addressed' %}"
+                        hx-confirm="Close every report the checks ruled fixed? Reads the likely-fixed and fix-landed verdicts from the buttons above and moves matching reports to the Closed tab. No git, no agent — it closes what those already found, so run them first. Reports ruled invalid or duplicate keep their verdict. Acting on: {{ agent_scope_label }}.">
+                    ✓ Close Addressed
+                </button>
+            </form>
+        </div>
+    </div>
+</details>
 
 {# Bulk import. Reports land as untriaged drafts exactly like a pasted one, and #}
 {# nothing is ever posted to a forge. Never triages unless asked — a backlog is #}
 {# an NVD lookup plus two LLM calls per report. NOTE: with alerts.enabled on, #}
 {# imported reports do feed the ordinary alert sweep, same as any other ingest #}
 {# path, so a large import means a large alert digest. #}
-<section class="zip-import" aria-label="Import a zip of security reports">
-    <form method="post" action="{% url 'dashboard:security_upload' %}" enctype="multipart/form-data" class="zip-import-form">
-        {% csrf_token %}
-        <input type="file" name="zip_file" accept=".zip,application/zip" required
-               aria-label="Zip archive of security reports">
-        <select name="project_id" aria-label="Attach imported reports to project">
-            <option value="">No project</option>
-            {% for project in projects %}
-            <option value="{{ project.pk }}">{{ project.full_name }}</option>
-            {% endfor %}
-        </select>
-        {# Whose output this is. Blank means people sent these. Named, not guessed: #}
-        {# no archive we've seen says which agent wrote it. #}
-        <input type="text" name="source_agent" list="known-agents"
-               autocapitalize="none" spellcheck="false"
-               placeholder="Agent (blank if people sent these)"
-               aria-label="Agent that produced these reports">
-        <label class="zip-import-triage"
-               title="Off by default: one NVD lookup and two LLM calls per report">
-            <input type="checkbox" name="auto_triage"> Triage on import
-        </label>
-        {# Sharper than triage and priced accordingly: a full agent run per report #}
-        {# per active branch, on a real checkout. Queued through the worker like #}
-        {# every other command, so a big archive drains in order rather than #}
-        {# starting hundreds of agents at once. #}
-        <label class="zip-import-triage"
-               title="Off by default and expensive: one coding-agent run per report per active branch on a real checkout. No report cap — the bulk pool drains it N-wide. Needs security_triage.verifier.enabled.">
-            <input type="checkbox" name="auto_verify"> Verify against the code
-        </label>
-        <label class="zip-import-triage"
-               title="Off by default and the most expensive: one coding-agent run per report that actually attempts to reproduce the exploit (set up preconditions, run the PoC, observe). No report cap — the bulk pool drains it N-wide. Needs security_triage.exploit_verify.enabled.">
-            <input type="checkbox" name="auto_verify_exploit"> Attempt to verify exploit
-        </label>
-        <label class="zip-import-triage"
-               title="Cheap: git ls-tree of cited files, plus git apply --check of any proposed patch, on every active release branch. No agent, no report cap, no branch count cap (branch_active_within_days still applies). The box for a 143-report archive.">
-            <input type="checkbox" name="auto_verify_versions"> Verify versions patch applies against
-        </label>
-        <label class="zip-import-triage"
-               title="Cheap: pickaxes the proposed patch's removed lines through git history to find the commit that introduced them, then lists the release tags containing it. No agent, no report cap.">
-            <input type="checkbox" name="auto_find_introduction"> Verify likely introduction from git history
-        </label>
-        <button type="submit" class="action-btn post">📦 Upload &amp; Import</button>
-    </form>
-    <datalist id="known-agents">
-        {% for agent in known_agents %}<option value="{{ agent }}">{% endfor %}
-    </datalist>
+{# Behind a disclosure since the redesign; its summary still names both doors #}
+{# (the upload and the shell command), and it opens itself on an empty install, #}
+{# where importing is the first thing to do. #}
+<details class="sec-tool sec-tool-import"{% if backlog_empty %} open{% endif %}>
+    <summary>Import a zip of reports
+        <span class="sec-tool-note">upload here or <code>manage.py import_security_zip</code> from a shell{% if archives %} &middot; {{ archives|length }} archive{{ archives|length|pluralize }} imported{% endif %}</span>
+    </summary>
+    <section class="zip-import" aria-label="Import a zip of security reports">
+        <form method="post" action="{% url 'dashboard:security_upload' %}" enctype="multipart/form-data" class="zip-import-form">
+            {% csrf_token %}
+            <input type="file" name="zip_file" accept=".zip,application/zip" required
+                   aria-label="Zip archive of security reports">
+            <select name="project_id" aria-label="Attach imported reports to project">
+                <option value="">No project</option>
+                {% for project in projects %}
+                <option value="{{ project.pk }}">{{ project.full_name }}</option>
+                {% endfor %}
+            </select>
+            {# Whose output this is. Blank means people sent these. Named, not guessed: #}
+            {# no archive we've seen says which agent wrote it. #}
+            <input type="text" name="source_agent" list="known-agents"
+                   autocapitalize="none" spellcheck="false"
+                   placeholder="Agent (blank if people sent these)"
+                   aria-label="Agent that produced these reports">
+            <label class="zip-import-triage"
+                   title="Off by default: one NVD lookup and two LLM calls per report">
+                <input type="checkbox" name="auto_triage"> Triage on import
+            </label>
+            {# Sharper than triage and priced accordingly: a full agent run per report #}
+            {# per active branch, on a real checkout. Queued through the worker like #}
+            {# every other command, so a big archive drains in order rather than #}
+            {# starting hundreds of agents at once. #}
+            <label class="zip-import-triage"
+                   title="Off by default and expensive: one coding-agent run per report per active branch on a real checkout. No report cap — the bulk pool drains it N-wide. Needs security_triage.verifier.enabled.">
+                <input type="checkbox" name="auto_verify"> Verify against the code
+            </label>
+            <label class="zip-import-triage"
+                   title="Off by default and the most expensive: one coding-agent run per report that actually attempts to reproduce the exploit (set up preconditions, run the PoC, observe). No report cap — the bulk pool drains it N-wide. Needs security_triage.exploit_verify.enabled.">
+                <input type="checkbox" name="auto_verify_exploit"> Attempt to verify exploit
+            </label>
+            <label class="zip-import-triage"
+                   title="Cheap: git ls-tree of cited files, plus git apply --check of any proposed patch, on every active release branch. No agent, no report cap, no branch count cap (branch_active_within_days still applies). The box for a 143-report archive.">
+                <input type="checkbox" name="auto_verify_versions"> Verify versions patch applies against
+            </label>
+            <label class="zip-import-triage"
+                   title="Cheap: pickaxes the proposed patch's removed lines through git history to find the commit that introduced them, then lists the release tags containing it. No agent, no report cap.">
+                <input type="checkbox" name="auto_find_introduction"> Verify likely introduction from git history
+            </label>
+            <button type="submit" class="action-btn post">📦 Upload &amp; Import</button>
+        </form>
+        <datalist id="known-agents">
+            {% for agent in known_agents %}<option value="{{ agent }}">{% endfor %}
+        </datalist>
 
-    <p class="zip-import-hint">
-        One report per file (<code>.eml</code>, <code>.txt</code>, <code>.md</code>,
-        <code>.json</code>). Re-importing the same archive <em>with the same project
-        selected</em> is safe — entries already present are skipped. Changing the
-        project re-imports them, because "already present" is per-project.
-        Or, for a large archive, from a shell:
-    </p>
-    <pre class="zip-import-cmd"><code>{{ zip_import_command }}</code></pre>
-    <p class="zip-import-hint">
-        Add <code>--project owner/repo</code> to attach a project,
-        <code>--agent NAME</code> to label them as that agent's output,
-        <code>--triage</code> to queue triage,
-        <code>--verify-versions</code> to map cited files and whether the proposed patch applies onto every active release branch,
-        <code>--find-introduction</code> to date the vulnerable code and list the releases containing it.
-    </p>
+        <p class="zip-import-hint">
+            One report per file (<code>.eml</code>, <code>.txt</code>, <code>.md</code>,
+            <code>.json</code>). Re-importing the same archive <em>with the same project
+            selected</em> is safe — entries already present are skipped. Changing the
+            project re-imports them, because "already present" is per-project.
+            Or, for a large archive, from a shell:
+        </p>
+        <pre class="zip-import-cmd"><code>{{ zip_import_command }}</code></pre>
+        <p class="zip-import-hint">
+            Add <code>--project owner/repo</code> to attach a project,
+            <code>--agent NAME</code> to label them as that agent's output,
+            <code>--triage</code> to queue triage,
+            <code>--verify-versions</code> to map cited files and whether the proposed patch applies onto every active release branch,
+            <code>--find-introduction</code> to date the vulnerable code and list the releases containing it.
+        </p>
 
-    {# Imported archives, with the undo. A scanner bundle is one archive's worth #}
-    {# of reports, so dropping it is a single decision — and a scan of the wrong #}
-    {# branch or against the wrong project otherwise needs a shell to unpick. #}
-    {% if archives %}
-    <table class="zip-archives">
-        <caption>Imported archives</caption>
-        <thead>
-            <tr><th>Archive</th><th>Reports</th><th>Agent</th><th>Imported</th><th></th></tr>
-        </thead>
-        <tbody>
-            {% for archive in archives %}
-            <tr>
-                <td><code>{{ archive.source_archive }}</code></td>
-                <td>
-                    {{ archive.total }}
-                    {% if archive.findings %}<span class="muted">({{ archive.findings }} findings)</span>{% endif %}
-                    {% if archive.touched %}<span class="zip-archives-touched" title="Already triaged or ruled on — dropping loses that work">{{ archive.touched }} triaged</span>{% endif %}
-                </td>
-                <td>
-                    {# Relabel: the backfill for an archive imported before reports #}
-                    {# had an agent, since re-uploading it dedups every entry. Blank #}
-                    {# clears the label — people sent these. #}
-                    <form method="post" action="{% url 'dashboard:security_archive_set_agent' %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="agent" value="{{ agent_scope }}">
-                        <input type="hidden" name="archive" value="{{ archive.source_archive }}">
-                        <input type="text" name="source_agent" value="{{ archive.agent }}"
-                               list="known-agents" placeholder="none"
-                               autocapitalize="none" spellcheck="false"
-                               aria-label="Agent that produced {{ archive.source_archive }}">
-                        <button type="submit" class="action-btn">Set</button>
-                    </form>
-                    {% if archive.agent_mixed %}<span class="muted" title="Rows from this archive carry different agent labels; Set makes them one">mixed</span>{% endif %}
-                </td>
-                <td class="muted">{{ archive.last_seen|timesince }} ago</td>
-                <td>
-                    {# Plain form, htmx-enhanced. hx-confirm is the codebase's way #}
-                    {# of guarding a destructive button (see _anti_pattern_row), and #}
-                    {# without htmx the form still submits and redirects — no inline #}
-                    {# JS either way. The view answers htmx with HX-Redirect rather #}
-                    {# than a fragment because dropping an archive changes the row, #}
-                    {# the list and every tab count. #}
-                    <form method="post" action="{% url 'dashboard:security_archive_drop' %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="agent" value="{{ agent_scope }}">
-                        <input type="hidden" name="archive" value="{{ archive.source_archive }}">
-                        <button type="submit" class="action-btn reject"
-                                hx-post="{% url 'dashboard:security_archive_drop' %}"
-                                hx-include="closest form"
-                                hx-confirm="Delete all {{ archive.total }} report(s) from {{ archive.source_archive }}{% if archive.touched %}, including {{ archive.touched }} already triaged or ruled on{% endif %}? This cannot be undone.">
-                            🗑 Drop
-                        </button>
-                    </form>
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-    {% endif %}
-</section>
+        {# Imported archives, with the undo. A scanner bundle is one archive's worth #}
+        {# of reports, so dropping it is a single decision — and a scan of the wrong #}
+        {# branch or against the wrong project otherwise needs a shell to unpick. #}
+        {% if archives %}
+        <table class="zip-archives">
+            <caption>Imported archives</caption>
+            <thead>
+                <tr><th>Archive</th><th>Reports</th><th>Agent</th><th>Imported</th><th></th></tr>
+            </thead>
+            <tbody>
+                {% for archive in archives %}
+                <tr>
+                    <td><code>{{ archive.source_archive }}</code></td>
+                    <td>
+                        {{ archive.total }}
+                        {% if archive.findings %}<span class="muted">({{ archive.findings }} findings)</span>{% endif %}
+                        {% if archive.touched %}<span class="zip-archives-touched" title="Already triaged or ruled on — dropping loses that work">{{ archive.touched }} triaged</span>{% endif %}
+                    </td>
+                    <td>
+                        {# Relabel: the backfill for an archive imported before reports #}
+                        {# had an agent, since re-uploading it dedups every entry. Blank #}
+                        {# clears the label — people sent these. #}
+                        <form method="post" action="{% url 'dashboard:security_archive_set_agent' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="agent" value="{{ agent_scope }}">
+                            <input type="hidden" name="archive" value="{{ archive.source_archive }}">
+                            <input type="text" name="source_agent" value="{{ archive.agent }}"
+                                   list="known-agents" placeholder="none"
+                                   autocapitalize="none" spellcheck="false"
+                                   aria-label="Agent that produced {{ archive.source_archive }}">
+                            <button type="submit" class="action-btn">Set</button>
+                        </form>
+                        {% if archive.agent_mixed %}<span class="muted" title="Rows from this archive carry different agent labels; Set makes them one">mixed</span>{% endif %}
+                    </td>
+                    <td class="muted">{{ archive.last_seen|timesince }} ago</td>
+                    <td>
+                        {# Plain form, htmx-enhanced. hx-confirm is the codebase's way #}
+                        {# of guarding a destructive button (see _anti_pattern_row), and #}
+                        {# without htmx the form still submits and redirects — no inline #}
+                        {# JS either way. The view answers htmx with HX-Redirect rather #}
+                        {# than a fragment because dropping an archive changes the row, #}
+                        {# the list and every tab count. #}
+                        <form method="post" action="{% url 'dashboard:security_archive_drop' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="agent" value="{{ agent_scope }}">
+                            <input type="hidden" name="archive" value="{{ archive.source_archive }}">
+                            <button type="submit" class="action-btn reject"
+                                    hx-post="{% url 'dashboard:security_archive_drop' %}"
+                                    hx-include="closest form"
+                                    hx-confirm="Delete all {{ archive.total }} report(s) from {{ archive.source_archive }}{% if archive.touched %}, including {{ archive.touched }} already triaged or ruled on{% endif %}? This cannot be undone.">
+                                🗑 Drop
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+    </section>
+</details>
 
 {# Review by people who aren't the operator. A security backlog on an ASF project #}
 {# gets ruled on by the PMC, and they are not going to be handed a Tailscale #}
@@ -363,98 +404,110 @@
 {# out, into a Sheet with the ACL the project already trusts, edits back in. #}
 {# Deliberately not the Sheets API: that wants a Google Cloud project, an OAuth #}
 {# client and a consent screen configured by hand before one row moves. #}
-<section class="sheet-sync" aria-label="Share the backlog for outside review">
-    <h3>Review with the PMC</h3>
-    <p class="zip-import-hint">
-        Export this list as a spreadsheet, share it with whoever rules on these
-        reports, then import their edits back. Only
-        <code>status</code>, <code>severity</code>, <code>duplicate_of_cve</code>,
-        <code>external_notes</code>, <code>operator_notes</code>,
-        <code>fix_branch_primary</code>, <code>fix_branch_all</code> and
-        <code>fix_merged_upstream</code> come back in — every other column is
-        read-only context. A column you delete on the way back is "no instruction",
-        not "blank the field". Keep the <code>check</code> column: it's what stops a
-        stale sheet overwriting a ruling you made after exporting it.
-    </p>
+<details class="sec-tool sec-tool-sheet">
+    <summary>Review with the PMC
+        <span class="sec-tool-note">CSV out to a shared sheet, edits back in</span>
+        {# Outside the note: the note hides on a phone, and a pending undo is #}
+        {# the one thing in these summaries worth a line there too. #}
+        {% if has_undo %}<span class="sec-tool-flag">undo available</span>{% endif %}
+    </summary>
+    <section class="sheet-sync" aria-label="Share the backlog for outside review">
+        <p class="zip-import-hint">
+            Export this list as a spreadsheet, share it with whoever rules on these
+            reports, then import their edits back. Only
+            <code>status</code>, <code>severity</code>, <code>duplicate_of_cve</code>,
+            <code>external_notes</code>, <code>operator_notes</code>,
+            <code>fix_branch_primary</code>, <code>fix_branch_all</code> and
+            <code>fix_merged_upstream</code> come back in — every other column is
+            read-only context. A column you delete on the way back is "no instruction",
+            not "blank the field". Keep the <code>check</code> column: it's what stops a
+            stale sheet overwriting a ruling you made after exporting it.
+        </p>
 
-    {# Said at the button, not just in docs/security-design.md §4.9. This is the #}
-    {# one feature here that deliberately moves report data off this machine, and #}
-    {# a link-shared sheet of unfixed vulnerabilities is a public one. #}
-    <p class="sheet-sync-warning">
-        These are unfixed vulnerability reports. Wherever you put this file
-        inherits them — share the sheet with named people, not with a link.
-    </p>
+        {# Said at the button, not just in docs/security-design.md §4.9. This is the #}
+        {# one feature here that deliberately moves report data off this machine, and #}
+        {# a link-shared sheet of unfixed vulnerabilities is a public one. #}
+        <p class="sheet-sync-warning">
+            These are unfixed vulnerability reports. Wherever you put this file
+            inherits them — share the sheet with named people, not with a link.
+        </p>
 
-    {# The row cap, said before the click. A cap applied silently means the #}
-    {# operator shares "the security backlog" and the bottom of it isn't in the #}
-    {# file — the same lie MAX_CELL_CHARS refuses to tell about a truncated cell. #}
-    {% if export_capped %}
-    <p class="sheet-sync-warning">
-        This install has {{ export_total }} reports and the export stops at
-        {{ export_cap }} — the sheet will hold the top {{ export_cap }} in the
-        order below, not everything. For the lot, use
-        <code>manage.py export_security_csv</code>, which has no cap.
-    </p>
-    {% endif %}
+        {# The row cap, said before the click. A cap applied silently means the #}
+        {# operator shares "the security backlog" and the bottom of it isn't in the #}
+        {# file — the same lie MAX_CELL_CHARS refuses to tell about a truncated cell. #}
+        {% if export_capped %}
+        <p class="sheet-sync-warning">
+            This install has {{ export_total }} reports and the export stops at
+            {{ export_cap }} — the sheet will hold the top {{ export_cap }} in the
+            order below, not everything. For the lot, use
+            <code>manage.py export_security_csv</code>, which has no cap.
+        </p>
+        {% endif %}
 
-    {# sort as well as status: the export honours whichever ordering the page is #}
-    {# showing, so the cap keeps the rows the operator is actually looking at. #}
-    <div class="sheet-sync-row">
-        <a class="action-btn"
-           href="{% url 'dashboard:security_export_csv' %}?sort={{ active_sort }}{% if active_status != 'all' %}&amp;status={{ active_status|urlencode }}{% endif %}{{ agent_query }}{{ project_query }}">
-            ⬇ Export CSV{% if active_status != 'all' %} ({{ active_status }}){% endif %}{% if agent_scope != 'all' %} — {{ agent_scope_label }}{% endif %}
-        </a>
-        <a class="action-btn sheet-sync-full"
-           href="{% url 'dashboard:security_export_csv' %}?full=1&amp;sort={{ active_sort }}{% if active_status != 'all' %}&amp;status={{ active_status|urlencode }}{% endif %}{{ agent_query }}{{ project_query }}"
-           title="Also include the raw report text and any proposed patch — bigger, and a good deal more sensitive to leave in a shared Drive">
-            ⬇ Export CSV (full text)
-        </a>
-        {# Not a slice of this list: the agree/disagree rate is a property of the #}
-        {# operator-plus-model pair across every project, so it takes no status or #}
-        {# agent filter and sits on its own. Counts only, no report text. #}
-        <a class="action-btn"
-           href="{% url 'dashboard:security_agreement_csv' %}"
-           title="How often you agreed vs. disagreed with the machine's triage verdict, per project and overall — counts only, no report text">
-            ⬇ Export agreement stats
-        </a>
-    </div>
+        {# sort as well as status: the export honours whichever ordering the page is #}
+        {# showing, so the cap keeps the rows the operator is actually looking at. #}
+        <div class="sheet-sync-row">
+            <a class="action-btn"
+               href="{% url 'dashboard:security_export_csv' %}?sort={{ active_sort }}{% if active_status != 'all' %}&amp;status={{ active_status|urlencode }}{% endif %}{{ agent_query }}{{ project_query }}">
+                ⬇ Export CSV{% if active_status != 'all' %} ({{ active_status }}){% endif %}{% if agent_scope != 'all' %} — {{ agent_scope_label }}{% endif %}
+            </a>
+            <a class="action-btn sheet-sync-full"
+               href="{% url 'dashboard:security_export_csv' %}?full=1&amp;sort={{ active_sort }}{% if active_status != 'all' %}&amp;status={{ active_status|urlencode }}{% endif %}{{ agent_query }}{{ project_query }}"
+               title="Also include the raw report text and any proposed patch — bigger, and a good deal more sensitive to leave in a shared Drive">
+                ⬇ Export CSV (full text)
+            </a>
+            {# Not a slice of this list: the agree/disagree rate is a property of the #}
+            {# operator-plus-model pair across every project, so it takes no status or #}
+            {# agent filter and sits on its own. Counts only, no report text. #}
+            <a class="action-btn"
+               href="{% url 'dashboard:security_agreement_csv' %}"
+               title="How often you agreed vs. disagreed with the machine's triage verdict, per project and overall — counts only, no report text">
+                ⬇ Export agreement stats
+            </a>
+        </div>
 
-    <form method="post" action="{% url 'dashboard:security_import_csv' %}"
-          enctype="multipart/form-data" class="sheet-sync-form">
-        {% csrf_token %}
-        <input type="file" name="csv_file" accept=".csv,text/csv" required
-               aria-label="Reviewed CSV to import">
-        <label title="Report what every row would do and write nothing">
-            <input type="checkbox" name="dry_run"> Dry run
-        </label>
-        <label title="Apply rows whose report changed here after the export. Off by default: the alternative to refusing is silently picking a winner.">
-            <input type="checkbox" name="force"> Let the sheet win on conflicts
-        </label>
-        <button type="submit" class="action-btn post">⬆ Import edits</button>
-    </form>
+        <form method="post" action="{% url 'dashboard:security_import_csv' %}"
+              enctype="multipart/form-data" class="sheet-sync-form">
+            {% csrf_token %}
+            <input type="file" name="csv_file" accept=".csv,text/csv" required
+                   aria-label="Reviewed CSV to import">
+            <label title="Report what every row would do and write nothing">
+                <input type="checkbox" name="dry_run"> Dry run
+            </label>
+            <label title="Apply rows whose report changed here after the export. Off by default: the alternative to refusing is silently picking a winner.">
+                <input type="checkbox" name="force"> Let the sheet win on conflicts
+            </label>
+            <button type="submit" class="action-btn post">⬆ Import edits</button>
+        </form>
 
-    {# One level back, no redo. Shows only when the last import left a snapshot, #}
-    {# so the operator isn't offered a press that does nothing. Restores only the #}
-    {# writable fields the sheet owns — a worker triage run or a dashboard verdict #}
-    {# typed between the export and the import is left alone. #}
-    {% if has_undo %}
-    <form method="post" action="{% url 'dashboard:security_undo_import' %}" class="sheet-sync-undo">
-        {% csrf_token %}
-        <button type="submit" class="action-btn reject"
-                hx-post="{% url 'dashboard:security_undo_import' %}"
-                hx-confirm="Restore the writable state of every report the last sheet import changed? This goes back one import only — there is no redo, and anything the sheet didn't own (triage runs, dashboard verdicts) is left as it is.">
-            ↩ Undo last import
-        </button>
-    </form>
-    {% endif %}
+        {# One level back, no redo. Shows only when the last import left a snapshot, #}
+        {# so the operator isn't offered a press that does nothing. Restores only the #}
+        {# writable fields the sheet owns — a worker triage run or a dashboard verdict #}
+        {# typed between the export and the import is left alone. #}
+        {% if has_undo %}
+        <form method="post" action="{% url 'dashboard:security_undo_import' %}" class="sheet-sync-undo">
+            {% csrf_token %}
+            <button type="submit" class="action-btn reject"
+                    hx-post="{% url 'dashboard:security_undo_import' %}"
+                    hx-confirm="Restore the writable state of every report the last sheet import changed? This goes back one import only — there is no redo, and anything the sheet didn't own (triage runs, dashboard verdicts) is left as it is.">
+                ↩ Undo last import
+            </button>
+        </form>
+        {% endif %}
 
-    <p class="zip-import-hint">
-        Download the sheet as <em>Comma-separated values</em> — not .xlsx.
-        From a shell, <code>manage.py export_security_csv --out</code> and
-        <code>manage.py import_security_csv reviewed.csv --dry-run</code>.
-    </p>
-</section>
+        <p class="zip-import-hint">
+            Download the sheet as <em>Comma-separated values</em> — not .xlsx.
+            From a shell, <code>manage.py export_security_csv --out</code> and
+            <code>manage.py import_security_csv reviewed.csv --dry-run</code>.
+        </p>
+    </section>
+</details>
 
+{% include "dashboard/_security_cve_token_card.html" %}
+</div>
+
+{# The two read filters, side by side: they narrow the list below and nothing else. #}
+<div class="sec-filters">
 {# The CVE lookup: punch in an id, get the local entry. One exact assigned-CVE #}
 {# hit goes straight to the report; several (duplicates) or only NVD-match #}
 {# hits get the filtered list. A plain GET form — no JS needed. #}
@@ -497,8 +550,27 @@
     <noscript><button type="submit" class="action-btn" style="font-size: 0.85rem; padding: 0.3rem 0.7rem;">Go</button></noscript>
 </form>
 {% endif %}
+</div>
 
-<div class="tab-bar">
+{# Phones get the status tabs as one select: fourteen tabs wrapped to five rows #}
+{# there, and nothing else on the page says which one is active, so a scrolling #}
+{# strip could hide it. A plain GET form in the project filter's idiom, carrying #}
+{# the rest of the view; display:none (and so never submitted) on wider screens. #}
+<form method="get" action="{% url 'dashboard:security_list' %}" class="security-sort status-picker">
+    <label for="filter-status">Status:</label>
+    <select id="filter-status" name="status" onchange="this.form.submit()">
+        {% if cve_filter %}<option value="" selected disabled>CVE lookup: {{ cve_filter }}</option>{% endif %}
+        {% for tab in status_tabs %}
+        <option value="{{ tab.key }}"{% if active_status == tab.key and not cve_filter %} selected{% endif %}>{{ tab.label }} ({{ tab.count }})</option>
+        {% endfor %}
+    </select>
+    <input type="hidden" name="sort" value="{{ active_sort }}">
+    {% if agent_scope != 'all' %}<input type="hidden" name="agent" value="{{ agent_scope }}">{% endif %}
+    {% if active_project %}<input type="hidden" name="project" value="{{ active_project }}">{% endif %}
+    <noscript><button type="submit" class="action-btn">Go</button></noscript>
+</form>
+
+<div class="tab-bar status-tabs">
     {% for tab in status_tabs %}
     <a href="{% url 'dashboard:security_list' %}?sort={{ active_sort }}{% if tab.key != 'all' %}&amp;status={{ tab.key|urlencode }}{% endif %}{{ agent_query }}{{ project_query }}"
        {% if active_status == tab.key and not cve_filter %}class="active"{% endif %}>

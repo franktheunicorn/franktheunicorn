@@ -3,12 +3,9 @@
 {# (never rendered back) and an empty submit clears the row. Collapsed by #}
 {# default — it is plumbing, not the page's job. #}
 {% if cve_api_pmcs %}
-<details style="margin-bottom: 1rem; background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 0.5rem 0.75rem;">
-    <summary style="font-size: 0.85rem; cursor: pointer;">
-        ASF CVE process tokens
-        <span class="muted" style="font-size: 0.8rem;">
-            — from cveprocess.apache.org/users/token (browser login); they live for hours
-        </span>
+<details class="sec-tool sec-tool-tokens">
+    <summary>ASF CVE process tokens
+        <span class="sec-tool-note">from cveprocess.apache.org/users/token (browser login); they live for hours</span>
     </summary>
     <table style="font-size: 0.85rem; margin-top: 0.5rem; border-collapse: collapse;">
         <tr>

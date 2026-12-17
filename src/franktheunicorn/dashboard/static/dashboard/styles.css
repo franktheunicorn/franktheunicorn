@@ -438,16 +438,41 @@ thead th { border-bottom: 2px solid var(--border); }
 .triage-queued { background: var(--blue-bg); color: var(--blue); }
 .triage-failed { background: var(--red-bg); color: var(--red); }
 
-/* Bulk zip import on the security page. Kept visible rather than behind a
-   disclosure — the whole point is that the button and the equivalent shell
-   command are there to be seen — so it stays to about three lines tall. */
-.zip-import {
+/* The security page's folded tool panels: the bulk buttons past the everyday
+   two, the zip import, the PMC sheet and the CVE token card. Each is a native
+   <details> (no JS) whose summary says what is inside, so the reports start
+   near the top instead of ~1500px down. The panel is the box; the sections
+   inside it have none of their own. */
+.sec-tools { margin-bottom: 1rem; }
+.sec-tool {
+    background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 0.5rem 0.75rem;
-    margin-bottom: 1rem;
-    font-size: 0.85rem;
+    padding: 0.45rem 0.75rem;
+    margin-bottom: 0.4rem;
 }
+.sec-tool > summary { cursor: pointer; font-size: 0.85rem; font-weight: 600; }
+.sec-tool[open] > summary { margin-bottom: 0.4rem; }
+.sec-tool-note { font-weight: normal; font-size: 0.8rem; color: var(--muted); }
+.sec-tool-flag { font-size: 0.8rem; color: var(--yellow-text); margin-left: 0.3rem; }
+.sec-tool-group { margin: 0.4rem 0 0.7rem; }
+.sec-tool-group h4 { font-size: 0.8rem; margin: 0 0 0.35rem; }
+.sec-tool-buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+/* CVE lookup and project filter share a row; their forms wrap on a phone. */
+.sec-filters { display: flex; flex-wrap: wrap; column-gap: 1.25rem; align-items: center; }
+/* The security page's status picker: phones only (see the 600px block). */
+.status-picker { display: none; }
+/* Email Activity, Learned Guidance, Match CVEs: pages, so links, not buttons. */
+.sec-links { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; font-size: 0.85rem; }
+.sec-links a { text-decoration: none; white-space: nowrap; }
+.sec-links a:hover { text-decoration: underline; }
+
+/* Bulk zip import on the security page. It used to stay out of any disclosure
+   so the button and the equivalent shell command were there to be seen, at
+   about three lines tall; it grew to five checkboxes, two hints, the command
+   and a row per imported archive, so it now folds, with both doors named in
+   its summary and the panel open on an install with no reports yet. */
+.zip-import { font-size: 0.85rem; }
 .zip-import-triage {
     display: inline-flex;
     align-items: center;
@@ -475,18 +500,11 @@ thead th { border-bottom: 2px solid var(--border); }
 }
 .zip-import-cmd code { white-space: pre; }
 
-/* Share-with-the-PMC block: CSV out, edits back in. Borrows the zip-import
-   box's shape because it's the same kind of thing in the same place — a bulk
-   door with a hint under it — and two different-looking panels stacked would
-   read as two unrelated features. */
-.sheet-sync {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 0.5rem 0.75rem;
-    margin-bottom: 1rem;
-    font-size: 0.85rem;
-}
-.sheet-sync h3 { font-size: 0.9rem; margin: 0.25rem 0 0.35rem; }
+/* Share-with-the-PMC block: CSV out, edits back in. Folds into the same
+   .sec-tool panel as the zip import because it's the same kind of thing in the
+   same place — a bulk door with a hint under it — and two different-looking
+   panels stacked would read as two unrelated features. */
+.sheet-sync { font-size: 0.85rem; }
 .sheet-sync-row {
     display: flex;
     flex-wrap: wrap;
@@ -880,6 +898,15 @@ td code { overflow-wrap: anywhere; }
     .tab-bar-grouped { display: none; }
     .queue-picker { display: flex; align-items: center; gap: 0.5rem; flex-basis: 100%; }
     .queue-picker select { flex: 1; }
+    /* Security page: a folded panel is one line on a phone. Its summary note
+       (the scope, the shell command) wrapped each to two; the scope note just
+       above already says what the bulk actions act on. */
+    .sec-tool > summary .sec-tool-note { display: none; }
+    .sec-tool { padding: 0.4rem 0.6rem; }
+    /* Fourteen status tabs wrapped to five rows; one select is a line. */
+    .status-tabs { display: none; }
+    .status-picker { display: flex; align-items: center; gap: 0.5rem; }
+    .status-picker select { flex: 1; font-size: 0.85rem; }
     .empty-state img { max-width: 80px; }
     header h1 img { width: 22px; height: 17px; }
     .filter-bar { gap: 0.4rem 0.5rem; }
