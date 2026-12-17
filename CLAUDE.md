@@ -96,7 +96,19 @@ src/franktheunicorn/
                      #   then the built-in Spark table keyed on build_and_test.yml's
                      #   job and step names, then a short generic one), the base
                      #   branch, and one model call per PR for what is left. A
-                     #   rule-explained PR costs no model call. The model returns a
+                     #   rule-explained PR costs no model call. What the model
+                     #   and rules read: each failed job's log excerpt cut at
+                     #   the last `##[error]` (what follows is cleanup) with
+                     #   JVM WARN/INFO chatter dropped, *and* its annotations —
+                     #   GitHub's only record of a runner that died or a job
+                     #   stopped at its time limit. A test reporter's check run
+                     #   (Spark's `Report test results`) lists among a run's
+                     #   jobs with no steps; it is `reporter`, its annotations
+                     #   are every failed test of the run, and log-less jobs of
+                     #   that run fold into its finding. A `run_wide` rule
+                     #   (no previous sha, sync conflict) does the same for
+                     #   log-less jobs at its step. Logs are spread one per
+                     #   distinct failed step before a second of any. The model returns a
                      #   category, cause and fix per root cause, never the comment:
                      #   compose_comment assembles it, so the greeting and sign-off
                      #   are the project's and a log line cannot become the text.
