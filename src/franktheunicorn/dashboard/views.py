@@ -7232,7 +7232,12 @@ def branch_ci_list(request: HttpRequest) -> HttpResponse:
             project__owner=parsed_project[0], project__repo=parsed_project[1]
         )
     open_incidents = list(incidents_qs.filter(status="open").order_by("-created_at"))
-    resolved = list(incidents_qs.filter(status="resolved").order_by("-resolved_at")[:50])
+    # CI that has passed since is not something to act on: the page lists what
+    # is still red, and keeps the back-to-green ones folded away (the template's
+    # <details>, closed unless ?show=resolved).
+    resolved_qs = incidents_qs.filter(status="resolved")
+    resolved_total = resolved_qs.count()
+    resolved = list(resolved_qs.order_by("-resolved_at")[:50])
     series = list(series_qs.order_by("project__owner", "project__repo", "branch", "workflow_name"))
     last_sweep = WorkerCommand.objects.filter(command=SWEEP_COMMAND).order_by("-created_at").first()
     configs = _project_configs_by_name()
@@ -7243,6 +7248,8 @@ def branch_ci_list(request: HttpRequest) -> HttpResponse:
         {
             "open_incidents": open_incidents,
             "resolved_incidents": resolved,
+            "resolved_total": resolved_total,
+            "show_resolved": request.GET.get("show") == "resolved",
             "series": series,
             "red_series": sum(1 for s in series if s.is_red),
             "last_sweep": last_sweep,

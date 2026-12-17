@@ -944,6 +944,7 @@ def _resolve(
     incident.resolved_sha = green.head_sha
     incident.save()
     result.resolved += 1
+    requeue_recovered(incident)
     logger.info(
         "Branch CI: %s on %s is green again at %s (incident #%d closed)",
         series.workflow_name,
@@ -1460,6 +1461,51 @@ def requeue_affected(incident: BranchCIIncident, project_config: ProjectConfig) 
                 row.pull_request.number,
                 exc_info=True,
             )
+    return queued
+
+
+def requeue_recovered(incident: BranchCIIncident) -> int:
+    """Re-classify the CI Failures drafts that blamed this breakage, now it is green.
+
+    A draft whose finding is ``branch-ci:<pk>`` tells the author "this is
+    already failing on the base branch, not your change". Once the base branch
+    has passed since, that is no longer true and the draft should stop saying
+    so: re-queued at bulk priority, only drafts nobody has acted on, at most
+    ``ci_failure.max_per_run``. Never raises — a resolve must not fail on it.
+    """
+    from franktheunicorn.security.queue import queue_ci_failure_classification
+
+    marker = f"branch-ci:{incident.pk}"
+    queued = 0
+    try:
+        cap = _project_config_for(incident.project).ci_failure.max_per_run
+        rows = CIFailureAssessment.objects.filter(
+            pull_request__project=incident.project,
+            pull_request__state="open",
+            head_sha=F("pull_request__head_sha"),
+            status="classified",
+            disposition="pending",
+        ).select_related("pull_request")
+        for row in rows:
+            if not any(f.rule == marker for f in findings_from(row.failures)):
+                continue
+            if queued >= cap:
+                break
+            if queue_ci_failure_classification(row.pull_request):
+                queued += 1
+    except Exception:
+        logger.warning(
+            "Branch CI: could not re-queue the drafts incident #%d explained",
+            incident.pk,
+            exc_info=True,
+        )
+    if queued:
+        logger.info(
+            "Branch CI: incident #%d is green again; re-classifying %d CI-failure draft(s) "
+            "that blamed it",
+            incident.pk,
+            queued,
+        )
     return queued
 
 

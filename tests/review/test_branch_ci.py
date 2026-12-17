@@ -50,6 +50,7 @@ from franktheunicorn.review.branch_ci import (
     read_series,
     record_verdict,
     requeue_affected,
+    requeue_recovered,
     score_suspects,
     sweep,
     sweep_project,
@@ -777,6 +778,26 @@ class TestSweepProject:
         dated = BranchCIIncidentFactory(first_bad_run_id=3, first_bad_at=NOW)
         assert branch_ci._green_since(dated, dataclasses.replace(newer, created_at=None))
 
+    def test_resolving_re_queues_the_drafts_that_blamed_it(self, spark: Project) -> None:
+        _sweep(spark, self._forge([_run(3, "failure", BAD, hours_ago=2)]), dig=False)
+        incident = BranchCIIncident.objects.get()
+        pr = PullRequestFactory(project=spark, base_branch="master", head_sha="h", ci_status="fail")
+        CIFailureAssessmentFactory(
+            pull_request=pr,
+            status="classified",
+            failures=[{"jobs": [SQL_JOB], "rule": f"branch-ci:{incident.pk}", "summary": "x"}],
+        )
+        _sweep(
+            spark,
+            self._forge(
+                [_run(4, "success", "fixed", hours_ago=1), _run(3, "failure", BAD, hours_ago=2)]
+            ),
+            dig=False,
+        )
+        incident.refresh_from_db()
+        assert incident.status == "resolved"
+        assert WorkerCommand.objects.filter(command="classify_pr_ci", pull_request=pr).exists()
+
     def test_a_new_breakage_after_a_resolved_one_is_a_new_incident(self, spark: Project) -> None:
         _sweep(spark, self._forge([_run(3, "failure", BAD, hours_ago=3)]), dig=False)
         _sweep(spark, self._forge([_run(4, "success", "fixed", hours_ago=2)]), dig=False)
@@ -1260,6 +1281,20 @@ class TestCIFailuresHandOff:
         assert queued == 1
         (command,) = WorkerCommand.objects.filter(command="classify_pr_ci")
         assert command.pull_request == fresh.pull_request
+
+    def test_green_again_re_queues_the_drafts_that_blamed_it(self, spark: Project) -> None:
+        incident = self._incident(spark)
+        marker = f"branch-ci:{incident.pk}"
+        cited = self._row(spark, [SQL_JOB])
+        cited.failures[0]["rule"] = marker
+        cited.save()
+        posted = self._row(spark, [SQL_JOB], disposition="posted")
+        posted.failures[0]["rule"] = marker
+        posted.save()
+        self._row(spark, [SQL_JOB])  # never cited the incident
+        assert requeue_recovered(incident) == 1
+        (command,) = WorkerCommand.objects.filter(command="classify_pr_ci")
+        assert command.pull_request == cited.pull_request
 
     def test_requeue_is_capped(self, spark: Project) -> None:
         incident = self._incident(spark)
