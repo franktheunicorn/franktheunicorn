@@ -1289,6 +1289,7 @@ def ci_failure_post(request: HttpRequest, pr_id: int) -> HttpResponse:
     from franktheunicorn.backends.base import ReviewBody
     from franktheunicorn.backends.mentions import escape_handles, normalize_allowlist
     from franktheunicorn.review.ci_failure import post_blocker, record_posted
+    from franktheunicorn.review.comment_cleanup import retract_superseded
 
     # The author is the one person this comment is for; anyone else named in
     # it (by the model, or quoted from a log) is backticked unless allowlisted.
@@ -1298,17 +1299,23 @@ def ci_failure_post(request: HttpRequest, pr_id: int) -> HttpResponse:
     if client is None:
         return refuse("Cannot comment: no forge client/token configured.")
     comment: object = None
+    kind = "issue-comment"
     try:
         try:
             if request.POST.get("force") != "1":
                 blocker = post_blocker(client, row)  # type: ignore[arg-type]
                 if blocker:
                     return refuse(f"Not posted: {blocker}.", post_blocked=True)
+            # The comment this one replaces is about an older commit: take it
+            # down first (review/comment_cleanup.py). Best-effort; a failure
+            # is logged and the new comment still goes out.
+            retract_superseded(client, row)  # type: ignore[arg-type]
             try:
                 comment = client.create_issue_comment(  # type: ignore[attr-defined]
                     pr.project.owner, pr.project.repo, pr.number, body
                 )
             except NotImplementedError:
+                kind = "review"
                 comment = client.create_review(  # type: ignore[attr-defined]
                     pr.project.owner,
                     pr.project.repo,
@@ -1321,7 +1328,7 @@ def ci_failure_post(request: HttpRequest, pr_id: int) -> HttpResponse:
         logger.exception("CI-failure comment failed for PR #%d", pr.number)
         return refuse("Comment failed (see web log).")
     comment_id = comment.get("id") if isinstance(comment, dict) else None
-    record_posted(row, body, comment_id if isinstance(comment_id, int) else None)
+    record_posted(row, body, comment_id if isinstance(comment_id, int) else None, kind)
     return _ci_failure_response(request, pr, note=f"Posted on {pr.project} #{pr.number}.")
 
 
@@ -1519,6 +1526,7 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
 
     from franktheunicorn.backends.base import ReviewBody
     from franktheunicorn.backends.mentions import escape_handles, normalize_allowlist
+    from franktheunicorn.review.comment_cleanup import retract_superseded
     from franktheunicorn.review.fork_setup import post_blocker, record_posted
 
     body = escape_handles(body, normalize_allowlist([pr.author, *_mention_allowlist()]))
@@ -1526,6 +1534,7 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
     if client is None:
         return refuse("Cannot comment: no forge client/token configured.")
     comment: object = None
+    kind = "issue-comment"
     try:
         try:
             if request.POST.get("force") != "1":
@@ -1534,11 +1543,16 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
                     # "Post anyway" only where it could: a build that has since
                     # been linked leaves nothing for the comment to be about.
                     return refuse(f"Not posted: {blocker}.", post_blocked=row.needs_author)
+            # The comment this one replaces is about an older commit: take it
+            # down first (review/comment_cleanup.py). Best-effort; a failure
+            # is logged and the new comment still goes out.
+            retract_superseded(client, row)  # type: ignore[arg-type]
             try:
                 comment = client.create_issue_comment(  # type: ignore[attr-defined]
                     pr.project.owner, pr.project.repo, pr.number, body
                 )
             except NotImplementedError:
+                kind = "review"
                 comment = client.create_review(  # type: ignore[attr-defined]
                     pr.project.owner,
                     pr.project.repo,
@@ -1551,7 +1565,7 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
         logger.exception("Fork-setup comment failed for PR #%d", pr.number)
         return refuse("Comment failed (see web log).")
     comment_id = comment.get("id") if isinstance(comment, dict) else None
-    record_posted(row, body, comment_id if isinstance(comment_id, int) else None)
+    record_posted(row, body, comment_id if isinstance(comment_id, int) else None, kind)
     return _fork_setup_response(request, pr, note=f"Posted on {pr.project} #{pr.number}.")
 
 

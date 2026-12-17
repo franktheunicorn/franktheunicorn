@@ -382,6 +382,7 @@ def run_worker(argv: Sequence[str] | None = None) -> None:
             while elapsed < poll_interval:
                 window_start = time.monotonic()
                 _schedule_branch_ci(project_configs)
+                _schedule_comment_cleanup(project_configs)
                 _drain_worker_commands(
                     operator_config,
                     # Interactive-only: the bulk pool (separate threads) handles
@@ -2762,6 +2763,7 @@ def _run_cycle_in(
             pool=pool,
         )
         _schedule_branch_ci(project_configs)
+        _schedule_comment_cleanup(project_configs)
         _drain_worker_commands(operator_config, min_priority=PRIORITY_INTERACTIVE)
 
     pool.work = review
@@ -2772,6 +2774,7 @@ def _run_cycle_in(
     # Branch CI rides on a bulk thread; queue it first so a broken master is
     # read while the poll works through the listings.
     _schedule_branch_ci(project_configs)
+    _schedule_comment_cleanup(project_configs)
 
     # The operator's PRs first: the runners start on them while the main thread
     # works through the project listings, and a PR refreshed here is "unchanged"
@@ -2874,6 +2877,7 @@ def _run_cycle_in(
         _drain_worker_commands(operator_config, min_priority=PRIORITY_INTERACTIVE)
         operator_scan()
         _schedule_branch_ci(project_configs)
+        _schedule_comment_cleanup(project_configs)
 
     # Every project is polled; now wait for the runners, taking the mid-cycle
     # sync's and the button presses' turns while they work.
@@ -3526,6 +3530,46 @@ def _schedule_branch_ci(project_configs: Sequence[object]) -> None:
             logger.info("Branch CI due for %s; sweep queued", ", ".join(due))
     except Exception:
         logger.exception("Could not schedule the branch-CI sweep")
+
+
+#: How often the main thread asks whether a posted CI-failure / fork-setup
+#: comment should come back down (review/comment_cleanup.py). The sweep is a
+#: bulk command; this is how often it is queued, and only when there is a
+#: posted comment still up on an open PR.
+_COMMENT_CLEANUP_SECONDS = 600.0
+_last_comment_cleanup = float("-inf")
+
+
+def _schedule_comment_cleanup(project_configs: Sequence[object]) -> None:
+    """Queue the stale-comment sweep every few minutes when there is anything to sweep.
+
+    From the same main-thread turns as :func:`_schedule_branch_ci`: "CI passed,
+    the comment saying it failed comes down" should not wait for a cycle on
+    Spark to end. Projects opt out with ``retract_stale_comment: false``; the
+    sweep reads that per row. Never raises.
+    """
+    global _last_comment_cleanup
+    now = time.monotonic()
+    if now - _last_comment_cleanup < _COMMENT_CLEANUP_SECONDS:
+        return
+    _last_comment_cleanup = now
+    try:
+        from franktheunicorn.config.models import ProjectConfig
+
+        if not any(
+            isinstance(pc, ProjectConfig)
+            and pc.enabled
+            and (pc.ci_failure.retract_stale_comment or pc.fork_setup.retract_stale_comment)
+            for pc in project_configs
+        ):
+            return
+        from franktheunicorn.review.comment_cleanup import has_candidates
+        from franktheunicorn.security.queue import queue_comment_cleanup
+
+        if has_candidates():
+            queue_comment_cleanup()
+    except Exception:
+        logger.exception("Could not schedule the stale-comment sweep")
 
 
 def _run_shepherding_pass(

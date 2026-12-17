@@ -477,6 +477,16 @@ def queue_fork_setup_scan(*, priority: int = PRIORITY_BULK, every_project: bool 
     return True
 
 
+def queue_comment_cleanup(*, priority: int = PRIORITY_BULK) -> bool:
+    """Queue the stale-comment sweep (review/comment_cleanup.py) unless one is in flight.
+
+    Targetless and bulk: one or two forge reads per comment the operator
+    posted from the CI Failures / Fork Setup tabs, and a delete for each that
+    no longer applies.
+    """
+    return queue_targetless("retract_stale_comments", priority=priority)
+
+
 def queue_branch_ci_sweep(*, priority: int = PRIORITY_BULK, force: bool = False) -> bool:
     """Queue the branch-CI sweep (review/branch_ci.py) unless one in flight covers it.
 

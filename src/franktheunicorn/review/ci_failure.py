@@ -1909,7 +1909,12 @@ def _learn(row: CIFailureAssessment, *, flaky: bool, causes: Collection[str] | N
             history.save(update_fields=["real_count", "last_failed_at", "updated_at"])
 
 
-def record_posted(row: CIFailureAssessment, body: str, comment_id: int | None = None) -> None:
+def record_posted(
+    row: CIFailureAssessment,
+    body: str,
+    comment_id: int | None = None,
+    kind: str = "issue-comment",
+) -> None:
     """The comment went out: remember it, and take it as the operator agreeing.
 
     A posted "this looks like a flake, re-run it" is the operator calling the
@@ -1924,6 +1929,9 @@ def record_posted(row: CIFailureAssessment, body: str, comment_id: int | None = 
     row.posted_at = timezone.now()
     row.posted_sha = row.head_sha
     row.forge_comment_id = comment_id
+    row.forge_comment_kind = kind
+    row.comment_retracted_at = None
+    row.comment_retract_reason = ""
     row.post_count += 1
     row.save()
     _learn(row, flaky=True, causes=("flake",))

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.contrib.messages import get_messages
 from django.test import Client
+from django.utils import timezone
 
 from franktheunicorn.core.models import (
     ForkSetupAssessment,
@@ -257,6 +258,33 @@ class TestEndpoints:
         forge.create_review.return_value = {"id": 7}
         _post(client, f"/pr/{row.pull_request_id}/fork-setup/post/", forge)
         forge.create_review.assert_called_once()
+        row.refresh_from_db()
+        assert row.forge_comment_kind == "review"
+
+    def test_post_takes_the_older_comment_down_first(
+        self, client: Client, project: Project
+    ) -> None:
+        row = _row(project, forge_comment_id=12, posted_sha="head0")
+        forge = _forge()
+        forge.delete_issue_comment.side_effect = RuntimeError("forge down")
+        html = _post(client, f"/pr/{row.pull_request_id}/fork-setup/post/", forge)
+        # A delete that fails never stops the new comment.
+        assert "Posted on" in html
+        forge.delete_issue_comment.assert_called_once_with(
+            "apache", "spark", row.pull_request.number, 12
+        )
+        row.refresh_from_db()
+        assert row.forge_comment_id == 4321
+
+    def test_panel_says_the_comment_was_removed(self, client: Client, project: Project) -> None:
+        row = _row(
+            project,
+            disposition="posted",
+            comment_retracted_at=timezone.now(),
+            comment_retract_reason="CI passed",
+        )
+        html = client.get(f"/pr/{row.pull_request_id}/").content.decode()
+        assert "comment removed" in html and "CI passed" in html
 
     def test_approve(self, client: Client, project: Project) -> None:
         row = _approval_row(project)

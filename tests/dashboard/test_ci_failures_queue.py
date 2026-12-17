@@ -409,6 +409,25 @@ class TestPost:
         assert (review.event, review.body) == ("COMMENT", row.comment_body)
         row.refresh_from_db()
         assert row.disposition == "posted"
+        # A submitted review can't be deleted again; the sweep leaves it.
+        assert row.forge_comment_kind == "review"
+
+    def test_the_comment_about_an_older_commit_comes_down_first(
+        self, client: Client, project: Project
+    ) -> None:
+        row = _classified(project)
+        row.forge_comment_id = 1111
+        row.forge_comment_kind = "issue-comment"
+        row.posted_sha = "head0"
+        row.save()
+        forge = _forge()
+        _post(client, row.pull_request, forge)
+        forge.delete_issue_comment.assert_called_once_with(
+            "apache", "spark", row.pull_request.number, 1111
+        )
+        row.refresh_from_db()
+        assert (row.forge_comment_id, row.forge_comment_kind) == (4321, "issue-comment")
+        assert row.comment_retracted_at is None
 
     @pytest.mark.parametrize(
         ("forge_kwargs", "needle"),

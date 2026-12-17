@@ -28,6 +28,7 @@
       {% if fs.row.disposition == "posted" %}<span class="ok-note">&#10003; posted{% if fs.row.posted_at %} {{ fs.row.posted_at|timesince }} ago{% endif %}</span>
       {% elif fs.row.disposition == "dismissed" %}<span class="neutral-chip cif-chip">dismissed{% if fs.row.dismiss_reason %}: {{ fs.row.get_dismiss_reason_display }}{% endif %}</span>
       {% elif fs.row.posted_at %}<span class="warn-note" title="A fork-setup comment already went out on this PR, for commit {{ fs.row.posted_sha|slice:':7' }}">you told them {{ fs.row.posted_at|timesince }} ago</span>{% endif %}
+      {% if fs.row.comment_retracted_at %}<span class="fainter" title="Frank deleted the posted comment: {{ fs.row.comment_retract_reason }}">comment removed {{ fs.row.comment_retracted_at|timesince }} ago ({{ fs.row.comment_retract_reason }})</span>{% endif %}
       {% if fs.row.approved_at %}<span class="ok-note" title="Runs you approved on this PR">approved runs {{ fs.row.approved_at|timesince }} ago</span>{% endif %}
     {% endif %}
   </div>

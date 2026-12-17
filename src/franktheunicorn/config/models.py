@@ -1625,6 +1625,11 @@ class CIFailureConfig(BaseModel):
     # Authors to leave out of the automatic pass (bots, mostly). Exact logins.
     skip_authors: list[str] = Field(default_factory=list)
     rules: list[CIFailureRuleConfig] = Field(default_factory=list)
+    # Delete the posted comment again once it no longer applies: the PR's head
+    # moved past the commit it was about, or CI passed on that commit.
+    # Only ever the comment frank posted (its stored id), only on an open PR.
+    # review/comment_cleanup.py.
+    retract_stale_comment: bool = True
     # The comment's opening and closing lines. ``{author}``, ``{sha}`` (short)
     # and ``{base_branch}`` are filled in. The per-failure sections between
     # them come from the rules and the model.
@@ -1694,6 +1699,12 @@ class ForkSetupConfig(BaseModel):
     # and ``{base_branch}`` are filled in.
     comment_intro: str = DEFAULT_FORK_SETUP_INTRO
     comment_outro: str = DEFAULT_FORK_SETUP_OUTRO
+    # Delete the posted comment again once it no longer applies: the PR's head
+    # moved past the commit it was about, or no check on that commit needs
+    # setup any more (the fork's build is running or has run).
+    # Only ever the comment frank posted (its stored id), only on an open PR.
+    # review/comment_cleanup.py.
+    retract_stale_comment: bool = True
 
     @field_validator("max_per_run")
     @classmethod

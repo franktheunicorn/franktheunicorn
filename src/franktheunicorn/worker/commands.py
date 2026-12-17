@@ -43,6 +43,9 @@ Commands supported:
   branches (master, the release lines), open and close incidents, dig into the
   new ones, and send their alerts. Forge reads plus one model call per new
   incident.
+- ``retract_stale_comments``: delete posted CI-failure / fork-setup comments
+  that no longer apply — the head moved past the commit they were about, CI
+  passed, or the fork's setup started working (review/comment_cleanup.py).
 - ``dig_branch_ci``: dig into one incident again (``kwargs["incident_id"]``).
 - ``bisect_branch_ci``: bisect one incident on the failed part in the test
   runner's container (``kwargs["incident_id"]``, ``kwargs["trigger"]``),
@@ -133,6 +136,7 @@ _COMMAND_COST_TIER: dict[str, int] = {
     "check_cve_fixes_landed": 0,
     "diagnose_fork_setup": 0,
     "scan_fork_setup": 0,
+    "retract_stale_comments": 0,
     # Tier 1 — quick LLM or bounded container.
     "run_security_triage": 1,
     "run_security_sandbox": 1,
@@ -442,6 +446,7 @@ def _dispatch(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
         "diagnose_fork_setup": _diagnose_fork_setup,
         "scan_fork_setup": _scan_fork_setup,
         "scan_branch_ci": _scan_branch_ci,
+        "retract_stale_comments": _retract_stale_comments,
         "dig_branch_ci": _dig_branch_ci,
         "bisect_branch_ci": _bisect_branch_ci,
         "match_cves_to_reports": _match_cves_to_reports,
@@ -1151,6 +1156,16 @@ def _scan_fork_setup(cmd: WorkerCommand, operator_config: OperatorConfig) -> Non
         logger.info(cmd.log)
         return
     cmd.log = "\n".join(r.summary() for r in results)
+
+
+def _retract_stale_comments(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:
+    """Delete posted CI-failure / fork-setup comments that no longer apply."""
+    from franktheunicorn.review.comment_cleanup import sweep
+
+    result = sweep(operator_config)
+    cmd.log = result.summary()
+    if result.removed or result.failed or result.no_client:
+        logger.info(cmd.log)
 
 
 def _scan_branch_ci(cmd: WorkerCommand, operator_config: OperatorConfig) -> None:

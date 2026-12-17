@@ -41,6 +41,7 @@
     {% if cif.row.disposition == "posted" %}<span class="ok-note">&#10003; posted{% if cif.row.posted_at %} {{ cif.row.posted_at|timesince }} ago{% endif %}</span>
     {% elif cif.row.disposition == "dismissed" %}<span class="neutral-chip cif-chip">dismissed{% if cif.row.dismiss_reason %}: {{ cif.row.get_dismiss_reason_display }}{% endif %}</span>
     {% elif cif.row.posted_at %}<span class="warn-note" title="A CI comment already went out on this PR, for commit {{ cif.row.posted_sha|slice:':7' }}">you commented on this PR's CI {{ cif.row.posted_at|timesince }} ago</span>{% endif %}
+    {% if cif.row.comment_retracted_at %}<span class="fainter" title="Frank deleted the posted comment: {{ cif.row.comment_retract_reason }}">comment removed {{ cif.row.comment_retracted_at|timesince }} ago ({{ cif.row.comment_retract_reason }})</span>{% endif %}
   </div>
 
   {% if cif.row.is_classified %}
