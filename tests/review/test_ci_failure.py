@@ -1408,3 +1408,316 @@ class TestBranchCIBreakage:
         classify(row, SPARK, client, None)
         row.refresh_from_db()
         assert row.categories == ["lint"]
+
+
+# -- What the apache/spark backlog was missing -------------------------------
+#
+# Every case below is a shape that came back "unknown" on real Spark PRs: a
+# rule nobody had written, a test report read as a job, a log quoted from its
+# cleanup steps, a dead runner whose reason is only in its annotations.
+
+ZERO_SHA_LOG = (
+    "Traceback (most recent call last):\n"
+    '  File "/home/runner/work/spark/spark/./dev/run-tests.py", line 651, in <module>\n'
+    "subprocess.CalledProcessError: Command '['git', 'diff', '--name-only', '--no-renames', "
+    "'ae77bd17f2a1a0edd78e1394a77e6eee993a8019', '0000000000000000000000000000000000000000']' "
+    "returned non-zero exit status 128.\n"
+    "##[error]Process completed with exit code 1.\n"
+)
+REPORT = "Report test results"
+
+
+def _report(*tests: str, annotations: str = "") -> CIFailure:
+    return CIFailure(
+        check="Build",
+        job=REPORT,
+        conclusion="failure",
+        url="https://github.com/newbie/spark/runs/77",
+        linked_run=FORK_RUN,
+        annotations=annotations or "\n".join(f"FAILED: {t}.some case\n    boom" for t in tests),
+        tests=tests,
+        reporter=True,
+    )
+
+
+class TestSparkBacklogRules:
+    def test_a_first_push_with_no_previous_sha_is_one_push_again(self) -> None:
+        jobs = [
+            CIFailure(
+                check="Build", job=f"Run / Build modules: {m}", step="Run tests", log=ZERO_SHA_LOG
+            )
+            for m in ("sql", "core", "yarn")
+        ]
+        findings = merge_findings([f for f in (_rules(j) for j in jobs) if f is not None])
+        assert len(findings) == 1
+        finding = findings[0]
+        assert (finding.rule, finding.category, finding.cause) == (
+            "spark-zero-prev-sha",
+            "infra",
+            "setup",
+        )
+        assert len(finding.jobs) == 3
+        assert "@dependabot rebase" in finding.remediation
+        assert "Re-running this run will not help" in finding.remediation
+        assert "CalledProcessError" in finding.evidence  # the line that says it, quoted
+
+    def test_a_diff_against_a_real_sha_is_not_that(self) -> None:
+        log = ZERO_SHA_LOG.replace("0" * 40, "1" * 40)
+        failure = CIFailure(check="Build", job=SQL_JOB, step="Run tests", log=log)
+        assert _rules(failure) is None
+
+    def test_the_sparktestsupport_step_names_its_command(self) -> None:
+        failure = CIFailure(
+            check="Build",
+            job="Run / Check changes",
+            step="Test sparktestsupport",
+            log="AssertionError: Lists differ: ['AGENTS.override.md'] != []",
+        )
+        finding = _rules(failure)
+        assert finding is not None and finding.rule == "spark-sparktestsupport"
+        assert "python3 -m unittest discover -s dev/sparktestsupport/tests -t dev" in (
+            finding.remediation
+        )
+
+    def test_a_rate_limited_dependency_download_is_a_rerun(self) -> None:
+        log = (
+            "[error] download error: Caught java.io.IOException (Server returned HTTP "
+            "response code: 429 for URL: https://repo1.maven.org/maven2/com/thesamet/x.pom)"
+        )
+        finding = _rules(CIFailure(check="Build", job=SQL_JOB, step="Run tests", log=log), OTHER)
+        assert finding is not None
+        assert (finding.rule, finding.cause) == ("dependency-download", "flake")
+
+    def test_an_http_status_in_a_test_is_not_a_download_failure(self) -> None:
+        log = "[info] - returns 503 *** FAILED ***\n  status code: 503 was not 200"
+        failure = CIFailure(check="Build", job=SQL_JOB, step="Run tests", log=log)
+        assert _rules(failure, OTHER) is None
+
+    def test_a_job_stopped_at_its_time_limit_is_not_a_cancel(self) -> None:
+        failure = CIFailure(
+            check="Build",
+            job=SQL_JOB,
+            step="Run tests",
+            conclusion="cancelled",
+            annotations="The job has exceeded the maximum execution time of 2h30m0s",
+        )
+        finding = _rules(failure)
+        assert finding is not None
+        assert (finding.rule, finding.cause) == ("job-timeout", "unknown")
+        assert "hang" in finding.remediation
+
+    def test_a_report_without_tests_quotes_its_count(self) -> None:
+        report = CIFailure(
+            check="Build", job=REPORT, title="4 errors, 1 fail, 80 328 pass", reporter=True
+        )
+        finding = fallback_finding(report)
+        assert finding.summary == "This run's test report says: 4 errors, 1 fail, 80 328 pass."
+
+    def test_a_runner_that_died_says_so_in_its_annotations(self) -> None:
+        failure = CIFailure(
+            check="Build",
+            job=SQL_JOB,
+            log="[info] - some test (12 milliseconds)",  # the log just stops
+            annotations="The hosted runner lost communication with the server.",
+        )
+        finding = _rules(failure)
+        assert finding is not None and finding.rule == "runner-lost"
+        assert "lost communication" in finding.evidence
+
+
+class TestTestReport:
+    def test_the_reports_suites_are_the_failed_tests(self) -> None:
+        report = _report("BlockManagerDecommissionUnitSuite", "CrossValidatorTestsOnConnect")
+        assert ci_failure.failure_tests(report) == [
+            "BlockManagerDecommissionUnitSuite",
+            "CrossValidatorTestsOnConnect",
+        ]
+        finding = fallback_finding(report, spark=True)
+        assert finding.category == "test"
+        assert finding.summary.startswith("Tests failed in this run's test report:")
+        assert "`BlockManagerDecommissionUnitSuite`" in finding.summary
+        assert "FAILED: BlockManagerDecommissionUnitSuite" in finding.evidence
+
+    def test_a_report_of_only_golden_suites_is_a_regenerate(self) -> None:
+        finding = _rules(_report("TPCDSV1_4_PlanStabilitySuite"))
+        assert finding is not None and finding.rule == "spark-golden-file"
+
+    def test_a_report_is_not_base_broken_because_the_base_has_a_red_report_too(self) -> None:
+        assert _rules(_report("JoinSuite"), base_failing={REPORT, "Build"}) is None
+
+    def test_jobs_with_nothing_to_read_join_the_report(self) -> None:
+        report = _report("JoinSuite")
+        silent = [
+            CIFailure(
+                check="Build",
+                job=f"Run / Build modules: {m}",
+                step="Run tests",
+                linked_run=FORK_RUN,
+            )
+            for m in ("sql", "hive")
+        ]
+        lint = CIFailure(check="Build", job=LINT_JOB, step="Scala linter", linked_run=FORK_RUN)
+        findings = [fallback_finding(f) for f in (report, *silent)]
+        findings.append(_rules(lint) or fallback_finding(lint))
+        out = ci_failure.absorb_silent_jobs(findings, [report, *silent, lint])
+        assert [f.jobs for f in out] == [
+            [REPORT, "Run / Build modules: sql", "Run / Build modules: hive"],
+            [LINT_JOB],
+        ]
+
+    def test_a_run_wide_cause_covers_the_jobs_whose_logs_were_not_read(self) -> None:
+        read = CIFailure(
+            check="Build", job="Run / A", step="Run tests", log=ZERO_SHA_LOG, linked_run=FORK_RUN
+        )
+        unread = CIFailure(check="Build", job="Run / B", step="Run tests", linked_run=FORK_RUN)
+        elsewhere = CIFailure(check="Build", job="Run / C", step="Run tests", linked_run="x#1")
+        other_step = CIFailure(check="Build", job="Run / D", step="Build", linked_run=FORK_RUN)
+        failures = [read, unread, elsewhere, other_step]
+        findings = [_rules(read) or fallback_finding(read)]
+        findings += [fallback_finding(f) for f in failures[1:]]
+        out = ci_failure.absorb_silent_jobs(findings, failures, {"spark-zero-prev-sha"})
+        assert [f.jobs for f in out] == [["Run / A", "Run / B"], ["Run / C"], ["Run / D"]]
+        # Not a run-wide rule: nothing moves.
+        assert ci_failure.absorb_silent_jobs(findings, failures) == findings
+
+    def test_without_a_report_nothing_moves(self) -> None:
+        silent = CIFailure(check="Build", job=SQL_JOB, linked_run=FORK_RUN)
+        findings = [fallback_finding(silent)]
+        assert ci_failure.absorb_silent_jobs(findings, [silent]) == findings
+
+
+class TestFailureHandling:
+    def test_an_aborted_suite_is_named(self) -> None:
+        log = (
+            "*** 1 SUITE ABORTED ***\n"
+            "[error] Error: Total 2406, Failed 0, Errors 1, Passed 2405\n"
+            "[error] Error during tests:\n"
+            "[error] \torg.apache.spark.sql.hive.HiveExternalCatalogVersionsSuite\n"
+            "[error] (hive / Test / test) sbt.TestsFailedException: Tests unsuccessful\n"
+        )
+        assert failed_tests(log) == ["HiveExternalCatalogVersionsSuite"]
+        assert ci_failure.failed_jvm_suites(log) == [
+            "org.apache.spark.sql.hive.HiveExternalCatalogVersionsSuite"
+        ]
+
+    def test_evidence_leads_with_what_failed_not_what_was_logged(self) -> None:
+        log = "\n".join(
+            [
+                "11:21:15.392 ERROR org.apache.spark.executor.Executor: Exception in task 1.0",
+                "org.apache.spark.SparkArithmeticException: overflow",
+                "\tat org.apache.spark.Foo.bar(Foo.scala:1)",
+                "  test_exception_name (pyspark.Tests.test_exception_name) ... ok (1.0s)",
+                *[f"java.lang.IllegalStateException: expected {i}" for i in range(20)],
+                "[error] Failed tests:",
+                "[error] \torg.apache.spark.sql.JoinSuite",
+            ]
+        )
+        lines = evidence_lines(CIFailure(check="c", log=log)).splitlines()
+        assert lines[-2:] == ["[error] Failed tests:", "[error] \torg.apache.spark.sql.JoinSuite"]
+        assert not any("Executor" in line or "\tat " in line or "... ok" in line for line in lines)
+        assert len(lines) == 12
+
+    def test_a_duplicate_job_keeps_the_copy_that_says_more(self) -> None:
+        url = "https://github.com/apache/spark/actions/runs/9/job/31"
+        bare = CIFailure(check="Run / Build modules: yarn", url=url)
+        rich = CIFailure(check="Build", job="Run / Build modules: yarn", step="Run tests", url=url)
+        other = CIFailure(check="Build", job=SQL_JOB, url="https://x/job/32")
+        assert ci_failure.dedupe_failures([bare, other, rich]) == [rich, other]
+
+    def test_the_prompt_shows_the_report_and_named_tests_before_the_unreadable(self) -> None:
+        unreadable = CIFailure(check="Build", job="Run / A")
+        logged = CIFailure(check="Build", job="Run / B", log="something broke")
+        named = CIFailure(check="Build", job="Run / C", log="[info] - x *** FAILED ***")
+        report = _report("JoinSuite")
+        order = ci_failure.prompt_order([unreadable, logged, named, report])
+        assert [f.name for f in order] == [REPORT, "Run / C", "Run / B", "Run / A"]
+
+    def test_from_dict_reads_the_new_fields(self) -> None:
+        failure = CIFailure.from_dict(
+            {
+                "check": "Build",
+                "job": REPORT,
+                "tests": ["JoinSuite"],
+                "reporter": True,
+                "annotations": "x",
+            }
+        )
+        assert failure is not None
+        assert (failure.tests, failure.reporter, failure.annotations) == (("JoinSuite",), True, "x")
+        assert "x" in failure.text
+
+
+@pytest.mark.django_db
+class TestClassifyBacklogShapes:
+    def _row(self, spark: Project) -> CIFailureAssessment:
+        return CIFailureAssessmentFactory(pull_request=_red_pr(spark))
+
+    def test_a_test_report_explains_the_jobs_it_covers(self, spark: Project) -> None:
+        row = self._row(spark)
+        client = _FakeClient(
+            failures=[
+                _job("Run / Build modules: sql", "Run tests"),
+                _job("Run / Build modules: hive", "Run tests"),
+                _job(
+                    REPORT,
+                    "",
+                    reporter=True,
+                    tests=["JoinSuite"],
+                    annotations="FAILED: JoinSuite.join nulls\n    expected 3 but got 2",
+                ),
+            ]
+        )
+        classify(row, SPARK, client, None)
+        row.refresh_from_db()
+        assert len(row.failures) == 1
+        (finding,) = row.failures
+        assert finding["jobs"][0] == REPORT and len(finding["jobs"]) == 3
+        assert "`JoinSuite`" in finding["summary"]
+        assert "expected 3 but got 2" in row.comment_body
+
+    def test_the_models_i_cant_tell_gives_way_to_the_named_tests(self, spark: Project) -> None:
+        row = self._row(spark)
+        log = "[error] Failed tests:\n[error] \torg.apache.spark.sql.JoinSuite\n"
+        client = _FakeClient(failures=[_job(SQL_JOB, "Run tests", log)])
+        backend = CannedLLMBackend(
+            json.dumps(
+                {
+                    "failures": [
+                        {
+                            "jobs": [SQL_JOB],
+                            "category": "unknown",
+                            "cause": "unknown",
+                            "summary": "The log does not say what failed.",
+                            "remediation": "Open the job's log.",
+                        }
+                    ]
+                }
+            )
+        )
+        classify(row, SPARK, client, backend)
+        row.refresh_from_db()
+        assert len(backend.calls) == 1
+        assert [f["source"] for f in row.failures] == ["none"]
+        assert "`JoinSuite`" in row.comment_body
+        assert "does not say what failed" not in row.comment_body
+
+    def test_a_job_seen_twice_is_one_finding(self, spark: Project) -> None:
+        row = self._row(spark)
+        url = "https://github.com/apache/spark/actions/runs/9/job/31"
+        client = _FakeClient(
+            failures=[
+                {
+                    "check": "Build",
+                    "job": SQL_JOB,
+                    "step": "Run tests",
+                    "url": url,
+                    "log": ZERO_SHA_LOG,
+                },
+                {"check": SQL_JOB, "url": url},
+            ]
+        )
+        classify(row, SPARK, client, None)
+        row.refresh_from_db()
+        assert [(f["rule"], f["jobs"]) for f in row.failures] == [
+            ("spark-zero-prev-sha", [SQL_JOB])
+        ]
