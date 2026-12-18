@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import urlencode
 
 if TYPE_CHECKING:
@@ -103,43 +103,103 @@ APPROVED_CRITICAL_QUEUE = "approved-critical"
 #: teammate's PR shows here as well as wherever it was routed.
 MY_TEAM_QUEUE = "my-team"
 
-# Queue definitions for the tab bar. "almost-ready" is not a PullRequest.queue
-# value: it cuts across the moderation queues (a new contributor's PR can be
-# almost ready) and is filtered on merge_readiness_verdict instead.
+#: The tab bar's groups, in display order. Seventeen flat tabs wrapped to three
+#: rows on a laptop and five on a phone, with nothing to say which belonged
+#: together; each QUEUE_TABS entry names its group, and group_queue_tabs() lays
+#: them out. The labels are short on purpose: they share a line with the tabs.
+QUEUE_TAB_GROUPS: list[tuple[str, str]] = [
+    ("review", "To review"),
+    ("merge", "Merge"),
+    ("ci", "CI"),
+    ("mine", "Mine"),
+    ("triage", "Triage"),
+]
+
+# Queue definitions for the tab bar, listed group by group in display order.
+# "almost-ready" is not a PullRequest.queue value: it cuts across the
+# moderation queues (a new contributor's PR can be almost ready) and is
+# filtered on merge_readiness_verdict instead.
 QUEUE_TABS: list[dict[str, str]] = [
-    {"key": "review", "label": "Review"},
-    {"key": ALMOST_READY_QUEUE, "label": "Almost Ready to Merge"},
-    {"key": "intending-to-merge", "label": "Intending to Merge"},
-    {"key": "backport", "label": "Backports"},
-    # Open PRs whose CI is red on their current head, each with a drafted
-    # comment for the author (review/ci_failure.py). Cuts across the routing
-    # queues like almost-ready does; index() attaches the per-PR panel.
-    {"key": CI_FAILURES_QUEUE, "label": "CI Failures"},
-    # Open PRs whose CI never ran: the author's fork needs a setting changed
-    # (Actions off, a PR from fork master, a branch too old for the build
-    # workflow), or upstream runs wait for a maintainer (review/fork_setup.py).
-    {"key": FORK_SETUP_QUEUE, "label": "Fork Setup"},
+    {"key": "review", "label": "Review", "group": "review"},
+    {"key": APPROVED_CRITICAL_QUEUE, "label": "Approved w/ Critical", "group": "review"},
     {
         "key": SECURITY_FINDINGS_QUEUE,
         "label": "Security Findings",
         "icon": "dashboard/img/shield.svg",
+        "group": "review",
     },
-    {
-        "key": APPROVED_CRITICAL_QUEUE,
-        "label": "Approved w/ Critical",
-    },
-    {"key": "your-prs", "label": "Your PRs"},
-    {"key": MY_TEAM_QUEUE, "label": "My Team"},
-    {"key": "mentioned", "label": "Mentioned"},
-    {"key": "ai-generated", "label": "AI-Generated"},
-    {"key": "new-contributor", "label": "New Contributors"},
-    {"key": "consider-closing", "label": "Consider Closing"},
-    {"key": "needs-triage", "label": "Needs Triage"},
-    {"key": "wip", "label": "WIP"},
+    {"key": "new-contributor", "label": "New Contributors", "group": "review"},
+    {"key": "ai-generated", "label": "AI-Generated", "group": "review"},
+    {"key": ALMOST_READY_QUEUE, "label": "Almost Ready to Merge", "group": "merge"},
+    {"key": "intending-to-merge", "label": "Intending to Merge", "group": "merge"},
+    {"key": "backport", "label": "Backports", "group": "merge"},
+    # Open PRs whose CI is red on their current head, each with a drafted
+    # comment for the author (review/ci_failure.py). Cuts across the routing
+    # queues like almost-ready does; index() attaches the per-PR panel.
+    {"key": CI_FAILURES_QUEUE, "label": "CI Failures", "group": "ci"},
+    # Open PRs whose CI never ran: the author's fork needs a setting changed
+    # (Actions off, a PR from fork master, a branch too old for the build
+    # workflow), or upstream runs wait for a maintainer (review/fork_setup.py).
+    {"key": FORK_SETUP_QUEUE, "label": "Fork Setup", "group": "ci"},
+    {"key": "your-prs", "label": "Your PRs", "group": "mine"},
+    {"key": MY_TEAM_QUEUE, "label": "My Team", "group": "mine"},
+    {"key": "mentioned", "label": "Mentioned", "group": "mine"},
+    {"key": "needs-triage", "label": "Needs Triage", "group": "triage"},
+    {"key": "consider-closing", "label": "Consider Closing", "group": "triage"},
+    {"key": "wip", "label": "WIP", "group": "triage"},
     # Closed-but-unmerged PRs whose JIRA is still open (review/zombie.py). The
     # one tab whose rows are not open PRs; index() knows.
-    {"key": ZOMBIE_QUEUE, "label": "Zombie Queue", "icon": "dashboard/img/zombie-duck.svg"},
+    {
+        "key": ZOMBIE_QUEUE,
+        "label": "Zombie Queue",
+        "icon": "dashboard/img/zombie-duck.svg",
+        "group": "triage",
+    },
 ]
+
+
+class QueueTabGroup(TypedDict):
+    """One labelled run of tabs in the inbox's tab bar (or optgroup in its picker)."""
+
+    key: str
+    label: str
+    tabs: list[dict[str, object]]
+
+
+def group_queue_tabs(
+    tabs: Sequence[dict[str, object]], active: str, *, fold_empty: bool = True
+) -> tuple[list[QueueTabGroup], list[dict[str, object]]]:
+    """Lay the tab bar out: ``(groups, empty)``.
+
+    ``groups`` is QUEUE_TAB_GROUPS order, each ``{"key", "label", "tabs"}``
+    holding the tabs with something in them (the tabs' own order kept); a
+    group left with none is dropped. ``empty`` is every tab with a zero count,
+    which the bar folds behind one "N empty" disclosure rather than hiding:
+    the Zombie, CI Failures and Fork Setup tabs are where the buttons that
+    fill them live, so an empty tab must stay one click away. The active tab
+    is never folded, whatever its count — the bar has to show where you are.
+    With ``fold_empty=False`` every tab stays in its group and ``empty`` is
+    ``[]`` — the phone's queue picker, where an empty option costs no space
+    and is easier to find under its own group. A tab naming no known group
+    goes last, in a group of its own, so a new tab without one is visible
+    rather than lost.
+    """
+    labels = dict(QUEUE_TAB_GROUPS)
+    by_group: dict[str, list[dict[str, object]]] = {key: [] for key, _ in QUEUE_TAB_GROUPS}
+    empty: list[dict[str, object]] = []
+    for tab in tabs:
+        if fold_empty and not tab.get("count") and tab.get("key") != active:
+            empty.append(tab)
+            continue
+        group = str(tab.get("group", ""))
+        by_group.setdefault(group if group in labels else "", []).append(tab)
+    groups = [
+        QueueTabGroup(key=key, label=labels.get(key, "Other"), tabs=members)
+        for key, members in by_group.items()
+        if members
+    ]
+    return groups, empty
+
 
 # Valid project type values and their human-readable labels.
 VALID_PROJECT_TYPES: frozenset[str] = frozenset({"asf", "personal", "org"})
@@ -472,9 +532,11 @@ def index(request: HttpRequest) -> HttpResponse:
         tab["key"]: base_qs.filter(_queue_members_q(tab["key"], readiness_off, team)).count()
         for tab in QUEUE_TABS
     }
-    queue_tabs_with_counts = [
+    queue_tabs_with_counts: list[dict[str, object]] = [
         {**tab, "count": queue_counts.get(tab["key"], 0)} for tab in QUEUE_TABS
     ]
+    queue_tab_groups, empty_queue_tabs = group_queue_tabs(queue_tabs_with_counts, queue)
+    queue_picker_groups, _ = group_queue_tabs(queue_tabs_with_counts, queue, fold_empty=False)
 
     enabled_projects_qs = Project.objects.filter(enabled=True).filter(Project.configured_q())
     available_type_keys = list(
@@ -502,6 +564,10 @@ def index(request: HttpRequest) -> HttpResponse:
             **zombie_context,
             "pull_requests": pr_list,
             "queue_tabs": queue_tabs_with_counts,
+            "queue_tab_groups": queue_tab_groups,
+            "empty_queue_tabs": empty_queue_tabs,
+            "queue_picker_groups": queue_picker_groups,
+            "active_queue_is_tab": any(tab["key"] == queue for tab in QUEUE_TABS),
             "active_queue": queue,
             "queue_counts": queue_counts,
             "active_project_type": active_project_type,
@@ -951,6 +1017,8 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
             "jira_context": jira_context,
             "jira_server": jira_server,
             "agent_run_summary": agent_run_summary,
+            # Folded into one row by the template: a name each, no empty columns.
+            "agent_not_run": [a for a in agent_run_summary if not a["did_run"]],
             "last_agent_command": last_agent_command,
             "run_in_flight": run_in_flight,
             "prev_pr": prev_pr,
@@ -2888,6 +2956,10 @@ def security_report_list(request: HttpRequest) -> HttpResponse:
             # the operator isn't offered a press that does nothing. Cheap to check
             # (one indexed lookup) and done once per page load, not per row.
             "has_undo": _has_sheet_undo(),
+            # Opens the folded Import panel on an install with no reports at all,
+            # where importing is the first thing to do. Whole backlog, not this
+            # view's filters: an empty tab is not an empty install.
+            "backlog_empty": not SecurityReport.objects.exists(),
         },
     )
 
@@ -7042,6 +7114,9 @@ def bug_review_list(request: HttpRequest) -> HttpResponse:
     tab_qs[IntroducedBug.BUG_REVIEW_FILTER] = bugs.filter(IntroducedBug.bug_review_q())
     tab_counts = {key: qs.count() for key, qs in tab_qs.items()}
     tab_counts["all"] = bugs.count()
+    # The template cannot read a hyphenated key ({{ tab_counts.bug-review }} is a
+    # subtraction), so the "New" tab's count rendered blank.
+    tab_counts["bug_review"] = tab_counts[IntroducedBug.BUG_REVIEW_FILTER]
 
     if status_filter == IntroducedBug.BUG_REVIEW_FILTER:
         bugs = bugs.filter(IntroducedBug.bug_review_q())

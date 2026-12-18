@@ -31,6 +31,8 @@
     --red-bg: #fee;
     --yellow: #fdd835;
     --yellow-bg: #fffde7;
+    /* --yellow is a fill colour; text on --yellow-bg uses this (≈7:1). */
+    --yellow-text: #7a5c00;
     --purple: #6e40c9;
     --purple-bg: rgba(110, 64, 201, 0.12);
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -58,6 +60,7 @@
         --red-bg: #7f1d1d;
         --yellow: #fde047;
         --yellow-bg: #713f12;
+        --yellow-text: #fde047;
         --purple: #c4b5fd;
         --purple-bg: rgba(196, 181, 253, 0.15);
         --code-bg: rgba(255, 255, 255, 0.10);
@@ -75,6 +78,15 @@ body {
     padding: 1rem;
     background: var(--bg);
 }
+
+/* Every link on the theme. Without this, links outside the few classes that set
+   a colour (filters, "paste tokens", "View on GitHub", table rows) were the UA's
+   #0000ee / visited purple — near-invisible on the dark scheme's background. */
+a { color: var(--accent); }
+
+/* A native <select> sizes to its longest option; on a phone that pushed the
+   verdict and anti-pattern forms past the screen edge. */
+select { max-width: 100%; }
 
 /* Text-entry controls, on the theme rather than on whatever the UA feels like.
  * Checkboxes, radios and file pickers are left to the UA — color-scheme above
@@ -113,6 +125,32 @@ nav a:hover, nav a.active { color: var(--accent); font-weight: 600; }
 .tab-bar a.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 .tab-count { font-size: 0.7rem; background: var(--border); border-radius: 8px; padding: 0.1rem 0.4rem; margin-left: 0.3rem; }
 
+/* The inbox's grouped queue tabs (pr_list.html). Each group is a flex item
+   led by a small caps label, with space rather than a rule between groups (a
+   rule came out ragged once groups wrapped); a group wraps whole where it
+   fits. Tabs with nothing in them sit behind a native <details> at the end.
+   Under 600px the bar gives way to the filter bar's queue picker. */
+.tab-bar-grouped { align-items: flex-end; column-gap: 1.25rem; row-gap: 0.15rem; }
+.tab-bar-grouped a { padding: 0.5rem 0.7rem; }
+.tab-group { display: flex; flex-wrap: wrap; align-items: baseline; }
+.queue-picker { display: none; }
+.tab-group-label {
+    font-size: 0.65rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--muted); padding-left: 0.3rem; white-space: nowrap;
+}
+.tab-group-empty { display: block; }
+.tab-group-empty[open] { flex-basis: 100%; }
+.tab-group-empty summary {
+    display: inline-block; cursor: pointer; list-style: none;
+    padding: 0.5rem 0.7rem; font-size: 0.8rem; color: var(--muted); white-space: nowrap;
+}
+.tab-group-empty summary::-webkit-details-marker { display: none; }
+.tab-group-empty summary::before { content: "\25B8\00A0"; }
+.tab-group-empty[open] summary::before { content: "\25BE\00A0"; }
+.tab-group-empty summary:hover { color: var(--text); }
+.tab-group-empty a { display: inline-block; }
+.tab-group-empty .tab-count { opacity: 0.7; }
+
 .pr-list { list-style: none; }
 .pr-item { background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 0.75rem 1rem; margin-bottom: 0.5rem; }
 .pr-item:hover { border-color: var(--muted); }
@@ -129,7 +167,7 @@ nav a:hover, nav a.active { color: var(--accent); font-weight: 600; }
 .badge-mentioned { display: inline-block; background: var(--blue-bg); color: var(--blue); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
 
 .draft-list { margin-top: 1rem; }
-.draft-item { background: var(--yellow-bg); border-left: 3px solid var(--yellow); padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; font-size: 0.9rem; }
+.draft-item { overflow-wrap: anywhere; background: var(--yellow-bg); border-left: 3px solid var(--yellow); padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; font-size: 0.9rem; }
 .draft-item.accepted { border-left-color: var(--green); background: var(--green-bg); }
 .draft-item.rejected { border-left-color: var(--red); background: var(--red-bg); opacity: 0.7; }
 .draft-item.posted { border-left-color: var(--blue); background: var(--blue-bg); }
@@ -145,7 +183,7 @@ nav a:hover, nav a.active { color: var(--accent); font-weight: 600; }
 .empty-state p { margin-top: 0.5rem; }
 a.back-link { font-size: 0.85rem; color: var(--muted); }
 
-.source-badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 3px; margin-left: 0.3rem; font-weight: 600; vertical-align: middle; }
+.source-badge { font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 3px; margin-left: 0.3rem; font-weight: 600; vertical-align: middle; white-space: nowrap; }
 .source-coderabbit { background: var(--purple); color: #fff; }
 .source-agent { background: var(--green); color: #fff; }
 
@@ -160,7 +198,7 @@ table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 th, td { padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border); }
 thead th { border-bottom: 2px solid var(--border); }
 
-.form-row { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; align-items: center; }
+.form-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; align-items: center; }
 .form-row input, .form-row select, .form-row textarea { font-size: 0.85rem; padding: 0.3rem 0.5rem; }
 .form-row input[type=text], .form-row textarea { flex: 1; }
 
@@ -243,6 +281,8 @@ thead th { border-bottom: 2px solid var(--border); }
 .severity-badge.sev-critical { background: var(--red-bg); color: var(--red); }
 .severity-badge.sev-high { background: var(--orange-bg); color: var(--orange); }
 .severity-badge.sev-medium { background: var(--yellow-bg); color: var(--orange); }
+/* Review-finding severities (ReviewDraft.SEVERITY_CHOICES). */
+.severity-badge.sev-important { background: var(--orange-bg); color: var(--orange); }
 
 /* Context panels — the PR body, the JIRA card, agent vibes, release notes.
  *
@@ -398,16 +438,41 @@ thead th { border-bottom: 2px solid var(--border); }
 .triage-queued { background: var(--blue-bg); color: var(--blue); }
 .triage-failed { background: var(--red-bg); color: var(--red); }
 
-/* Bulk zip import on the security page. Kept visible rather than behind a
-   disclosure — the whole point is that the button and the equivalent shell
-   command are there to be seen — so it stays to about three lines tall. */
-.zip-import {
+/* The security page's folded tool panels: the bulk buttons past the everyday
+   two, the zip import, the PMC sheet and the CVE token card. Each is a native
+   <details> (no JS) whose summary says what is inside, so the reports start
+   near the top instead of ~1500px down. The panel is the box; the sections
+   inside it have none of their own. */
+.sec-tools { margin-bottom: 1rem; }
+.sec-tool {
+    background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 0.5rem 0.75rem;
-    margin-bottom: 1rem;
-    font-size: 0.85rem;
+    padding: 0.45rem 0.75rem;
+    margin-bottom: 0.4rem;
 }
+.sec-tool > summary { cursor: pointer; font-size: 0.85rem; font-weight: 600; }
+.sec-tool[open] > summary { margin-bottom: 0.4rem; }
+.sec-tool-note { font-weight: normal; font-size: 0.8rem; color: var(--muted); }
+.sec-tool-flag { font-size: 0.8rem; color: var(--yellow-text); margin-left: 0.3rem; }
+.sec-tool-group { margin: 0.4rem 0 0.7rem; }
+.sec-tool-group h4 { font-size: 0.8rem; margin: 0 0 0.35rem; }
+.sec-tool-buttons { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+/* CVE lookup and project filter share a row; their forms wrap on a phone. */
+.sec-filters { display: flex; flex-wrap: wrap; column-gap: 1.25rem; align-items: center; }
+/* The security page's status picker: phones only (see the 600px block). */
+.status-picker { display: none; }
+/* Email Activity, Learned Guidance, Match CVEs: pages, so links, not buttons. */
+.sec-links { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; font-size: 0.85rem; }
+.sec-links a { text-decoration: none; white-space: nowrap; }
+.sec-links a:hover { text-decoration: underline; }
+
+/* Bulk zip import on the security page. It used to stay out of any disclosure
+   so the button and the equivalent shell command were there to be seen, at
+   about three lines tall; it grew to five checkboxes, two hints, the command
+   and a row per imported archive, so it now folds, with both doors named in
+   its summary and the panel open on an install with no reports yet. */
+.zip-import { font-size: 0.85rem; }
 .zip-import-triage {
     display: inline-flex;
     align-items: center;
@@ -435,18 +500,11 @@ thead th { border-bottom: 2px solid var(--border); }
 }
 .zip-import-cmd code { white-space: pre; }
 
-/* Share-with-the-PMC block: CSV out, edits back in. Borrows the zip-import
-   box's shape because it's the same kind of thing in the same place — a bulk
-   door with a hint under it — and two different-looking panels stacked would
-   read as two unrelated features. */
-.sheet-sync {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 0.5rem 0.75rem;
-    margin-bottom: 1rem;
-    font-size: 0.85rem;
-}
-.sheet-sync h3 { font-size: 0.9rem; margin: 0.25rem 0 0.35rem; }
+/* Share-with-the-PMC block: CSV out, edits back in. Folds into the same
+   .sec-tool panel as the zip import because it's the same kind of thing in the
+   same place — a bulk door with a hint under it — and two different-looking
+   panels stacked would read as two unrelated features. */
+.sheet-sync { font-size: 0.85rem; }
 .sheet-sync-row {
     display: flex;
     flex-wrap: wrap;
@@ -819,12 +877,39 @@ thead th { border-bottom: 2px solid var(--border); }
 .fs-runs { margin: 0.25rem 0 0; padding-left: 1.1rem; font-size: 0.8rem; }
 .fs-runs li { overflow-wrap: anywhere; }
 
+@media (prefers-color-scheme: dark) {
+    .draft-item { background: rgba(253, 224, 71, 0.07); }
+    .draft-item.accepted { background: rgba(74, 222, 128, 0.08); }
+    .draft-item.rejected { background: rgba(252, 165, 165, 0.08); }
+    .draft-item.posted { background: rgba(147, 197, 253, 0.08); }
+}
+
+.agent-not-run .source-badge { margin: 0 0.25rem 0.25rem 0; display: inline-block; }
+td code { overflow-wrap: anywhere; }
+
 @media (max-width: 600px) {
     body { padding: 0.5rem; }
+    /* A wide table scrolls inside its own box instead of widening the page
+       (Bugs, Hardening, Merge Queue and Anti-Patterns were 530-730px wide). */
+    table { display: block; overflow-x: auto; }
     .tab-bar a { padding: 0.4rem 0.6rem; font-size: 0.75rem; }
+    /* Seventeen tabs took ~230px of a phone's first screen; one native
+       select with an optgroup per tab group takes a line. */
+    .tab-bar-grouped { display: none; }
+    .queue-picker { display: flex; align-items: center; gap: 0.5rem; flex-basis: 100%; }
+    .queue-picker select { flex: 1; }
+    /* Security page: a folded panel is one line on a phone. Its summary note
+       (the scope, the shell command) wrapped each to two; the scope note just
+       above already says what the bulk actions act on. */
+    .sec-tool > summary .sec-tool-note { display: none; }
+    .sec-tool { padding: 0.4rem 0.6rem; }
+    /* Fourteen status tabs wrapped to five rows; one select is a line. */
+    .status-tabs { display: none; }
+    .status-picker { display: flex; align-items: center; gap: 0.5rem; }
+    .status-picker select { flex: 1; font-size: 0.85rem; }
     .empty-state img { max-width: 80px; }
     header h1 img { width: 22px; height: 17px; }
-    .filter-bar { flex-direction: column; align-items: flex-start; }
+    .filter-bar { gap: 0.4rem 0.5rem; }
     .md-content pre { font-size: 0.72rem; }
 }
 
@@ -848,12 +933,12 @@ thead th { border-bottom: 2px solid var(--border); }
 /* Intending-to-merge: an approver already said yes. Green for a plain
    approval, yellow for one gated on CI; the CI chip beside it answers the gate. */
 .badge-intent { display: inline-block; background: var(--green-bg); color: var(--green); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
-.badge-intent.conditional { background: var(--yellow-bg); color: var(--yellow); }
+.badge-intent.conditional { background: var(--yellow-bg); color: var(--yellow-text); }
 .badge-ci { display: inline-block; padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; background: var(--border); color: var(--muted); }
 .badge-ci.pass { background: var(--green-bg); color: var(--green); }
 .badge-ci.fail { background: var(--red-bg); color: var(--red); }
-.badge-ci.pending { background: var(--yellow-bg); color: var(--yellow); }
-.badge-queued { display: inline-block; background: var(--yellow-bg); color: var(--yellow); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
+.badge-ci.pending { background: var(--yellow-bg); color: var(--yellow-text); }
+.badge-queued { display: inline-block; background: var(--yellow-bg); color: var(--yellow-text); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
 .badge-asf { display: inline-block; background: var(--card); color: var(--muted); padding: 0.05rem 0.3rem; border-radius: 3px; font-weight: 600; font-size: 0.7rem; border: 1px solid var(--border); margin-left: 0.25rem; }
 .intent-excerpt { color: var(--muted); font-style: italic; }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from franktheunicorn.core.models import (
     ReviewDraft,
     WorkerCommand,
 )
+from franktheunicorn.dashboard.views import QUEUE_TAB_GROUPS, QUEUE_TABS, group_queue_tabs
 from tests.factories import (
     AntiPatternFactory,
     CostRecordFactory,
@@ -457,6 +459,89 @@ class TestQueueTabs:
         assert b"Your PRs" in response.content
         assert b"AI-Generated" in response.content
 
+    def test_tabs_render_in_labelled_groups_with_empties_folded(
+        self, client: Client, db_pr: PullRequest
+    ) -> None:
+        db_pr.queues = ["ai-generated", "mentioned"]
+        db_pr.queue = "ai-generated"
+        db_pr.save(update_fields=["queue", "queues"])
+        html = client.get("/?queue=wip").content.decode()
+        # Groups with a non-empty tab (or the active one) get their label...
+        assert 'role="group" aria-label="To review"' in html
+        assert 'role="group" aria-label="Mine"' in html
+        assert 'role="group" aria-label="Triage"' in html  # WIP: active, though empty
+        # ...and a group whose tabs are all empty is not drawn at all.
+        assert 'aria-label="Merge"' not in html
+        # Empty tabs fold behind one disclosure, still linked; the active one never does.
+        fold = html.split('<details class="tab-group tab-group-empty">', 1)[1].split("</details>")[
+            0
+        ]
+        assert "14 empty</summary>" in fold
+        assert "?queue=zombie" in fold and "?queue=ci-failures" in fold
+        assert "?queue=wip" not in fold and "?queue=ai-generated" not in fold
+        assert 'class="active" aria-current="page"' in html
+
+    def test_queue_picker_lists_every_tab_with_its_count(
+        self, client: Client, db_pr: PullRequest
+    ) -> None:
+        html = client.get("/?queue=zombie").content.decode()
+        picker = html.split('<select name="queue" id="filter-queue">', 1)[1].split("</select>")[0]
+        # Every tab, empty ones under their own group rather than folded.
+        assert picker.count("<option ") == len(QUEUE_TABS)
+        assert '<optgroup label="Triage">' in picker
+        assert '<option value="review">Review (1)</option>' in picker
+        assert '<option value="zombie" selected>Zombie Queue (0)</option>' in picker
+        # The form swaps the picker out-of-band so its counts follow a filter.
+        assert 'hx-select-oob="#filter-queue"' in html
+
+    def test_queue_picker_keeps_an_unknown_queue(self, client: Client) -> None:
+        # A stale bookmark's queue must survive a filter change, as the old
+        # hidden input carried it — so the picker gets an option for it.
+        html = client.get("/?queue=retired-queue").content.decode()
+        assert '<option value="retired-queue" selected>retired-queue</option>' in html
+        assert '<option value="review" selected' not in html
+
+
+class TestGroupQueueTabs:
+    """group_queue_tabs() is pure: tabs with counts in, the bar's layout out."""
+
+    @staticmethod
+    def _tabs(**counts: int) -> list[dict[str, object]]:
+        return [{**tab, "count": counts.get(tab["key"], 0)} for tab in QUEUE_TABS]
+
+    def test_every_tab_names_a_known_group(self) -> None:
+        known = {key for key, _ in QUEUE_TAB_GROUPS}
+        assert all(tab.get("group") in known for tab in QUEUE_TABS)
+
+    def test_groups_follow_declared_order_and_drop_empty_groups(self) -> None:
+        groups, empty = group_queue_tabs(
+            self._tabs(**{"review": 3, "wip": 1, "ci-failures": 2}), "review"
+        )
+        assert [g["label"] for g in groups] == ["To review", "CI", "Triage"]
+        assert [[t["key"] for t in g["tabs"]] for g in groups] == [
+            ["review"],
+            ["ci-failures"],
+            ["wip"],
+        ]
+        assert len(empty) == len(QUEUE_TABS) - 3
+
+    def test_active_tab_is_never_folded(self) -> None:
+        groups, empty = group_queue_tabs(self._tabs(), "zombie")
+        assert [g["label"] for g in groups] == ["Triage"]
+        assert "zombie" not in {t["key"] for t in empty}
+
+    def test_fold_empty_false_keeps_every_tab_in_its_group(self) -> None:
+        groups, empty = group_queue_tabs(self._tabs(review=1), "review", fold_empty=False)
+        assert empty == []
+        assert [g["label"] for g in groups] == [label for _, label in QUEUE_TAB_GROUPS]
+        assert sum(len(g["tabs"]) for g in groups) == len(QUEUE_TABS)
+
+    def test_a_tab_without_a_known_group_goes_last_not_missing(self) -> None:
+        tabs = [*self._tabs(review=1), {"key": "new-tab", "label": "New", "count": 4}]
+        groups, _ = group_queue_tabs(tabs, "review")
+        assert groups[-1]["label"] == "Other"
+        assert [t["key"] for t in groups[-1]["tabs"]] == ["new-tab"]
+
 
 @pytest.mark.django_db
 class TestSecurityFindingsTab:
@@ -780,6 +865,18 @@ class TestStatsView:
         CostRecordFactory(project=db_pr.project)
         response = client.get("/stats/")
         assert response.status_code == 200
+
+    def test_stats_formats_cost_and_tokens(self, client: Client, db_pr: PullRequest) -> None:
+        CostRecordFactory(
+            project=db_pr.project,
+            estimated_cost_usd=Decimal("27.2507"),
+            tokens_in=2433008,
+            tokens_out=133600,
+        )
+        html = client.get("/stats/").content.decode()
+        assert "$27.25<" in html
+        assert "2,433,008" in html
+        assert "133,600" in html
 
     def test_stats_rejection_predictor_section(self, client: Client, db_pr: PullRequest) -> None:
         ReviewDraftFactory(
@@ -2035,6 +2132,45 @@ class TestAgentRunSummary:
 
         assert b"not run" in response.content
 
+    def test_not_run_reviewers_fold_into_one_row(self, client: Client, db_pr: PullRequest) -> None:
+        """Each not-run reviewer is a chip in one row, not a row of dashes apiece."""
+        from unittest.mock import MagicMock, patch
+
+        ReviewDraftFactory(pull_request=db_pr, sources=["agent"])
+        mock_op_config = MagicMock()
+        mock_op_config.llm_backends = []
+        mock_op_config.coderabbit.enabled = True
+        mock_op_config.personality = "frank"
+        mock_pc = MagicMock()
+        mock_pc.llm_checks = ["correctness", "edge-case", "doc-accuracy"]
+
+        with (
+            patch(
+                "franktheunicorn.config.loader.get_operator_config",
+                return_value=mock_op_config,
+            ),
+            patch(
+                "franktheunicorn.config.loader.get_project_config",
+                return_value=mock_pc,
+            ),
+        ):
+            response = client.get(f"/pr/{db_pr.pk}/")
+
+        not_run = response.context["agent_not_run"]
+        assert [a["display_name"] for a in not_run] == [
+            "CodeRabbit",
+            "Check: Correctness",
+            "Check: Edge Case",
+            "Check: Doc Accuracy",
+        ]
+        html = response.content.decode()
+        assert "not run (4)" in html
+        assert html.count('class="agent-not-run"') == 1
+        # Every name still shows; the stub agent that ran keeps its own row.
+        for name in ("CodeRabbit", "Check: Correctness", "Check: Edge Case", "Check: Doc Accuracy"):
+            assert name in html
+        assert "&#10003; ran" in html
+
     def test_build_agent_run_summary_directly(self, db_pr: PullRequest) -> None:
         """Unit-test build_agent_run_summary helper directly."""
         from franktheunicorn.config.models import LLMBackendConfig, OperatorConfig
@@ -2472,3 +2608,24 @@ class TestAnalyzeCIButton:
     def test_get_is_not_allowed(self, client: Client) -> None:
         pr = PullRequestFactory(project=ProjectFactory(owner="apache", repo="spark"))
         assert client.get(f"/pr/{pr.pk}/analyze-ci/").status_code == 405
+
+
+@pytest.mark.django_db
+class TestReadabilityFixes:
+    """Severity chips on findings, inline markdown in security and merge-queue titles."""
+
+    def test_finding_severity_is_a_chip(self, client: Client, db_pr: PullRequest) -> None:
+        ReviewDraftFactory(pull_request=db_pr, severity="critical", sources=["agent"])
+        html = client.get(f"/pr/{db_pr.pk}/").content.decode()
+        assert '<span class="severity-badge sev-critical">critical</span>' in html
+
+    def test_security_titles_render_inline_code_and_escape_html(self, client: Client) -> None:
+        from tests.factories import SecurityReportFactory
+
+        report = SecurityReportFactory(title="Path traversal in `spark.files` <img src=x>")
+        listing = client.get("/security/").content.decode()
+        detail = client.get(f"/security/{report.pk}/").content.decode()
+        for html in (listing, detail):
+            assert "<code>spark.files</code>" in html
+            assert "<img src=x>" not in html
+            assert "&lt;img src=x&gt;" in html

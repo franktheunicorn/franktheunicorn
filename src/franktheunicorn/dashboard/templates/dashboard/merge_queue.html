@@ -1,5 +1,6 @@
 {% extends "dashboard/base.html" %}
 {% load score_filters %}
+{% load markdown_filters %}
 {% block title %}Merge Queue — franktheunicorn{% endblock %}
 {% block content %}
 <h1>Merge Queue</h1>
@@ -25,7 +26,7 @@
         <a href="{% url 'dashboard:pr_detail' item.pr.pk %}">
           {{ item.pr.project.full_name }}#{{ item.pr.number }}
         </a>
-        <br><small>{{ item.pr.title|truncatechars:60 }}</small>
+        <br><small>{{ item.pr.title|truncatechars:60|render_markdown_inline }}</small>
       </td>
       <td>
         {% if item.pr.merge_intent %}

@@ -6,8 +6,11 @@
     {% else %}
     <span class="source-badge source-agent">Agent</span>
     {% endif %}
+    {# Severity as a chip: a critical finding read exactly like a nit in the faint #}
+    {# metadata, and severity is what decides which drafts to look at first. #}
+    <span class="severity-badge sev-{{ draft.severity }}">{{ draft.severity }}</span>
     <span class="faint" style="font-size: 0.75rem;">
-        ({{ draft.severity }}, confidence: {{ draft.confidence|floatformat:1 }}, {{ draft.status }})
+        (confidence: {{ draft.confidence|floatformat:1 }}, {{ draft.status }})
         {% if draft.tone_guard_applied %}<span title="Tone guard applied">TG</span>{% endif %}
         {% if draft.rejection_probability != None %}
         <span title="P(rejection) from Bayesian model" style="margin-left: 0.25rem;">P(reject): {{ draft.rejection_probability|floatformat:2 }}</span>

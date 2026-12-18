@@ -232,7 +232,11 @@
         </tr>
     </thead>
     <tbody>
+    {# Reviewers with a run (or drafts) get a row each; the rest share one row #}
+    {# below. A project with ~25 llm_checks used to spend 25 rows saying "not #}
+    {# run" above the findings — each name still shows, just as a chip. #}
     {% for agent in agent_run_summary %}
+    {% if agent.did_run %}
     <tr>
         <td>
             {% if agent.did_run %}
@@ -309,7 +313,14 @@
             {% endif %}
         </td>
     </tr>
+    {% endif %}
     {% endfor %}
+    {% if agent_not_run %}
+    <tr class="agent-not-run">
+        <td><span class="fainter" style="font-style: italic;">not run ({{ agent_not_run|length }})</span></td>
+        <td colspan="4">{% for agent in agent_not_run %}<span class="source-badge neutral-chip">{{ agent.display_name }}</span>{% endfor %}</td>
+    </tr>
+    {% endif %}
     </tbody>
 </table>
 {% endif %}
