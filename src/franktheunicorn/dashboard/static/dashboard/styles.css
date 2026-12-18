@@ -104,15 +104,28 @@ textarea {
 textarea { font-family: var(--font-mono); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-header { border-bottom: 2px solid var(--border); padding-bottom: 0.5rem; margin-bottom: 1rem; }
-header h1 { font-size: 1.4rem; display: inline; }
+/* The page header is one wrapping flex row: brand, then the tools (workspace
+   picker, PR lookup) pushed right, then the links on a line of their own
+   (flex-basis 100%). On a phone the lookup used to take a third line under
+   two lines of links; beside the brand it costs nothing, and when it can't
+   fit there (a 320px screen, or a workspace picker too) it wraps to its own
+   line instead of widening the page. */
+header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem;
+    border-bottom: 2px solid var(--border); padding-bottom: 0.5rem; margin-bottom: 1rem;
+}
+header h1 { font-size: 1.4rem; }
 header h1 a { color: var(--text); text-decoration: none; }
-/* Wraps so the PR lookup drops to its own line on a phone instead of pushing
-   every page ~100px wider than the screen. */
+.header-tools {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+    gap: 0.4rem 0.75rem; margin-left: auto;
+}
+/* These nav rules are global on purpose (the status tabs, the security page's
+   source filter and its links inherit them); the header's own are scoped. */
 nav { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-top: 0.5rem; font-size: 0.85rem; }
 nav a { color: var(--muted); text-decoration: none; }
 nav a:hover, nav a.active { color: var(--accent); font-weight: 600; }
-.workspace-select { margin-left: auto; }
+header nav { flex-basis: 100%; margin-top: 0; }
 .workspace-select select { font-size: 0.8rem; padding: 0.2rem; }
 
 .tab-bar { display: flex; gap: 0; border-bottom: 2px solid var(--border); margin-bottom: 1rem; flex-wrap: wrap; }
@@ -209,8 +222,9 @@ thead th { border-bottom: 2px solid var(--border); }
 .filter-bar { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; font-size: 0.85rem; }
 .filter-bar label { color: var(--muted); white-space: nowrap; }
 .filter-bar select { font-size: 0.8rem; padding: 0.2rem; }
-.pr-lookup { display: flex; gap: 0.4rem; align-items: center; margin-left: auto; }
+.pr-lookup { display: flex; gap: 0.4rem; align-items: center; }
 .pr-lookup select, .pr-lookup input { font-size: 0.8rem; padding: 0.2rem 0.3rem; }
+.pr-lookup input { width: 5rem; }
 /* Flash messages. Red is the fallback rather than the rule: .flash used to
    hardcode it, which was harmless while every messages.* call was an error and
    wrong the moment bulk import started reporting success the same way. */
@@ -885,7 +899,11 @@ thead th { border-bottom: 2px solid var(--border); }
 }
 
 .agent-not-run .source-badge { margin: 0 0.25rem 0.25rem 0; display: inline-block; }
-td code { overflow-wrap: anywhere; }
+/* Inline code breaks rather than widening the page: titles render markdown,
+   and one config key (spark.kubernetes.executor.podNamePrefix) made a PR row
+   wider than a 320px screen. Only where it would overflow; <pre> keeps its
+   lines, since overflow-wrap does nothing under white-space: pre. */
+:not(pre) > code { overflow-wrap: anywhere; }
 
 @media (max-width: 600px) {
     body { padding: 0.5rem; }
@@ -908,7 +926,22 @@ td code { overflow-wrap: anywhere; }
     .status-picker { display: flex; align-items: center; gap: 0.5rem; }
     .status-picker select { flex: 1; font-size: 0.85rem; }
     .empty-state img { max-width: 80px; }
+    /* Header: brand and PR lookup on one line, the seven links on two. The
+       tools ask for 10.5rem beside the brand and take whatever is left; the
+       project select is what gives (9rem down to 4.5rem), since left to its
+       longest option ("owner/repo") it alone pushed the lookup onto a line
+       of its own. That fits a 360px screen; on a 320px one the lookup wraps
+       under the brand, full width. The links keep a ~27px tap height but
+       lose the 16px gap between their two lines. */
+    header { gap: 0.4rem 0.5rem; }
+    header h1 { font-size: 1rem; }
     header h1 img { width: 22px; height: 17px; }
+    .header-tools { flex: 1 1 10.5rem; min-width: 0; }
+    .pr-lookup { flex: 1 1 auto; min-width: 0; justify-content: flex-end; gap: 0.3rem; }
+    .pr-lookup select { flex: 0 1 9rem; min-width: 4.5rem; }
+    .pr-lookup input { flex: none; width: 3.4rem; }
+    header nav { gap: 0.1rem 0.9rem; }
+    header nav a { padding: 0.15rem 0; }
     .filter-bar { gap: 0.4rem 0.5rem; }
     .md-content pre { font-size: 0.72rem; }
 }

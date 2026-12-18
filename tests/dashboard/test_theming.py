@@ -126,3 +126,12 @@ def test_the_fragment_colour_classes_exist_in_the_stylesheet() -> None:
     assert used, "expected the htmx fragments to use *-note colour classes"
     missing = sorted(name for name in used if f".{name}" not in css)
     assert not missing, f"no CSS rule for: {missing}"
+
+
+def test_inline_code_can_break_instead_of_widening_the_page() -> None:
+    """Titles render inline markdown, and one PR title's config key
+    (`spark.kubernetes.executor.podNamePrefix`) made the inbox wider than a
+    320px screen. The rule is for inline code only: <pre> keeps its lines."""
+    css = (_STATIC / "styles.css").read_text()
+
+    assert ":not(pre) > code { overflow-wrap: anywhere; }" in css
