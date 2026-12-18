@@ -34,12 +34,12 @@ candidates, so it is a handful of calls.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
-from django.db.models import Q, QuerySet
+from django.db.models import Q
 from django.utils import timezone
 
 from franktheunicorn.core.models import CIFailureAssessment, ForkSetupAssessment
@@ -125,49 +125,26 @@ def retract(client: ForgeClient, row: Row, reason: str) -> bool:
     pr = row.pull_request
     comment_id = row.forge_comment_id
     assert comment_id is not None  # is_retractable
+    where = f"the {kind_of(row)} comment {comment_id} on {pr.project.full_name} #{pr.number}"
     try:
         client.delete_issue_comment(pr.project.owner, pr.project.repo, pr.number, comment_id)
     except NotImplementedError:
-        logger.info(
-            "Cannot remove the %s comment on %s #%d: the forge client cannot delete "
-            "conversation comments",
-            kind_of(row),
-            pr.project.full_name,
-            pr.number,
-        )
+        logger.info("Cannot remove %s: the forge cannot delete conversation comments", where)
         return False
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code != 404:
+    except Exception as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        if status != 404:
             logger.warning(
-                "Could not remove the stale %s comment %d on %s #%d (HTTP %d); will retry",
-                kind_of(row),
-                comment_id,
-                pr.project.full_name,
-                pr.number,
-                exc.response.status_code,
+                "Could not remove stale %s (%s); will retry",
+                where,
+                f"HTTP {status}" if status else type(exc).__name__,
             )
             return False
         reason = f"{reason}; it had already been deleted"
-    except Exception as exc:
-        logger.warning(
-            "Could not remove the stale %s comment %d on %s #%d (%s); will retry",
-            kind_of(row),
-            comment_id,
-            pr.project.full_name,
-            pr.number,
-            type(exc).__name__,
-        )
-        return False
     row.comment_retracted_at = timezone.now()
     row.comment_retract_reason = reason[:200]
     row.save(update_fields=["comment_retracted_at", "comment_retract_reason", "updated_at"])
-    logger.info(
-        "Removed the %s comment on %s #%d: %s",
-        kind_of(row),
-        pr.project.full_name,
-        pr.number,
-        reason,
-    )
+    logger.info("Removed %s: %s", where, reason)
     return True
 
 
@@ -199,22 +176,20 @@ def _retractable_q() -> Q:
 
 def candidates() -> list[Row]:
     """Posted comments still up on open PRs, oldest post first, capped."""
-    rows: list[Row] = []
-    querysets: tuple[QuerySet[CIFailureAssessment] | QuerySet[ForkSetupAssessment], ...] = (
-        CIFailureAssessment.objects.filter(_retractable_q()),
-        ForkSetupAssessment.objects.filter(_retractable_q()),
-    )
-    for qs in querysets:
-        rows.extend(qs.select_related("pull_request__project").order_by("posted_at"))
+    related = "pull_request__project"
+    rows: list[Row] = [
+        *CIFailureAssessment.objects.filter(_retractable_q()).select_related(related),
+        *ForkSetupAssessment.objects.filter(_retractable_q()).select_related(related),
+    ]
     rows.sort(key=lambda r: (r.posted_at is None, r.posted_at))
     return rows[:MAX_PER_SWEEP]
 
 
 def has_candidates() -> bool:
     """Cheap: is there any posted comment the sweep could look at?"""
-    return (
-        CIFailureAssessment.objects.filter(_retractable_q()).exists()
-        or ForkSetupAssessment.objects.filter(_retractable_q()).exists()
+    return any(
+        model.objects.filter(_retractable_q()).exists()
+        for model in (CIFailureAssessment, ForkSetupAssessment)
     )
 
 
@@ -304,12 +279,12 @@ def _client_for(pc: ProjectConfig, operator_config: OperatorConfig) -> ForgeClie
         return None
 
 
-def sweep(operator_config: OperatorConfig, rows: Iterable[Row] | None = None) -> SweepResult:
+def sweep(operator_config: OperatorConfig) -> SweepResult:
     """Look at every posted comment still up and take down the stale ones."""
     result = SweepResult()
     by_project: dict[int, list[Row]] = {}
     configs: dict[int, ProjectConfig] = {}
-    for row in candidates() if rows is None else rows:
+    for row in candidates():
         pr = row.pull_request
         pc = configs.get(pr.project_id) or _project_config(pr)
         configs[pr.project_id] = pc

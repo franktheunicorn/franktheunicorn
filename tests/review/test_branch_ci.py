@@ -50,7 +50,6 @@ from franktheunicorn.review.branch_ci import (
     read_series,
     record_verdict,
     requeue_affected,
-    requeue_recovered,
     score_suspects,
     sweep,
     sweep_project,
@@ -781,6 +780,8 @@ class TestSweepProject:
     def test_resolving_re_queues_the_drafts_that_blamed_it(self, spark: Project) -> None:
         _sweep(spark, self._forge([_run(3, "failure", BAD, hours_ago=2)]), dig=False)
         incident = BranchCIIncident.objects.get()
+        incident.failing_jobs = [SQL_JOB]  # what a dig would have found
+        incident.save()
         pr = PullRequestFactory(project=spark, base_branch="master", head_sha="h", ci_status="fail")
         CIFailureAssessmentFactory(
             pull_request=pr,
@@ -1304,7 +1305,7 @@ class TestCIFailuresHandOff:
         posted.failures[0]["rule"] = marker
         posted.save()
         self._row(spark, [SQL_JOB])  # never cited the incident
-        assert requeue_recovered(incident) == 1
+        assert requeue_affected(incident, SPARK, citing=True) == 1
         (command,) = WorkerCommand.objects.filter(command="classify_pr_ci")
         assert command.pull_request == cited.pull_request
 

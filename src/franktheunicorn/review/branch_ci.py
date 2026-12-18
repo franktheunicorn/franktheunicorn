@@ -944,7 +944,7 @@ def _resolve(
     incident.resolved_sha = green.head_sha
     incident.save()
     result.resolved += 1
-    requeue_recovered(incident)
+    requeue_affected(incident, _project_config_for(incident.project), citing=True)
     logger.info(
         "Branch CI: %s on %s is green again at %s (incident #%d closed)",
         series.workflow_name,
@@ -1435,13 +1435,17 @@ def affected_assessments(incident: BranchCIIncident) -> list[CIFailureAssessment
     return affected
 
 
-def requeue_affected(incident: BranchCIIncident, project_config: ProjectConfig) -> int:
+def requeue_affected(
+    incident: BranchCIIncident, project_config: ProjectConfig, *, citing: bool = False
+) -> int:
     """Re-classify the CI Failures rows this breakage explains. Returns how many.
 
-    A PR classified before anyone knew the base branch was broken has a draft
-    telling its author to fix something that is not theirs. Re-queued at bulk
-    priority (no model call for the matched jobs: the base layer answers them)
-    and only drafts nobody has acted on, at most ``ci_failure.max_per_run``.
+    After a dig (*citing* False): a PR classified before anyone knew the base
+    branch was broken has a draft telling its author to fix something that is
+    not theirs. Once the incident is resolved (*citing* True): the drafts that
+    *do* cite it ("already failing on the base branch") are wrong the other
+    way, since the base branch has passed since. Re-queued at bulk priority,
+    only drafts nobody has acted on, at most ``ci_failure.max_per_run``.
     Nothing is posted; the operator still presses the button.
     """
     from franktheunicorn.security.queue import queue_ci_failure_classification
@@ -1451,7 +1455,7 @@ def requeue_affected(incident: BranchCIIncident, project_config: ProjectConfig) 
     for row in affected_assessments(incident):
         if row.disposition != "pending":
             continue
-        if any(f.rule == marker for f in findings_from(row.failures)):
+        if any(f.rule == marker for f in findings_from(row.failures)) != citing:
             continue
         if queued >= project_config.ci_failure.max_per_run:
             break
@@ -1464,51 +1468,6 @@ def requeue_affected(incident: BranchCIIncident, project_config: ProjectConfig) 
                 row.pull_request.number,
                 exc_info=True,
             )
-    return queued
-
-
-def requeue_recovered(incident: BranchCIIncident) -> int:
-    """Re-classify the CI Failures drafts that blamed this breakage, now it is green.
-
-    A draft whose finding is ``branch-ci:<pk>`` tells the author "this is
-    already failing on the base branch, not your change". Once the base branch
-    has passed since, that is no longer true and the draft should stop saying
-    so: re-queued at bulk priority, only drafts nobody has acted on, at most
-    ``ci_failure.max_per_run``. Never raises — a resolve must not fail on it.
-    """
-    from franktheunicorn.security.queue import queue_ci_failure_classification
-
-    marker = f"branch-ci:{incident.pk}"
-    queued = 0
-    try:
-        cap = _project_config_for(incident.project).ci_failure.max_per_run
-        rows = CIFailureAssessment.objects.filter(
-            pull_request__project=incident.project,
-            pull_request__state="open",
-            head_sha=F("pull_request__head_sha"),
-            status="classified",
-            disposition="pending",
-        ).select_related("pull_request")
-        for row in rows:
-            if not any(f.rule == marker for f in findings_from(row.failures)):
-                continue
-            if queued >= cap:
-                break
-            if queue_ci_failure_classification(row.pull_request):
-                queued += 1
-    except Exception:
-        logger.warning(
-            "Branch CI: could not re-queue the drafts incident #%d explained",
-            incident.pk,
-            exc_info=True,
-        )
-    if queued:
-        logger.info(
-            "Branch CI: incident #%d is green again; re-classifying %d CI-failure draft(s) "
-            "that blamed it",
-            incident.pk,
-            queued,
-        )
     return queued
 
 
