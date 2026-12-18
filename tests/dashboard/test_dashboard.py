@@ -2629,3 +2629,53 @@ class TestReadabilityFixes:
             assert "<code>spark.files</code>" in html
             assert "<img src=x>" not in html
             assert "&lt;img src=x&gt;" in html
+
+
+class TestHeader:
+    """Brand, tools (PR lookup, workspace picker) and a links-only nav, in that order."""
+
+    @staticmethod
+    def _header(client: Client, path: str = "/") -> str:
+        html = client.get(path).content.decode()
+        return html[html.index("<header>") : html.index("</header>")]
+
+    def test_lookup_sits_between_the_brand_and_the_links(
+        self, client: Client, db_project: Project
+    ) -> None:
+        header = self._header(client)
+        brand = header.index("<h1>")
+        tools = header.index('<div class="header-tools">')
+        nav = header.index('<nav aria-label="Main">')
+        # DOM order is the visual order (brand and tools share a line, the links
+        # take the next), so Tab follows what the eye does.
+        assert brand < tools < nav
+        assert 'class="pr-lookup"' in header[tools:nav]
+
+    def test_nav_holds_only_links(self, client: Client, db_project: Project) -> None:
+        nav = self._header(client).split('<nav aria-label="Main">')[1]
+        assert "<form" not in nav and "<select" not in nav
+        assert nav.count("<a href=") == 7
+
+    def test_lookup_input_is_sized_by_the_stylesheet(
+        self, client: Client, db_project: Project
+    ) -> None:
+        # An inline width would beat the phone rule that narrows it.
+        header = self._header(client)
+        assert 'name="pr_number"' in header
+        assert "width:5rem" not in header
+
+    @pytest.mark.parametrize(
+        ("path", "label"),
+        [("/", "Inbox"), ("/security/", "Security"), ("/stats/", "Stats")],
+    )
+    def test_the_current_section_is_marked_for_assistive_tech(
+        self, client: Client, db: Any, path: str, label: str
+    ) -> None:
+        nav = self._header(client, path).split('<nav aria-label="Main">')[1]
+        assert nav.count('aria-current="page"') == 1
+        assert f'class="active" aria-current="page">{label}</a>' in nav
+
+    def test_no_projects_means_no_lookup(self, client: Client, db: Any) -> None:
+        header = self._header(client)
+        assert 'class="pr-lookup"' not in header
+        assert '<nav aria-label="Main">' in header

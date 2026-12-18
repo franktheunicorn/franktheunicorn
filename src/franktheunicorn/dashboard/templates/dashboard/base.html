@@ -20,15 +20,14 @@
 </head>
 <body>
     <header>
+        {# Brand and tools share the first line and the links take the second, at #}
+        {# every width. On a phone the links had wrapped to two lines and the PR #}
+        {# lookup sat on a third; it now sits beside the brand, and only drops to #}
+        {# its own line when it can't fit there (header is a wrapping flex row). #}
+        {# The forms are out of <nav> because they aren't navigation, and the DOM #}
+        {# order is the visual order, so Tab follows what the eye does. #}
         <h1><img src="{% static 'dashboard/img/rubber-duck.svg' %}" alt="" width="28" height="22" style="vertical-align: middle; margin-right: 0.3rem;"><a href="/">franktheunicorn</a></h1>
-        <nav>
-            <a href="{% url 'dashboard:index' %}" {% if request.resolver_match.url_name == 'index' %}class="active"{% endif %}>Inbox</a>
-            <a href="{% url 'dashboard:branch_ci_list' %}" {% if request.resolver_match.url_name|slice:":9" == 'branch_ci' %}class="active"{% endif %}>Branch CI</a>
-            <a href="{% url 'dashboard:anti_patterns' %}" {% if request.resolver_match.url_name == 'anti_patterns' %}class="active"{% endif %}>Anti-Patterns</a>
-            <a href="{% url 'dashboard:security_list' %}" {% if request.resolver_match.url_name|slice:":8" == 'security' %}class="active"{% endif %}>Security</a>
-            <a href="{% url 'dashboard:bug_review_list' %}" {% if request.resolver_match.url_name|slice:":9" == 'bug_review' %}class="active"{% endif %}>Bugs</a>
-            <a href="{% url 'dashboard:hardening_ideas_list' %}" {% if request.resolver_match.url_name|slice:":15" == 'hardening_idea' %}class="active"{% endif %}>Hardening</a>
-            <a href="{% url 'dashboard:stats' %}" {% if request.resolver_match.url_name == 'stats' %}class="active"{% endif %}>Stats</a>
+        <div class="header-tools">
             {% if workspaces and workspaces|length > 1 %}
             <form class="workspace-select" method="post" action="{% url 'dashboard:set_workspace' %}">
                 {% csrf_token %}
@@ -48,10 +47,19 @@
                         <option value="{{ proj.owner }}/{{ proj.repo }}">{{ proj.owner }}/{{ proj.repo }}</option>
                     {% endfor %}
                 </select>
-                <input type="number" name="pr_number" placeholder="PR #" min="1" required style="width:5rem">
+                <input type="number" name="pr_number" placeholder="PR #" min="1" required>
                 <button type="submit" class="action-btn">Go</button>
             </form>
             {% endif %}
+        </div>
+        <nav aria-label="Main">
+            <a href="{% url 'dashboard:index' %}" {% if request.resolver_match.url_name == 'index' %}class="active" aria-current="page"{% endif %}>Inbox</a>
+            <a href="{% url 'dashboard:branch_ci_list' %}" {% if request.resolver_match.url_name|slice:":9" == 'branch_ci' %}class="active" aria-current="page"{% endif %}>Branch CI</a>
+            <a href="{% url 'dashboard:anti_patterns' %}" {% if request.resolver_match.url_name == 'anti_patterns' %}class="active" aria-current="page"{% endif %}>Anti-Patterns</a>
+            <a href="{% url 'dashboard:security_list' %}" {% if request.resolver_match.url_name|slice:":8" == 'security' %}class="active" aria-current="page"{% endif %}>Security</a>
+            <a href="{% url 'dashboard:bug_review_list' %}" {% if request.resolver_match.url_name|slice:":9" == 'bug_review' %}class="active" aria-current="page"{% endif %}>Bugs</a>
+            <a href="{% url 'dashboard:hardening_ideas_list' %}" {% if request.resolver_match.url_name|slice:":15" == 'hardening_idea' %}class="active" aria-current="page"{% endif %}>Hardening</a>
+            <a href="{% url 'dashboard:stats' %}" {% if request.resolver_match.url_name == 'stats' %}class="active" aria-current="page"{% endif %}>Stats</a>
         </nav>
     </header>
     <main>
