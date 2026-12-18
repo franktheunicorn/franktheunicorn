@@ -159,6 +159,13 @@ src/franktheunicorn/
                      #   button sweeps every project. Post re-reads live (open,
                      #   same head, setup check still there); Approve re-lists
                      #   live and approves only what still waits on that head.
+                     #   comment_cleanup.py takes a comment the operator posted
+                     #   from either tab back down once it no longer applies: the
+                     #   head moved past posted_sha, CI passed on that commit, or
+                     #   (fork setup) no action_required check is left. Only the
+                     #   stored forge_comment_id, only on an open PR, only after a
+                     #   live read; the retract_stale_comments sweep (bulk, every
+                     #   10 minutes while one is up) and the post buttons call it.
                      #   branch_ci.py is "Branch CI": CI on the projects' own
                      #   branches, for the maintainer — master plus the active
                      #   release lines (branch_patterns, active_within_days).
