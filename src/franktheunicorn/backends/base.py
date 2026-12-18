@@ -445,6 +445,18 @@ class ForgeClient(ABC):
         """
         raise NotImplementedError(f"{type(self).__name__} does not support create_issue_comment()")
 
+    def delete_issue_comment(
+        self, owner: str, repo: str, issue_number: int, comment_id: int
+    ) -> None:
+        """Delete a conversation comment posted with :meth:`create_issue_comment`.
+
+        Used to take back a CI-failure or fork-setup comment once it no longer
+        applies (review/comment_cleanup.py). ``issue_number`` is required by
+        GitLab (notes are scoped to the MR); GitHub and Gitea ignore it. The
+        default raises ``NotImplementedError``; the caller leaves the comment.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support delete_issue_comment()")
+
     def search_prs_involving(self, username: str, max_results: int = 100) -> list[dict[str, Any]]:
         """Search for open PRs where ``username`` is involved (mention/assign/review-request).
 

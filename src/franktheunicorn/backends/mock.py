@@ -159,6 +159,11 @@ class MockForgeClient(ForgeClient):
         """Return a canned comment-create response; nothing is posted."""
         return {"id": 1, "body": body, "html_url": ""}
 
+    def delete_issue_comment(
+        self, owner: str, repo: str, issue_number: int, comment_id: int
+    ) -> None:
+        """No-op in mock mode."""
+
     def delete_review_comment(self, owner: str, repo: str, pr_number: int, comment_id: int) -> None:
         """No-op in mock mode."""
 

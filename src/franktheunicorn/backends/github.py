@@ -1643,6 +1643,14 @@ class GitHubClient(ForgeClient):
         result: dict[str, Any] = response.json()
         return result
 
+    def delete_issue_comment(
+        self, owner: str, repo: str, issue_number: int, comment_id: int
+    ) -> None:
+        """Delete a conversation comment. ``issue_number`` is unused on GitHub."""
+        del issue_number
+        response = self._client.delete(f"/repos/{owner}/{repo}/issues/comments/{comment_id}")
+        response.raise_for_status()
+
     def delete_review_comment(self, owner: str, repo: str, pr_number: int, comment_id: int) -> None:
         """Delete a review comment (for recall). ``pr_number`` is unused on GitHub."""
         del pr_number

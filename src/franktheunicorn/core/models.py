@@ -968,6 +968,16 @@ class CIFailureAssessment(models.Model):
     posted_at = models.DateTimeField(null=True, blank=True)
     posted_sha = models.CharField(max_length=64, blank=True, default="")
     forge_comment_id = models.BigIntegerField(null=True, blank=True)
+    # ``issue-comment`` for a conversation comment (what can be deleted again),
+    # ``review`` for the body-only review a forge without conversation comments
+    # gets instead. "" on rows from before the field; those were all issue
+    # comments, and are read as one.
+    forge_comment_kind = models.CharField(max_length=20, blank=True, default="")
+    # When frank took ``forge_comment_id`` back off the PR and why — the head
+    # moved past the commit it was about, CI went green, or the fork's setup
+    # started working (review/comment_cleanup.py). Cleared by the next post.
+    comment_retracted_at = models.DateTimeField(null=True, blank=True)
+    comment_retract_reason = models.CharField(max_length=200, blank=True, default="")
     post_count = models.IntegerField(default=0)
 
     created_at = models.DateTimeField(default=timezone.now)
@@ -1112,6 +1122,16 @@ class ForkSetupAssessment(models.Model):
     posted_at = models.DateTimeField(null=True, blank=True)
     posted_sha = models.CharField(max_length=64, blank=True, default="")
     forge_comment_id = models.BigIntegerField(null=True, blank=True)
+    # ``issue-comment`` for a conversation comment (what can be deleted again),
+    # ``review`` for the body-only review a forge without conversation comments
+    # gets instead. "" on rows from before the field; those were all issue
+    # comments, and are read as one.
+    forge_comment_kind = models.CharField(max_length=20, blank=True, default="")
+    # When frank took ``forge_comment_id`` back off the PR and why — the head
+    # moved past the commit it was about, CI went green, or the fork's setup
+    # started working (review/comment_cleanup.py). Cleared by the next post.
+    comment_retracted_at = models.DateTimeField(null=True, blank=True)
+    comment_retract_reason = models.CharField(max_length=200, blank=True, default="")
     post_count = models.IntegerField(default=0)
     approved_at = models.DateTimeField(null=True, blank=True)
     approved_run_ids = models.JSONField(default=list, blank=True)
@@ -2700,6 +2720,10 @@ class WorkerCommand(models.Model):
         ("scan_branch_ci", "Sweep: CI on the projects' own branches; dig into breakages"),
         ("dig_branch_ci", "Dig into one branch-CI breakage again"),
         ("bisect_branch_ci", "Bisect one branch-CI breakage on the failed part"),
+        (
+            "retract_stale_comments",
+            "Sweep: delete posted CI-failure / fork-setup comments that no longer apply",
+        ),
     ]
 
     STATUS_CHOICES = [

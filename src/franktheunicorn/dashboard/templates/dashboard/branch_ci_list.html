@@ -67,7 +67,8 @@
 {% endif %}
 
 {% if resolved_incidents %}
-<h3>Back to green (latest {{ resolved_incidents|length }})</h3>
+<details class="bci-resolved"{% if show_resolved %} open{% endif %}>
+<summary><h3 style="display: inline;">Back to green ({{ resolved_total }})</h3> <span class="fainter" style="font-size: 0.85rem;">hidden: CI has passed on these since{% if resolved_total > resolved_incidents|length %}; latest {{ resolved_incidents|length }} shown{% endif %}</span></summary>
 <div style="overflow-x: auto;">
 <table>
     <thead><tr><th>Branch</th><th>Workflow</th><th>Red</th><th>What broke</th><th>Your call</th></tr></thead>
@@ -84,5 +85,6 @@
     </tbody>
 </table>
 </div>
+</details>
 {% endif %}
 {% endblock %}

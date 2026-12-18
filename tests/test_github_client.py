@@ -926,6 +926,14 @@ class TestMergeReadinessEndpoints:
         sent = _json.loads(httpx_mock.get_requests()[-1].content)
         assert sent == {"body": "please rebase"}
 
+    def test_delete_issue_comment(self, httpx_mock: HTTPXMock, client: GitHubClient) -> None:
+        httpx_mock.add_response(
+            url="https://api.github.test/repos/org/repo/issues/comments/55",
+            method="DELETE",
+            status_code=204,
+        )
+        client.delete_issue_comment("org", "repo", 7, 55)
+
 
 class TestCommitCheckFailures:
     """``get_commit_check_failures``: which job and step failed, and what its log said.

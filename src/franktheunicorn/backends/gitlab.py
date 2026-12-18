@@ -283,6 +283,16 @@ class GitLabClient(ForgeClient):
             )
         return reviews
 
+    def delete_issue_comment(
+        self, owner: str, repo: str, issue_number: int, comment_id: int
+    ) -> None:
+        """Delete a general MR note (what :meth:`create_issue_comment` posts)."""
+        pid = _project_id(owner, repo)
+        response = self._client.delete(
+            f"/projects/{pid}/merge_requests/{issue_number}/notes/{comment_id}"
+        )
+        response.raise_for_status()
+
     def delete_review_comment(self, owner: str, repo: str, pr_number: int, comment_id: int) -> None:
         url = f"/projects/{_project_id(owner, repo)}/merge_requests/{pr_number}/notes/{comment_id}"
         response = self._client.delete(url)

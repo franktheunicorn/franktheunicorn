@@ -116,11 +116,21 @@ class TestList:
         assert response.status_code == 200
         body = response.content.decode()
         assert "likely 1111111aaa by alice" in body
+        # Passed since: listed, but folded away unless asked for.
         assert "old breakage" in body
+        assert '<details class="bci-resolved">' in body
+        assert "Back to green (1)" in body and "hidden: CI has passed on these since" in body
+        assert response.context["resolved_total"] == 1
         assert len(response.context["open_incidents"]) == 1
         assert len(response.context["series"]) == 3
         assert response.context["red_series"] == 2
         assert response.context["enabled_projects"] == ["apache/spark"]
+
+    def test_show_resolved_opens_the_fold(self, client: Client, project: Project) -> None:
+        _incident(project, status="resolved", summary="old breakage")
+        with patch(f"{_VIEWS}._project_configs_by_name", return_value={}):
+            body = client.get("/branch-ci/?show=resolved").content.decode()
+        assert '<details class="bci-resolved" open>' in body
 
     def test_filters_by_project(self, client: Client, project: Project) -> None:
         _incident(project)

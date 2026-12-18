@@ -138,3 +138,5 @@ def test_forge_client_merge_readiness_defaults_raise_not_implemented() -> None:
         ForgeClient.get_commit_checks(dummy, "o", "r", "sha")
     with pytest.raises(NotImplementedError, match="create_issue_comment"):
         ForgeClient.create_issue_comment(dummy, "o", "r", 1, "hi")
+    with pytest.raises(NotImplementedError, match="delete_issue_comment"):
+        ForgeClient.delete_issue_comment(dummy, "o", "r", 1, 2)

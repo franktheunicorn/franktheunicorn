@@ -944,6 +944,7 @@ def _resolve(
     incident.resolved_sha = green.head_sha
     incident.save()
     result.resolved += 1
+    requeue_affected(incident, _project_config_for(incident.project), citing=True)
     logger.info(
         "Branch CI: %s on %s is green again at %s (incident #%d closed)",
         series.workflow_name,
@@ -1434,13 +1435,17 @@ def affected_assessments(incident: BranchCIIncident) -> list[CIFailureAssessment
     return affected
 
 
-def requeue_affected(incident: BranchCIIncident, project_config: ProjectConfig) -> int:
+def requeue_affected(
+    incident: BranchCIIncident, project_config: ProjectConfig, *, citing: bool = False
+) -> int:
     """Re-classify the CI Failures rows this breakage explains. Returns how many.
 
-    A PR classified before anyone knew the base branch was broken has a draft
-    telling its author to fix something that is not theirs. Re-queued at bulk
-    priority (no model call for the matched jobs: the base layer answers them)
-    and only drafts nobody has acted on, at most ``ci_failure.max_per_run``.
+    After a dig (*citing* False): a PR classified before anyone knew the base
+    branch was broken has a draft telling its author to fix something that is
+    not theirs. Once the incident is resolved (*citing* True): the drafts that
+    *do* cite it ("already failing on the base branch") are wrong the other
+    way, since the base branch has passed since. Re-queued at bulk priority,
+    only drafts nobody has acted on, at most ``ci_failure.max_per_run``.
     Nothing is posted; the operator still presses the button.
     """
     from franktheunicorn.security.queue import queue_ci_failure_classification
@@ -1450,7 +1455,7 @@ def requeue_affected(incident: BranchCIIncident, project_config: ProjectConfig) 
     for row in affected_assessments(incident):
         if row.disposition != "pending":
             continue
-        if any(f.rule == marker for f in findings_from(row.failures)):
+        if any(f.rule == marker for f in findings_from(row.failures)) != citing:
             continue
         if queued >= project_config.ci_failure.max_per_run:
             break
