@@ -1256,6 +1256,18 @@ class TestCIFailuresHandOff:
         assert breakage_for(_failure(CORE_JOB), [incident]) is None
         assert breakage_for(_failure(SQL_JOB), []) is None
 
+    def test_a_test_report_matches_on_its_tests_never_its_name(self, spark: Project) -> None:
+        """``Report test results`` is red whenever any test is, on the PR and
+        on the branch alike: only the tests it names can tie the two."""
+        incident = self._incident(spark)
+        incident.failing_jobs = [*incident.failing_jobs, "Report test results"]
+
+        def report(*tests: str) -> CIFailure:
+            return CIFailure(check="Build", job="Report test results", tests=tests, reporter=True)
+
+        assert breakage_for(report("SomeOtherSuite"), [incident]) is None
+        assert breakage_for(report("JoinSuite"), [incident]) == incident
+
     def test_affected_rows_are_the_open_red_prs_into_that_branch(self, spark: Project) -> None:
         incident = self._incident(spark)
         by_job = self._row(spark, [SQL_JOB])

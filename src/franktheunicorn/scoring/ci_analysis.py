@@ -43,17 +43,50 @@ logger = logging.getLogger(__name__)
 _MAX_OUTPUT_CHARS = 10_000
 _MAX_DIFF_CHARS = 8_000
 
-#: Job-log excerpting (:func:`excerpt_log`): every error-looking line with a few
-#: lines of context, plus the tail, capped from the front.
+#: Job-log excerpting (:func:`excerpt_log`): the failed step's own output, cut
+#: to the lines that say what failed, with context, plus its last lines.
 _LOG_EXCERPT_CHARS = 8_000
-_LOG_TAIL_LINES = 80
+_LOG_TAIL_LINES = 40
 _LOG_CONTEXT = 4
+#: Lines kept after a line that opens a block (a traceback, sbt's list of
+#: failed suites), and before any line that opens or names a failure.
+_LOG_BLOCK_AFTER = 25
+_LOG_STRONG_AFTER = 8
+_LOG_BEFORE = 3
+#: One line's share of the budget; a minified blob must not take all of it.
+_LOG_MAX_LINE = 500
 _LOG_ERROR_LINE = re.compile(
     r"error|fail|exception|traceback|assert|panic|killed|out of memory|timed? ?out|\*\*\* ",
     re.IGNORECASE,
 )
+#: Lines that open a block whose following lines are the failure: a Python
+#: traceback, a unittest failure, sbt's "Failed tests:" / "Error during tests:".
+_LOG_BLOCK_START = re.compile(
+    r"Traceback \(most recent call last\)|^(?:FAIL|ERROR): \S"
+    r"|\[error\] (?:Failed tests|Error during tests):"
+)
+#: Lines that name a failure outright. Weighed before any merely error-looking
+#: line, of which a Spark test log has thousands: its suites log every
+#: exception they provoke on purpose, so ``SomethingException:`` is not one.
+_LOG_STRONG_LINE = re.compile(
+    r"\*\*\* (?:FAILED|ABORTED) \*\*\*|\*\*\* \d+ (?:TESTS?|SUITES?) (?:FAILED|ABORTED) \*\*\*"
+    r"|Had test failures in|COMPILATION ERROR|compileIncremental\) Compilation failed"
+    r"|^\[error\] \S+\.(?:scala|java):\d+|^##\[error\]|CalledProcessError"
+)
+#: Never the failure: blank lines, a JVM logger's chatter (Spark's tests print
+#: WARN and INFO by the thousand, and a WARN may well say "exception"), and a
+#: ScalaTest case that passed.
+_LOG_NOISE = re.compile(
+    r"^\s*$|^\d\d:\d\d:\d\d\.\d{3} (?:WARN|INFO|DEBUG|TRACE) "
+    r"|^\[info\] - (?!.*\*\*\*).*\(\d[^)]*\)\s*$"
+)
+#: The runner's marker for a step that failed. What follows the last one is
+#: post-run cleanup and artifact uploads: the tail of the log, never the reason.
+_LOG_STEP_FAILED = re.compile(r"^##\[error\]")
+_LOG_GAP = "[...]"
 # Actions prefixes every log line with an ISO timestamp.
 _LOG_TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+_LOG_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 _VERDICTS = frozenset({"flake", "real-pr", "real-pre-existing"})
 
@@ -74,15 +107,60 @@ Return ONLY a JSON object: {"verdict": "flake"|"real-pr"|"real-pre-existing", \
 
 
 def excerpt_log(log: str) -> str:
-    """The lines around errors plus the tail, capped — a Spark job log is megabytes."""
-    lines = [_LOG_TIMESTAMP.sub("", line) for line in log.splitlines()]
-    keep: set[int] = set(range(max(0, len(lines) - _LOG_TAIL_LINES), len(lines)))
-    for i, line in enumerate(lines):
-        if _LOG_ERROR_LINE.search(line):
-            keep.update(range(max(0, i - _LOG_CONTEXT), min(len(lines), i + _LOG_CONTEXT + 1)))
-    text = "\n".join(lines[i] for i in sorted(keep))
-    # The end of a log is where the failure is; cut from the front.
-    return text[-_LOG_EXCERPT_CHARS:]
+    """The part of a job log that says what failed, capped — a Spark job log is megabytes.
+
+    Three cuts, in order. Everything after the last failed step's
+    ``##[error]`` marker goes: that is the job tidying up (container removal,
+    ``git config``, artifact uploads), and it was what the old tail-of-the-log
+    excerpt quoted for every PySpark job. Noise goes: blank lines, JVM WARN /
+    INFO chatter, passing test cases. Then the budget is spent by priority —
+    the last lines of what is left; the lines that name a failure, with the
+    block after them for a traceback or sbt's list of failed suites; then any
+    error-looking line with a little context — nearest the end first, with
+    ``[...]`` where lines were skipped.
+    """
+    lines = [
+        _LOG_ANSI.sub("", _LOG_TIMESTAMP.sub("", line)).rstrip()[:_LOG_MAX_LINE]
+        for line in log.splitlines()
+    ]
+    last_failed = max(
+        (i for i, line in enumerate(lines) if _LOG_STEP_FAILED.match(line)), default=-1
+    )
+    if last_failed >= 0:
+        lines = lines[: last_failed + 1]
+    lines = [line for line in lines if not _LOG_NOISE.search(line)]
+    count = len(lines)
+    regions: list[tuple[int, int, int]] = [(0, max(0, count - _LOG_TAIL_LINES), count)]
+    for i in range(count - 1, -1, -1):
+        line = lines[i]
+        if _LOG_BLOCK_START.search(line):
+            regions.append((1, i - _LOG_BEFORE, i + _LOG_BLOCK_AFTER + 1))
+        elif _LOG_STRONG_LINE.search(line):
+            regions.append((1, i - _LOG_BEFORE, i + _LOG_STRONG_AFTER + 1))
+        elif _LOG_ERROR_LINE.search(line):
+            regions.append((2, i - _LOG_CONTEXT, i + _LOG_CONTEXT + 1))
+    keep: set[int] = set()
+    size = 0
+    # Stable sort: within a priority, the order above — nearest the end first.
+    for _priority, start, end in sorted(regions, key=lambda region: region[0]):
+        new = [j for j in range(max(0, start), min(count, end)) if j not in keep]
+        cost = sum(len(lines[j]) + 1 for j in new)
+        if size + cost > _LOG_EXCERPT_CHARS:
+            continue
+        keep.update(new)
+        size += cost
+    if not keep and lines:
+        # Not even the tail fits (very long lines): the end, cut from the front.
+        return "\n".join(lines[-_LOG_TAIL_LINES:])[-_LOG_EXCERPT_CHARS:]
+    out: list[str] = []
+    previous = -1
+    for j in sorted(keep):
+        if previous >= 0 and j != previous + 1:
+            out.append(_LOG_GAP)
+        out.append(lines[j])
+        previous = j
+    # The end of a log is where the failure is; cut from the front if over.
+    return "\n".join(out)[-_LOG_EXCERPT_CHARS:]
 
 
 def _clip_output(text: str) -> str:

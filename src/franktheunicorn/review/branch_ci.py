@@ -65,7 +65,7 @@ from franktheunicorn.review.ci_failure import (
     CIFailure,
     classify_by_rules,
     evidence_lines,
-    failed_tests,
+    failure_tests,
     findings_from,
     rules_for,
     uses_spark_profile,
@@ -347,7 +347,7 @@ def score_suspects(
     text = "\n".join(f.text for f in failures)
     log_paths = {m.group(0).lstrip("./") for m in _LOG_PATH.finditer(text)}
     log_basenames = {p.rsplit("/", 1)[-1] for p in log_paths}
-    tests = {t.rsplit(".", 1)[-1] for f in failures for t in failed_tests(f.log)}
+    tests = {t.rsplit(".", 1)[-1] for f in failures for t in failure_tests(f)}
     scored: list[dict[str, object]] = []
     for position, raw in enumerate(suspects):
         entry = dict(raw)
@@ -499,7 +499,7 @@ def classify_cheaply(
             source="rule",
             url=failure.url,
         )
-    tests = failed_tests(failure.log)
+    tests = failure_tests(failure)
     flaky, real = history.get(failure.name, (0, 0))
     seen = flaky + real
     if seen >= _HISTORY_MIN_OBSERVATIONS and flaky / seen >= _HISTORY_FLAKE_RATE:
@@ -541,7 +541,7 @@ def classify_cheaply(
 
 def fallback_cause(failure: CIFailure, scored: Sequence[Mapping[str, object]]) -> RootCause:
     """What to say about a job nothing could explain: what failed, and any overlap."""
-    tests = failed_tests(failure.log)
+    tests = failure_tests(failure)
     culprit, confidence = _culprit_for(failure, scored)
     what = (
         f"Tests failed in `{failure.name}`: {', '.join(f'`{t}`' for t in tests[:6])}."
@@ -1299,7 +1299,7 @@ def dig_incident(
     incident.failing_jobs = [f.name for f in failures]
     tests: list[str] = []
     for failure in failures:
-        for test in failed_tests(failure.log):
+        for test in failure_tests(failure):
             if test not in tests:
                 tests.append(test)
     incident.failed_tests = tests[:40]
@@ -1392,10 +1392,13 @@ def breakage_for(
     """
     if not incidents:
         return None
-    tests = set(failed_tests(failure.log))
+    tests = set(failure_tests(failure))
     for incident in incidents:
         jobs = {str(j) for j in incident.failing_jobs}
-        if failure.name in jobs or (failure.job and failure.check in jobs):
+        # A test reporter's name says nothing: it is red whenever any test is.
+        # Its tests are what to compare.
+        named = failure.name in jobs or (failure.job and failure.check in jobs)
+        if named and not failure.reporter:
             return incident
         if tests and tests & {str(t) for t in incident.failed_tests}:
             return incident
