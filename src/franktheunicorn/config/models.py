@@ -3716,6 +3716,160 @@ class CalibrationConfig(BaseModel):
         return v
 
 
+#: What a plain descriptor string puts between an area's label and the rest of
+#: its sentence ("ML vectors — the ml.linalg Vector UDT ...").
+_AREA_NAME_SEPARATORS: tuple[str, ...] = (" — ", " – ", " -- ", " - ", ": ")  # noqa: RUF001
+#: A label has to fit a dashboard badge.
+_AREA_NAME_MAX_CHARS = 60
+
+
+def _area_name_from_descriptor(text: str) -> str:
+    """A short label for a descriptor: what stands before its first dash or colon."""
+    cuts = [i for i in (text.find(sep) for sep in _AREA_NAME_SEPARATORS) if i > 0]
+    name = text[: min(cuts)] if cuts else text
+    return name[:_AREA_NAME_MAX_CHARS].strip()
+
+
+class AreaOfInterest(BaseModel):
+    """One ``review_areas_of_interest`` entry: something to check a PR against.
+
+    Two spellings. A plain string is a descriptor for the reviewer and nothing
+    else::
+
+        - "iceberg/** — Iceberg integration, flag for extra consideration"
+
+    It is shown to the model, which decides for itself whether a PR touches it.
+    A mapping can also carry matchers::
+
+        - name: "UDF transpilation"
+          description: "Python UDF to Catalyst lowering; ask about ANSI and NULL parity."
+          paths: ["python/pyspark/sql/transpile.py", "*Transpil*"]
+          keywords: ["transpil", "SPARK-54783"]
+          title_keywords: ["ConvertToCatalyst"]
+          labels: []
+          weight: 30
+          auto_review: true
+
+    and is then matched deterministically (``scoring/areas.py``) against the
+    PR's changed files, title, description and labels. A match:
+
+    - adds the ``area_of_interest`` points to the interest score;
+    - is stored on the row and shown on the dashboard (a badge per area, the
+      "Areas of Interest" tab) with the pattern or keyword that produced it;
+    - is pointed out to the reviewer, with ``description`` as what to weigh;
+    - with ``auto_review``, earns the full review by itself.
+
+    Every entry, matched or not, is still listed to the reviewer as before.
+    """
+
+    #: Short label: the badge text. A plain string's is cut from its start.
+    name: str = ""
+    #: What to weigh when a PR touches the area. For a plain string, the string.
+    description: str = ""
+    #: Changed-file patterns. A prefix (``sql/catalyst/``), or an ``fnmatch``
+    #: glob when it has ``*``, ``?`` or ``[`` — ``*`` crosses ``/``, so
+    #: ``*Decommission*`` matches the name anywhere in the tree. Quote globs in
+    #: YAML: a bare leading ``*`` is an alias.
+    paths: list[str] = Field(default_factory=list)
+    #: Words to find in the title or description: case-insensitive, at the
+    #: start of a word (``scoring.areas.keyword_in``), so ``transpil`` covers
+    #: transpile / transpiler / ``TranspiledPythonUDF`` and ``connect`` does
+    #: not fire on "disconnect". For what is a signal wherever it is written:
+    #: an umbrella ticket id, a function or class name.
+    keywords: list[str] = Field(default_factory=list)
+    #: The same, in the title only. For an ordinary word ("decommission",
+    #: "OOM") that descriptions mention in passing but titles only use when
+    #: the PR is about it.
+    title_keywords: list[str] = Field(default_factory=list)
+    #: Forge labels the PR carries, case-insensitive.
+    labels: list[str] = Field(default_factory=list)
+    #: Interest-score points for a match, 0-100. Unset is the signal's default
+    #: (``scoring.signals.WEIGHTS["area_of_interest"]``). Several matching
+    #: areas score as the largest of them, not the sum.
+    weight: int | None = None
+    #: A matching PR earns the full review by itself, under every
+    #: ``auto_review_policy`` but ``none``: with ``mentioned_or_authored`` it
+    #: need not involve you, and with ``triage`` or ``minimize_reviews`` it
+    #: does not wait on the model's verdict. Off by default, so that writing
+    #: an area down never starts spending: a broad one (every PySpark change)
+    #: is worth a badge long before it is worth a standing order for reviews.
+    #: Without it the review is decided as it was before — the triage and the
+    #: worthiness screen are still shown every area and can say yes.
+    auto_review: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_descriptor(cls, data: object) -> object:
+        if isinstance(data, str):
+            text = data.strip()
+            return {"name": _area_name_from_descriptor(text), "description": text}
+        if isinstance(data, dict):
+            # A typo'd matcher (``path:`` for ``paths:``) leaves an area that can
+            # never match, and pydantic drops the key without a word.
+            unknown = sorted(str(key) for key in set(data) - set(cls.model_fields))
+            if unknown:
+                logger.warning(
+                    "review_areas_of_interest entry %r has unrecognised key(s) %s; they "
+                    "configure nothing. Known keys: %s",
+                    data.get("name") or data.get("description") or "(unnamed)",
+                    ", ".join(unknown),
+                    ", ".join(cls.model_fields),
+                )
+        return data
+
+    @field_validator("paths", "keywords", "title_keywords", "labels", mode="before")
+    @classmethod
+    def _string_list(cls, v: object) -> object:
+        if v is None:
+            return []
+        if isinstance(v, str):
+            v = [v]
+        if isinstance(v, (list, tuple)):
+            return [s for s in (str(item).strip() for item in v) if s]
+        return v
+
+    @field_validator("name", "description")
+    @classmethod
+    def _stripped(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator("weight")
+    @classmethod
+    def _weight_valid(cls, v: int | None) -> int | None:
+        if v is not None and not 0 <= v <= 100:
+            msg = f"review_areas_of_interest weight must be 0-100, got {v}"
+            raise ValueError(msg)
+        return v
+
+    @model_validator(mode="after")
+    def _named(self) -> AreaOfInterest:
+        if not self.name and self.description:
+            self.name = _area_name_from_descriptor(self.description)
+        if not self.name:
+            msg = "a review_areas_of_interest entry needs a name (the dashboard badge text)"
+            raise ValueError(msg)
+        return self
+
+    @property
+    def has_matchers(self) -> bool:
+        """Whether the area can match deterministically at all."""
+        return bool(self.paths or self.keywords or self.title_keywords or self.labels)
+
+    @property
+    def descriptor(self) -> str:
+        """The area as one line of prompt text.
+
+        A plain string comes back as it was written. A mapping reads
+        ``name — description``, unless the description already leads with the
+        name.
+        """
+        if not self.description:
+            return self.name
+        if self.description.startswith(self.name):
+            return self.description
+        return f"{self.name} — {self.description}"
+
+
 class ProjectConfig(BaseModel):
     """Per-project config loaded from a YAML file in the projects directory."""
 
@@ -3764,13 +3918,18 @@ class ProjectConfig(BaseModel):
     # a project with no special process.
     review_guidance: str = ""
     # Areas the reviewer should flag for extra consideration when a PR touches
-    # them — each entry is a short descriptor (``"iceberg/** — Iceberg
-    # integration in Spark, flag for extra consideration"``, ``"vector type —
-    # changes to vector type, flag"``). Injected into the review prompt as a
+    # them. Each entry is a short descriptor string (``"iceberg/** — Iceberg
+    # integration in Spark, flag for extra consideration"``) or a mapping with
+    # a ``name`` and matchers (``paths`` / ``keywords`` / ``labels``) — see
+    # ``AreaOfInterest``. All of them are injected into the review prompt as a
     # bulleted "flag for extra consideration" list, separate from the free-form
     # ``review_guidance`` prose: guidance is the voice, areas are the watch
-    # list. Empty by default.
-    review_areas_of_interest: list[str] = Field(default_factory=list)
+    # list. The ones with matchers are also matched without a model
+    # (``scoring/areas.py``): scored, shown on the dashboard, pointed out to
+    # the reviewer, and — where the entry sets ``auto_review`` — enough on
+    # their own to earn the review. Read the prompt text through
+    # ``area_descriptors()``. Empty by default.
+    review_areas_of_interest: list[AreaOfInterest] = Field(default_factory=list)
     #: Whether Magpie skill text is auto-injected into this project's agent
     #: prompts (review, security review, deep verifier, exploit verifier).
     #: The confinement guard moves the checkout's ``.claude`` aside every run,
@@ -3832,16 +3991,19 @@ class ProjectConfig(BaseModel):
     #                             behavior).
     #   "mentioned_or_authored" — only auto-review PRs the operator authored or
     #                             is personally involved in (requested reviewer,
-    #                             assignee, or @-mentioned in the PR body). The
-    #                             default — on high-volume repos (e.g. Spark)
-    #                             this avoids burning tokens reviewing every PR.
+    #                             assignee, or @-mentioned in the PR body), plus
+    #                             those matching a review_areas_of_interest entry
+    #                             that sets ``auto_review: true``. The default —
+    #                             on high-volume repos (e.g. Spark) this avoids
+    #                             burning tokens reviewing every PR.
     #   "triage"                — every PR gets a cheap mergeability triage
     #                             (``mergeability_triage`` in operator.yaml); the
     #                             full review runs on the ones it calls likely
     #                             mergeable or touching review_areas_of_interest,
     #                             and on PRs you're involved in, from
     #                             frequent_contributors/committers, under
-    #                             watched_paths, or already approved / almost ready.
+    #                             watched_paths, matching an ``auto_review``
+    #                             area, or already approved / almost ready.
     #   "none"                  — never auto-review.
     # This gates ONLY the review pipeline: every PR is still ingested, scored,
     # routed, and shown on the dashboard regardless of policy. The dashboard
@@ -3852,7 +4014,8 @@ class ProjectConfig(BaseModel):
     # passes the auto_review_policy gate still has to earn its full review.
     # Deterministic signals come first, no model call: you are involved
     # (interest_reason — authored/requested/assigned/mentioned), the author is
-    # a followed contributor, it touches watched_paths, or it is already close
+    # a followed contributor, it touches watched_paths or matches a
+    # review_areas_of_interest entry that sets auto_review, or it is already close
     # to merging (merge intent, an almost-ready verdict, at least one approval,
     # or a cached likely-mergeable triage). Anything left goes to one cheap
     # model call (review_worthiness in operator.yaml) that answers Y/N on
@@ -4236,6 +4399,22 @@ class ProjectConfig(BaseModel):
             )
         return v
 
+    @field_validator("review_areas_of_interest", mode="before")
+    @classmethod
+    def drop_blank_areas(cls, v: object) -> object:
+        # A blank entry was skipped when these were prompt strings; keep that.
+        if v is None:
+            return []
+        if isinstance(v, str):
+            v = [v]
+        if isinstance(v, (list, tuple)):
+            return [
+                item
+                for item in v
+                if item is not None and not (isinstance(item, str) and not item.strip())
+            ]
+        return v
+
     @model_validator(mode="after")
     def warn_overlapping_paths(self) -> ProjectConfig:
         overlap = set(self.watched_paths) & set(self.ignore_paths)
@@ -4247,6 +4426,30 @@ class ProjectConfig(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def warn_duplicate_areas(self) -> ProjectConfig:
+        # The name is what a match is known by on the dashboard and in the
+        # logs; two areas sharing one cannot be told apart there.
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for area in self.review_areas_of_interest:
+            key = area.name.lower()
+            if key in seen and area.name not in duplicates:
+                duplicates.append(area.name)
+            seen.add(key)
+        if duplicates:
+            logger.warning(
+                "Project %s has more than one review_areas_of_interest entry named %s; "
+                "their matches will look like one area. Give each its own name.",
+                self.full_name,
+                ", ".join(duplicates),
+            )
+        return self
+
     @property
     def full_name(self) -> str:
         return f"{self.owner}/{self.repo}"
+
+    def area_descriptors(self) -> list[str]:
+        """Every area of interest as one line of prompt text, in config order."""
+        return [area.descriptor for area in self.review_areas_of_interest]

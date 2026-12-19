@@ -720,3 +720,101 @@ class TestSettlingWindow:
 
         pr = PullRequestFactory(state="open", author="holdenk", head_seen_at=timezone.now())
         assert review_skip_reason(pr, self._pc(pr), _op(), force=True) is None
+
+
+#: A narrow area that asks for the review, and a broad one that only scores.
+_TRANSPILE = {"name": "UDF transpilation", "paths": ["*[Tt]ranspil*"], "auto_review": True}
+_PYSPARK = {"name": "PySpark", "paths": ["python/pyspark/"]}
+
+
+@pytest.mark.django_db
+class TestAreasOfInterestGate:
+    """An area's own ``auto_review`` earns the review, under every policy but none."""
+
+    def _pr(self, **kw: Any) -> PullRequest:
+        defaults: dict[str, Any] = {
+            "state": "open",
+            "author": "alice",
+            "requested_reviewers": [],
+            "assignees": [],
+            "body": "routine",
+            "title": "Lower str.strip",
+            "head_sha": "abc",
+            "changed_files": ["python/pyspark/sql/transpile.py"],
+        }
+        return PullRequestFactory(**{**defaults, **kw})
+
+    def _pc(self, pr: PullRequest, areas: list[Any], **kw: Any) -> ProjectConfig:
+        return ProjectConfig(
+            owner=pr.project.owner, repo=pr.project.repo, review_areas_of_interest=areas, **kw
+        )
+
+    def _ran(self, pr: PullRequest, pc: ProjectConfig) -> bool:
+        state, fake = _tracking_draft_review()
+        with patch("franktheunicorn.review.drafter.draft_review", side_effect=fake):
+            process_pr(pr, pc, operator_config=_op(), forge_client=_forge_client())
+        return bool(state["called"])
+
+    def test_default_policy_reviews_an_auto_review_area(self) -> None:
+        pr = self._pr()
+        assert self._ran(pr, self._pc(pr, [_TRANSPILE])) is True
+
+    def test_default_policy_leaves_an_area_that_does_not_ask(self) -> None:
+        from franktheunicorn.worker.runner import review_skip_reason
+
+        pr = self._pr()
+        pc = self._pc(pr, [_PYSPARK, "transpile — a plain descriptor"])
+        assert self._ran(pr, pc) is False
+        skip = review_skip_reason(pr, pc, _op(), force=False)
+        assert skip is not None and skip.reason == "not-involved"
+        # The way to change it is in the reason.
+        assert "auto_review: true" in skip.explanation
+
+    def test_an_auto_review_area_the_pr_does_not_touch_changes_nothing(self) -> None:
+        pr = self._pr(changed_files=["docs/index.md"], title="Fix a typo")
+        assert self._ran(pr, self._pc(pr, [_TRANSPILE])) is False
+
+    def test_policy_none_still_reviews_nothing(self) -> None:
+        pr = self._pr()
+        assert self._ran(pr, self._pc(pr, [_TRANSPILE], auto_review_policy="none")) is False
+
+    def test_triage_policy_reviews_it_whatever_the_triage_said(self) -> None:
+        from franktheunicorn.review.mergeability import Triage
+
+        pr = self._pr()
+        pc = self._pc(pr, [_TRANSPILE], auto_review_policy="triage")
+        with patch(
+            "franktheunicorn.review.mergeability.run_triage",
+            return_value=Triage("needs-work", "no tests", source="openai/qwen"),
+        ):
+            assert self._ran(pr, pc) is True
+
+    def test_triage_policy_leaves_a_quiet_area_to_the_triage(self) -> None:
+        from franktheunicorn.review.mergeability import Triage
+
+        pr = self._pr()
+        pc = self._pc(pr, [_PYSPARK], auto_review_policy="triage")
+        with patch(
+            "franktheunicorn.review.mergeability.run_triage",
+            return_value=Triage("needs-work", "no tests", source="openai/qwen"),
+        ):
+            assert self._ran(pr, pc) is False
+
+    def test_minimize_reviews_skips_the_screen_for_it(self) -> None:
+        pr = self._pr()
+        pc = self._pc(pr, [_TRANSPILE], auto_review_policy="all", minimize_reviews=True)
+        with patch("franktheunicorn.review.worthiness.run_worthiness_screen") as screen:
+            assert self._ran(pr, pc) is True
+        screen.assert_not_called()
+
+    def test_minimize_reviews_still_screens_a_quiet_area(self) -> None:
+        from franktheunicorn.review.worthiness import Worthiness
+
+        pr = self._pr()
+        pc = self._pc(pr, [_PYSPARK], auto_review_policy="all", minimize_reviews=True)
+        with patch(
+            "franktheunicorn.review.worthiness.run_worthiness_screen",
+            return_value=Worthiness("not-worth-reviewing", "chore"),
+        ) as screen:
+            assert self._ran(pr, pc) is False
+        screen.assert_called_once()

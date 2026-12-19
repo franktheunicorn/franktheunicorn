@@ -98,6 +98,14 @@ SECURITY_FINDINGS_QUEUE = "security-findings"
 #: critical-severity draft. Rare by design; every row deserves a look today.
 APPROVED_CRITICAL_QUEUE = "approved-critical"
 
+#: The "Areas of Interest" tab key. Not a ``PullRequest.queue`` value: it
+#: filters open PRs on ``PullRequest.areas_of_interest``, the project's
+#: ``review_areas_of_interest`` entries the PR's files, title, description or
+#: labels matched (scoring/areas.py). A PR stays in whatever queue it was
+#: routed to as well — touching the transpiler does not stop a PR being from a
+#: new contributor.
+AREAS_OF_INTEREST_QUEUE = "areas-of-interest"
+
 #: The "My Team" tab key. Not a ``PullRequest.queue`` value either: it filters
 #: open PRs on their author, against ``team.members`` in operator.yaml, so a
 #: teammate's PR shows here as well as wherever it was routed.
@@ -121,6 +129,10 @@ QUEUE_TAB_GROUPS: list[tuple[str, str]] = [
 # filtered on merge_readiness_verdict instead.
 QUEUE_TABS: list[dict[str, str]] = [
     {"key": "review", "label": "Review", "group": "review"},
+    # Open PRs touching one of the project's areas of interest, wherever they
+    # were routed. Next to Review: it is the other answer to "what should I
+    # look at", by subject rather than by score.
+    {"key": AREAS_OF_INTEREST_QUEUE, "label": "Areas of Interest", "group": "review"},
     {"key": APPROVED_CRITICAL_QUEUE, "label": "Approved w/ Critical", "group": "review"},
     {
         "key": SECURITY_FINDINGS_QUEUE,
@@ -289,6 +301,10 @@ def _queue_members_q(queue: str, readiness_off: Q | None = None, team: Sequence[
         # A committer approved it and a reviewer left a critical-severity
         # draft — recomputed on every agent run (review/approved_critical.py).
         return Q(state="open", approved_critical=True)
+    if queue == AREAS_OF_INTEREST_QUEUE:
+        # Open PRs whose stored match list is not empty — written with the
+        # routing on every refresh, and by relabel_prs after a config edit.
+        return Q(state="open") & PullRequest.areas_of_interest_q()
     if queue == MY_TEAM_QUEUE:
         # Open PRs a teammate authored. Case-insensitive per login: the config
         # and the forge need not agree on casing. No team, no rows.
@@ -577,6 +593,7 @@ def index(request: HttpRequest) -> HttpResponse:
             "learned_rules": learned_rules,
             "almost_ready_queue": ALMOST_READY_QUEUE,
             "security_findings_queue": SECURITY_FINDINGS_QUEUE,
+            "areas_of_interest_queue": AREAS_OF_INTEREST_QUEUE,
             "ci_failures_queue": CI_FAILURES_QUEUE,
             "ci_failure_tab": ci_failure_tab,
             "fork_setup_queue": FORK_SETUP_QUEUE,

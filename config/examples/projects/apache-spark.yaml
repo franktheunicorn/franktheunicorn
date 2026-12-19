@@ -206,17 +206,213 @@ review_guidance: |
   vendor endpoint shouldn't land. Point it out as a question, not a verdict
   — sometimes there's history — but make sure the author and reviewer see it.
 
-# Areas to flag for extra consideration when a PR touches them. Each entry is
-# a short descriptor; the reviewer gets them as a bulleted "flag for extra
-# consideration" list, separate from the review_guidance prose. Spark has a
-# couple of surfaces where a change has outsized blast radius or where the
-# project has a stated direction worth checking a PR against.
+# Areas to flag for extra consideration when a PR touches them. The reviewer
+# gets every entry as a bulleted "flag for extra consideration" list, separate
+# from the review_guidance prose: guidance is the voice, areas are the watch
+# list. Spark has surfaces where a change has outsized blast radius, and ones
+# where the project (or you) has a stated direction to check a PR against.
+#
+# An entry is either a plain string, which is only ever shown to the model:
+#
+#   - "iceberg/** — Iceberg integration, flag for extra consideration"
+#
+# or a mapping with matchers, which frank also matches itself, with no model,
+# from the PR's changed files, title, description and labels:
+#
+#   name         the badge text on the dashboard. Keep it short.
+#   description  what to weigh when a PR is in the area. Handed to the reviewer
+#                with the match, so write it as the instruction it is.
+#   paths        a prefix ("sql/catalyst/"), or a glob when it has * ? [
+#                ("*[Dd]ecommission*"). * crosses "/", and globs are
+#                case-sensitive. Quote them: a bare leading * is a YAML alias.
+#   keywords     looked for in the title and the description, case-insensitive,
+#                at the start of a word: "transpil" covers transpile,
+#                transpiler and TranspiledPythonUDF; "connect" does not fire
+#                on "disconnect". For what is a signal wherever it is written:
+#                an umbrella JIRA id, a function or class name.
+#   title_keywords
+#                the same, in the title only. For an ordinary word. In 1,496
+#                recent Spark commits "decommission" was in one title and in
+#                six other descriptions, in passing, and Spark's PR template
+#                puts "generative AI tooling" in every description.
+#   labels       forge labels on the PR, case-insensitive.
+#   weight       interest-score points for a match (default 25, the
+#                area_of_interest signal; several areas score as the largest).
+#   auto_review  a matching PR earns the full review by itself, under every
+#                auto_review_policy but none: with mentioned_or_authored it
+#                need not involve you, and with triage or minimize_reviews it
+#                does not wait on the model. Off unless set, so writing an
+#                area down never starts spending: a broad one is worth a badge
+#                long before it is worth a standing order for reviews. Without
+#                it the review is decided as before (the triage and the
+#                worthiness screen are still shown every area).
+#
+# A match raises the PR's score, puts a badge on its row and the PR in the
+# "Areas of Interest" tab, and is pointed out to the reviewer. The PR's page
+# says which pattern or keyword matched: when one fires that should not have,
+# that is the entry to narrow. `manage.py relabel_prs` re-matches every open
+# PR after an edit (`--dry-run` to see what would change first).
 review_areas_of_interest:
+  # Python UDF -> Catalyst transpilation. Lowering a UDF changes what runs, so
+  # the question on every PR is whether the lowered expression still means
+  # what the Python did.
+  - name: "UDF transpilation"
+    description: >-
+      Python UDF to Catalyst lowering (SPARK-54783). The lowered expression
+      has to mean what the Python did: ANSI overflow and divide-by-zero, NULL
+      in comparisons (transpileNullStrictness), text versus numeric + and *,
+      one evaluation per argument. A UDF that cannot be lowered falls back to
+      interpreted Python and never fails the query. Ask what Spark Connect
+      does with it, and for a parity test against the interpreted result.
+    paths:
+      # transpile.py and its tests, ResolveTranspiledPythonUDFOptions, ...
+      - "*[Tt]ranspil*"
+      # TranspiledPythonUDF and TranspiledUDFParameter live here.
+      - "sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/expressions/PythonUDF.scala"
+    keywords: ["transpil", "SPARK-54783", "SPARK-14083"]
+    # The optimizer rule. Other rules' descriptions list it in passing.
+    title_keywords: ["ConvertToCatalyst"]
+    weight: 30
+    auto_review: true
+
+  # The language-agnostic UDF protocol: udf/worker and the externalUDF plan
+  # nodes that drive it. The proto files are an interface for workers Spark
+  # does not ship.
+  - name: "Language-agnostic UDFs"
+    description: >-
+      The language-agnostic UDF worker protocol (SPIP SPARK-55278): udf/worker
+      and the externalUDF planner and exec nodes that call it. The proto and
+      the worker specification are compatibility surface for workers Spark
+      does not ship, in languages Spark does not test, so ask what an older
+      worker sees and how the change is versioned. Check the worker's
+      lifecycle when a task fails or is cancelled, the security scope workers
+      are pooled under, and that nothing here quietly assumes Python.
+    paths:
+      - "udf/worker/"
+      - "*/externalUDF/*"
+      - "*ExternalUDF*"
+      - "*ExternalUserDefinedFunction*"
+    keywords:
+      - "language-agnostic UDF"
+      - "language agnostic UDF"
+      - "UDF execution protocol"
+      - "UDF worker framework"
+      - "UDFWorkerSpecification"
+      - "WorkerDispatcher"
+      - "SPARK-55278"
+    # [UDF] is the component tag this work is merged under.
+    title_keywords: ["external UDF", "[UDF]"]
+    weight: 30
+    auto_review: true
+
+  # AI functions. The SPIP is voted on but no code has landed, so this one
+  # matches on words alone until there are paths to add.
+  - name: "AI functions"
+    description: >-
+      AI functions and highly variable UDFs (SPIP SPARK-61672). A model call
+      is slow, rate-limited, billed and not deterministic: ask what a retry
+      re-sends, what a failed row becomes (an error, NULL, or a failed task),
+      how batching and concurrency are bounded per executor, and whether
+      speculation or a stage retry can pay for the same call twice. Spark is
+      vendor-neutral: an OpenAI-compatible endpoint is a protocol, a named
+      vendor as the default is not. Credentials stay out of plans, logs, the
+      UI and the event log.
+    paths: []
+    # "ai_" is any ai_* SQL function name (ai_query, AI_EXTRACT, ...).
+    keywords: ["AI function", "ai_", "highly variable UDF", "SPARK-61672"]
+    weight: 30
+    auto_review: true
+
+  # Parallel reads through Spark Connect: where results are streamed back
+  # today, plus the proposal's own words.
+  - name: "Connect parallel reads"
+    description: >-
+      Parallel result reads through Spark Connect (SPIP SPARK-60738): a client
+      fetching result partitions over more than the driver's one stream.
+      Whatever serves results is off by default, reachable only with a
+      driver-minted read-only token, on its own port rather than the executor
+      RPC service, and the client falls back to reading through the driver
+      when it cannot reach it. Ask how reattach and result cleanup behave
+      with several readers.
+    paths:
+      - "sql/connect/server/src/main/scala/org/apache/spark/sql/connect/execution/"
+      - "python/pyspark/sql/connect/client/reattach.py"
+      - "*ExecutePlanResponseReattachableIterator*"
+    keywords: ["parallel read", "parallel Spark Connect", "SPARK-60738"]
+    auto_review: true
+
+  # Graceful decommissioning (SPARK-20624).
+  - name: "Decommissioning"
+    description: >-
+      Graceful decommissioning of executors and workers (SPARK-20624): block
+      and shuffle migration, fallback storage, and how the scheduler and
+      dynamic allocation treat an executor that is on its way out. Ask what
+      happens to running tasks and to shuffle blocks mid-migration when the
+      node dies before it finishes, and whether Kubernetes and standalone
+      both still take the path.
+    paths:
+      - "*[Dd]ecommission*"
+      - "core/src/main/scala/org/apache/spark/storage/FallbackStorage.scala"
+    keywords: ["SPARK-20624"]
+    title_keywords: ["decommission", "FallbackStorage"]
+    auto_review: true
+
+  # The JVM <-> Python boundary for UDFs. Broad on purpose, so it scores and
+  # shows a badge but does not ask for a review by itself.
+  - name: "Python UDF runtime"
+    description: >-
+      The JVM-Python boundary for UDFs: the runners and exec nodes in sql/core
+      execution/python, core's api/python, and the worker in pyspark/worker.py.
+      A change on one side of the pipe needs its other half: eval types, Arrow
+      batch framing, error propagation, metrics, worker reuse. Ask whether
+      classic and Connect, and Arrow and pickled UDFs, all still work, and
+      where the worker is cleaned up when the task fails.
+    paths:
+      - "sql/core/src/main/scala/org/apache/spark/sql/execution/python/"
+      - "core/src/main/scala/org/apache/spark/api/python/"
+      - "python/pyspark/worker.py"
+      - "python/pyspark/worker_util.py"
+      - "python/pyspark/sql/udf.py"
+      - "python/pyspark/sql/pandas/serializers.py"
+
+  # Cluster managers. Also broad: a badge and a score, not a standing review.
+  - name: "Kubernetes and YARN"
+    description: >-
+      The Kubernetes and YARN resource managers: pod templates and executor
+      pod lifecycle, containers and their memory overhead, and the
+      integration tests. Ask how the change behaves when the API server or
+      the resource manager is slow or a pod is deleted underneath it, and
+      whether it needs the integration tests rather than the unit suite.
+    paths: ["resource-managers/"]
+    title_keywords: ["[K8S]", "[YARN]"]
+    labels: ["KUBERNETES", "YARN"]
+
+  # Memory limits and OOM prevention: subtle, and found in production.
+  - name: "Memory limits"
+    description: >-
+      Memory limits and OOM prevention: Python worker limits (RLIMIT_AS),
+      memory overhead, serialization and Arrow batch buffers, spill
+      accounting. Ask what the limit is measured against, what happens just
+      over it, and whether a default that is safe on a small executor still
+      is on a maintenance branch.
+    paths: ["core/src/main/scala/org/apache/spark/memory/"]
+    title_keywords: ["RLIMIT", "OOM", "OutOfMemory", "memoryOverhead", "memory limit"]
+
   # ML vectors — the ml.linalg Vector UDT (sql/api UDTRegistration) and the SQL
   # vector expressions (VectorDotProduct, VectorScaleShift) that read it. A
   # change here shifts what a vector column looks like to parquet/orc/arrow and
   # to UDFs, so flag for extra consideration around round-tripping and UDF support.
-  - "ML vectors — ml.linalg Vector UDT and sql/catalyst ml/ vector expressions (round-trip through parquet/orc/arrow, UDF support) flag for extra consideration"
+  - name: "ML vectors"
+    description: >-
+      ml.linalg Vector UDT and sql/catalyst ml/ vector expressions (round-trip
+      through parquet/orc/arrow, UDF support) flag for extra consideration
+    paths:
+      - "sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/expressions/ml/"
+      - "sql/catalyst/src/main/scala/org/apache/spark/sql/catalyst/expressions/vectorExpressions.scala"
+      - "mllib/src/main/scala/org/apache/spark/ml/linalg/"
+      - "mllib-local/src/main/scala/org/apache/spark/ml/linalg/"
+      - "sql/api/src/main/scala/org/apache/spark/sql/types/UDTRegistration.scala"
+    keywords: ["VectorUDT", "ML vector"]
 
 # Auto-inject Magpie skill text into this project's agent prompts (review,
 # security review, deep verifier, exploit verifier). The confinement guard

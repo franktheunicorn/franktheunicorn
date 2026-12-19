@@ -199,6 +199,15 @@ class PullRequest(models.Model):
     queue = models.CharField(max_length=50, choices=QUEUE_CHOICES, default="review")
     queues = models.JSONField(default=list, blank=True)
 
+    # The project's areas of interest this PR touches (scoring/areas.py):
+    # ``[{"name", "why", "files", "auto_review"}]`` in config order, ``[]`` for
+    # none. Written with the routing on every refresh and by ``relabel_prs``,
+    # from the config's matchers and what is already on the row — no model, no
+    # forge read. The dashboard's badges and its "Areas of Interest" tab read
+    # it. The review gates do not: they match live against the current config,
+    # so an edited area gates the next cycle rather than the next refresh.
+    areas_of_interest = models.JSONField(default=list, blank=True)
+
     # Shepherding (v2 — §2.3)
     last_shepherded_at = models.DateTimeField(null=True, blank=True)
     reviewer_comment_count = models.IntegerField(default=0)
@@ -357,6 +366,16 @@ class PullRequest(models.Model):
         a double quote, so the quoted-substring match is unambiguous.
         """
         return Q(queues__icontains=f'"{queue}"') | Q(queue=queue)
+
+    @staticmethod
+    def areas_of_interest_q() -> Q:
+        """A ``Q`` matching rows that touch at least one area of interest.
+
+        A text match on the ``"name"`` key every stored match carries, for the
+        reason ``queue_filter`` is one: it reads the same on SQLite and
+        Postgres, where JSON comparisons against ``[]`` do not.
+        """
+        return Q(areas_of_interest__icontains='"name"')
 
     @property
     def moved_since_approval(self) -> bool:

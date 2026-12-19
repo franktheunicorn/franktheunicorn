@@ -43,6 +43,19 @@
     &middot; <a href="{{ pr.url }}" target="_blank" rel="noopener noreferrer">View on GitHub &nearr;</a>
 </div>
 
+{% if pr.areas_of_interest %}
+{# Which review_areas_of_interest entries the PR matched, and on what: the #}
+{# evidence is the handle for narrowing a pattern that fired when it should not. #}
+<div class="context-panel is-areas">
+    <strong>Area{{ pr.areas_of_interest|length|pluralize }} of interest:</strong>
+    <ul class="area-list">
+        {% for area in pr.areas_of_interest %}
+        <li><span class="badge-area">{{ area.name }}</span>{% if area.auto_review %} <span class="fainter" title="auto_review: true — reviewed even when you are not involved">auto-review</span>{% endif %}{% if area.why %} <span class="muted">&mdash; {{ area.why }}</span>{% endif %}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
 {% if pr.ai_agent_source %}
 <div class="context-panel is-session">
     <strong>Agent:</strong> {{ pr.ai_agent_source }}
@@ -104,7 +117,7 @@
 <h3 style="margin-top: 1.5rem;">Mergeability Triage</h3>
 <p>
     <strong>{{ pr.mergeability_verdict }}</strong>
-    {% if pr.mergeability_detail.touches_area %}&middot; touches an area of interest{% endif %}
+    {% if pr.mergeability_detail.touches_area %}&middot; touches an area of interest{% if pr.mergeability_detail.areas %}: {{ pr.mergeability_detail.areas|join:", " }}{% endif %}{% endif %}
     {% if pr.mergeability_sha != pr.head_sha %}&middot; <span class="fainter">for an older head</span>{% endif %}
     <span class="fainter">&middot; {{ pr.mergeability_detail.source }}</span>
     <br>{{ pr.mergeability_detail.summary }}
