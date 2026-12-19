@@ -157,13 +157,10 @@ class TestBuildUserMessage:
         assert "apache/spark" in msg
 
     def test_matched_areas_are_pointed_out_ahead_of_the_fences(self) -> None:
-        ctx = make_pr_context(
-            matched_areas_of_interest=[
-                "UDF transpilation: ask about ANSI parity (matched: changed files match "
-                "`*Transpil*`)",
-                "AI functions",
-            ]
+        transpilation = (
+            "UDF transpilation: ask about ANSI parity (matched: changed files match `*Transpil*`)"
         )
+        ctx = make_pr_context(matched_areas_of_interest=[transpilation, "AI functions"])
         msg = build_user_message("diff content", ctx, nonce="n0nce")
         assert MATCHED_AREAS_HEADING in msg
         assert "  - UDF transpilation: ask about ANSI parity" in msg

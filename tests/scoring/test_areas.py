@@ -81,14 +81,13 @@ class TestKeywordIn:
 
 class TestMatchAreas:
     def test_path_prefix_and_glob(self) -> None:
+        suite = (
+            "sql/core/src/test/scala/org/apache/spark/sql/execution/python/"
+            "TranspiledUDFParameterSuite.scala"
+        )
         [match] = match_areas(
             [TRANSPILE],
-            changed_files=[
-                "python/pyspark/sql/transpile.py",
-                "sql/core/src/test/scala/org/apache/spark/sql/execution/python/"
-                "TranspiledUDFParameterSuite.scala",
-                "docs/sql-ref.md",
-            ],
+            changed_files=["python/pyspark/sql/transpile.py", suite, "docs/sql-ref.md"],
             title="[SPARK-1][PYTHON] Lower str.strip",
         )
         assert match.name == "UDF transpilation"
