@@ -166,11 +166,28 @@ class TestSparkExample:
             "ML vectors",
         } <= names
 
+    def test_the_design_docs_list_of_cares_is_covered(self, config: ProjectConfig) -> None:
+        # docs/franktheunicorn-master-design.md, section 2.9: memory limits, the
+        # language bridge, YARN/K8s, UDF transpilation, deprecation without migration.
+        names = {area.name for area in config.review_areas_of_interest}
+        assert {
+            "Memory limits",
+            "Python UDF runtime",
+            "Scala and Python API parity",
+            "Kubernetes and YARN",
+            "UDF transpilation",
+            "Deprecations",
+        } <= names
+
     def test_only_narrow_areas_ask_for_a_review_by_themselves(self, config: ProjectConfig) -> None:
         auto = {area.name for area in config.review_areas_of_interest if area.auto_review}
-        assert "Python UDF runtime" not in auto
-        assert "Kubernetes and YARN" not in auto
-        assert {"UDF transpilation", "Language-agnostic UDFs", "AI functions"} <= auto
+        assert auto == {
+            "UDF transpilation",
+            "Language-agnostic UDFs",
+            "AI functions",
+            "Connect parallel reads",
+            "Decommissioning",
+        }
 
     # Titles, descriptions and paths below are real Spark changes (Oct-Dec 2026).
     @pytest.mark.parametrize(
@@ -260,6 +277,30 @@ class TestSparkExample:
                 ],
                 "ML vectors",
             ),
+            (
+                "[SPARK-58965][SQL][PYTHON] Add gcd and lcm math functions",
+                "",
+                [
+                    "python/pyspark/sql/functions/builtin.py",
+                    "sql/api/src/main/scala/org/apache/spark/sql/functions.scala",
+                ],
+                "Scala and Python API parity",
+            ),
+            (
+                # The case the area is for: the Scala entry point moved, no Python did.
+                "[SPARK-60283][CONNECT] Validate Spark Connect JDBC connections against "
+                "the server in isValid",
+                "",
+                ["sql/api/src/main/scala/org/apache/spark/sql/SparkSession.scala"],
+                "Scala and Python API parity",
+            ),
+            (
+                "[SPARK-63079][ML][CONNECT] Warn on importing deprecated pyspark.ml.connect, "
+                "skip its tests and unpin torch",
+                "",
+                ["python/pyspark/ml/connect/__init__.py"],
+                "Deprecations",
+            ),
         ],
     )
     def test_matches_real_spark_changes(
@@ -289,6 +330,7 @@ class TestSparkExample:
                 "Seen after an executor was decommissioned; the OOM followed an hour later.",
             ),
             ("[SPARK-6][CONNECT] Reconnect after a disconnect", "Maintains the session."),
+            ("[SPARK-7][SQL] Tidy the join planner", "Also drops a call to a deprecated helper."),
         ],
     )
     def test_does_not_match_a_mention_in_passing(

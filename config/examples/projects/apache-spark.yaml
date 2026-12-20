@@ -398,6 +398,39 @@ review_areas_of_interest:
     paths: ["core/src/main/scala/org/apache/spark/memory/"]
     title_keywords: ["RLIMIT", "OOM", "OutOfMemory", "memoryOverhead", "memory limit"]
 
+  # The Scala and Python APIs drifting apart: a function or Dataset method that
+  # PySpark users cannot call. The entry points only, so it stays a short list.
+  - name: "Scala and Python API parity"
+    description: >-
+      The user-facing Scala API: functions, Dataset, Column, the readers and
+      writers, SparkSession. A change here needs its PySpark counterpart, for
+      classic and for Connect (functions/builtin.py and
+      connect/functions/builtin.py; dataframe.py, column.py and readwriter.py
+      under pyspark/sql and pyspark/sql/connect), or a reason it has none.
+      When the PR touches no Python, ask where the Python side is and whether
+      the API reference lists it.
+    paths:
+      - "sql/api/src/main/scala/org/apache/spark/sql/functions.scala"
+      - "sql/api/src/main/scala/org/apache/spark/sql/Dataset.scala"
+      - "sql/api/src/main/scala/org/apache/spark/sql/Column.scala"
+      # A prefix: DataFrameReader, DataFrameWriter, DataFrameWriterV2, ...
+      - "sql/api/src/main/scala/org/apache/spark/sql/DataFrame"
+      - "sql/api/src/main/scala/org/apache/spark/sql/SparkSession.scala"
+      # DataStreamReader and DataStreamWriter.
+      - "sql/api/src/main/scala/org/apache/spark/sql/streaming/DataStream"
+
+  # Deprecating or removing something of Spark's own. One word, in the title:
+  # a description that says "deprecated" in passing is about something else.
+  - name: "Deprecations"
+    description: >-
+      Spark deprecating or removing its own API, config or behavior. Ask for
+      the migration path: what replaces it, named in the deprecation message
+      itself; an entry in the migration guide for the release it lands in
+      (docs/*-migration-guide.md); and whether a removal version it promises
+      is one the project means to keep. A PR that only stops using a
+      dependency's deprecated API is not this.
+    title_keywords: ["deprecat"]
+
   # ML vectors — the ml.linalg Vector UDT (sql/api UDTRegistration) and the SQL
   # vector expressions (VectorDotProduct, VectorScaleShift) that read it. A
   # change here shifts what a vector column looks like to parquet/orc/arrow and
