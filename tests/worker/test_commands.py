@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -135,9 +136,12 @@ class TestProcessPendingCommands:
             disabled_backends,
         ):
             seen["disabled"] = disabled_backends
+            seen["repo_path"] = repo_path
+            seen["force"] = force
             log_lines.append("ran agent A")
             return [MagicMock(), MagicMock(), MagicMock()]
 
+        fresh_clone = Path("/repos/apache/spark")
         with (
             patch(
                 "franktheunicorn.config.loader.get_project_config",
@@ -147,6 +151,11 @@ class TestProcessPendingCommands:
                 "franktheunicorn.worker.runner.process_pr",
                 side_effect=fake_process_pr,
             ),
+            # The handler fetches the project's clone before reviewing. Left
+            # unpatched that is a real `git clone` of apache/spark into data/repos.
+            patch(
+                "franktheunicorn.worker.commands._ensure_fresh_repo", return_value=fresh_clone
+            ) as ensure_fresh_repo,
             # A force-run must skip what the boot preflight disabled.
             patch("franktheunicorn.review.backends.preflight._disabled_at_boot", frozenset({0})),
         ):
@@ -156,6 +165,10 @@ class TestProcessPendingCommands:
         assert cmd.status == "completed"
         assert "3 finding" in cmd.log
         assert seen["disabled"] == frozenset({0})
+        # Reviewed against the clone it just refreshed, like the poll path.
+        ensure_fresh_repo.assert_called_once_with("apache", "spark")
+        assert seen["repo_path"] == fresh_clone
+        assert seen["force"] is True
 
     def test_security_sandbox_dispatch(self) -> None:
         operator_config = MagicMock()

@@ -509,6 +509,7 @@ The anti-pattern list is the primary feedback mechanism — not a side feature. 
 - `pytest` + `pytest-django`. Target **90%+ coverage** — enforced in CI.
 - `factory_boy` for model fixtures. DRY test data — never duplicate factory definitions.
 - `responses` or `httpx-mock` for HTTP mocking.
+- No test reaches a git remote or the install's own clones: the root `conftest.py` sets `GIT_ALLOW_PROTOCOL=file` (git refuses `https`/`ssh` at once) and points `FRANK_REPOS_DIR` at an empty scratch directory. Build the repositories a test needs under `tmp_path`, and stub `_ensure_fresh_repo` / `ensure_repo` when the clone is not what is under test.
 - Every `DataFetcher` has three test files: `test_*_api.py`, `test_*_scrape.py`, `test_*_integration.py`.
 - Contract tests: parametrize the same test across API and scrape implementations.
 - Use `review-agent record-fixtures` to generate test fixtures from live data, then redact tokens.
