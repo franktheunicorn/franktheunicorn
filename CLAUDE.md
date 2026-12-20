@@ -510,6 +510,7 @@ The anti-pattern list is the primary feedback mechanism — not a side feature. 
 - `factory_boy` for model fixtures. DRY test data — never duplicate factory definitions.
 - `responses` or `httpx-mock` for HTTP mocking.
 - No test reaches a git remote or the install's own clones: the root `conftest.py` sets `GIT_ALLOW_PROTOCOL=file` (git refuses `https`/`ssh` at once) and points `FRANK_REPOS_DIR` at an empty scratch directory. Build the repositories a test needs under `tmp_path`, and stub `_ensure_fresh_repo` / `ensure_repo` when the clone is not what is under test.
+- No test uses the network either: the same `conftest.py` refuses an HTTP request, a socket connection or a DNS lookup made from Python to anything but this machine, and fails the test naming the destination (also when the code under test swallowed the refusal or made the request on another thread). Give the code a recorded answer instead: `httpx_mock` or `httpx.MockTransport` for an HTTP client, a patch for anything else, payloads under `tests/**/fixtures/` with a note of where and when they were recorded. `live_llm` tests are let through. A subprocess is not seen, so a test that shells out to anything but git stubs the command.
 - Every `DataFetcher` has three test files: `test_*_api.py`, `test_*_scrape.py`, `test_*_integration.py`.
 - Contract tests: parametrize the same test across API and scrape implementations.
 - Use `review-agent record-fixtures` to generate test fixtures from live data, then redact tokens.
