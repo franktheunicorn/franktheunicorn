@@ -974,8 +974,15 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
 
     # Merge readiness: the verdict and, when it is "not ready", exactly why —
     # the detail page is where "why isn't this in the almost-ready tab" gets
-    # answered.
-    candidate = _merge_candidate_context(pr, project_config, operator_config.github_username)
+    # answered. Only for an open PR of a project that has the feature on: on a
+    # closed or merged PR, or with merge_readiness.enabled: false (whose
+    # verdicts the poll clears), the panel was a "Not ready" with an LGTM, a
+    # Merge and a "Not ready..." button that none of them could act on.
+    candidate = (
+        _merge_candidate_context(pr, project_config, operator_config.github_username)
+        if pr.state == "open" and _merge_readiness_enabled(project_config)
+        else None
+    )
     # The zombie panel: present for any PR the scan put in the queue (or that
     # the operator asked to assess), whatever tab the PR is on now.
     zombie = ZombieAssessment.objects.filter(pull_request=pr).first()
@@ -2310,6 +2317,18 @@ def _project_config_or_default(pr: PullRequest) -> ProjectConfig:
     return _ProjectConfig(owner=pr.project.owner, repo=pr.project.repo)
 
 
+def _merge_readiness_enabled(project_config: ProjectConfig | None) -> bool:
+    """Whether ``project_config`` has the almost-ready queue on (the default).
+
+    No YAML for the project means the defaults, which have it on — the same
+    reading ``_merge_readiness_disabled_q`` gives the inbox tab.
+    """
+    from franktheunicorn.config.models import MergeReadinessConfig
+
+    readiness = getattr(project_config, "merge_readiness", None)
+    return not isinstance(readiness, MergeReadinessConfig) or readiness.enabled
+
+
 def _merge_candidate_context(
     pr: PullRequest,
     project_config: ProjectConfig | None,
@@ -2382,6 +2401,10 @@ def _merge_candidate_context(
     ci_reasons_raw = ci.get("reasons")
     committers = committers_for_pr(project_config, pr)
     return {
+        # Not ready is stored as the empty verdict, the same value a PR that
+        # was never scored has; a stored detail is what tells them apart (every
+        # evaluation writes one, and clear_merge_readiness empties it).
+        "evaluated": bool(detail),
         "verdict": pr.merge_readiness_verdict,
         "score": pr.merge_readiness_score,
         "reasons": _str_list("reasons"),

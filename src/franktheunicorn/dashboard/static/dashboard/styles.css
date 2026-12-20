@@ -815,6 +815,9 @@ thead th { border-bottom: 2px solid var(--border); }
 }
 .merge-candidate.mc-ready { border-left-color: var(--green); }
 .merge-candidate.mc-flaky-ci { border-left-color: var(--yellow); }
+/* Never scored: no verdict, so no verdict colour; a dashed edge says "nothing here yet". */
+.merge-candidate.mc-pending { border-style: dashed; border-left-width: 1px; background: none; }
+.mc-pending .mc-head { justify-content: space-between; }
 .mc-head { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .mc-badge {
     display: inline-block; padding: 0.1rem 0.45rem; border-radius: 3px;
