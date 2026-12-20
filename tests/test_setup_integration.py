@@ -20,6 +20,19 @@ from franktheunicorn.core.models import PullRequest
 from franktheunicorn.review.backends import get_backend
 from franktheunicorn.review.drafter import draft_review
 
+# The wizard asks two services about the credentials it is handed: GitHub, whose
+# token this is, and the provider, which models the key can use. The ones below
+# are made up and both services answer 401 to them, so the wizard carries on
+# with what was typed. These two patches stand in for those answers: no
+# username to offer, and no models to choose from.
+_GITHUB_DOES_NOT_KNOW_THE_TOKEN = patch(
+    "franktheunicorn.backends.github.infer_github_username", return_value=""
+)
+_NO_DISCOVERY = patch(
+    "franktheunicorn.core.management.commands.setup_llm.discover_models_verbose",
+    return_value=([], ""),
+)
+
 
 @pytest.mark.django_db
 @pytest.mark.integration
@@ -50,6 +63,7 @@ class TestWizardEndToEnd:
         with (
             patch("builtins.input", side_effect=inputs),
             patch.dict("os.environ", {"FRANK_GITHUB_TOKEN": "ghp_test"}),
+            _GITHUB_DOES_NOT_KNOW_THE_TOKEN,
         ):
             call_command("setup_llm", output=str(output_path))
 
@@ -99,6 +113,8 @@ class TestWizardEndToEnd:
             patch.dict(
                 "os.environ", {"ANTHROPIC_API_KEY": "sk-test", "FRANK_GITHUB_TOKEN": "ghp_test"}
             ),
+            _GITHUB_DOES_NOT_KNOW_THE_TOKEN,
+            _NO_DISCOVERY,
         ):
             call_command("setup_llm", output=str(output_path))
 
@@ -150,10 +166,8 @@ class TestWizardEndToEnd:
                 "franktheunicorn.review.backends.ollama_backend.recommend_local_model",
                 return_value=("qwen2.5-coder:14b", "12GB VRAM available"),
             ),
-            patch(
-                "franktheunicorn.core.management.commands.setup_llm.discover_models_verbose",
-                return_value=([], ""),
-            ),
+            _GITHUB_DOES_NOT_KNOW_THE_TOKEN,
+            _NO_DISCOVERY,
         ):
             call_command("setup_llm", output=str(output_path))
 
@@ -216,6 +230,8 @@ class TestWizardEndToEnd:
                 "os.environ", {"ANTHROPIC_API_KEY": "sk-test", "FRANK_GITHUB_TOKEN": "ghp_test"}
             ),
             patch("shutil.which", return_value="/usr/bin/coderabbit"),
+            _GITHUB_DOES_NOT_KNOW_THE_TOKEN,
+            _NO_DISCOVERY,
         ):
             call_command("setup_llm", output=str(output_path))
 

@@ -415,3 +415,42 @@ class TestListPublicCVEs:
             return httpx.Response(200, json={"not": "a list"})
 
         assert list_public_cves("spark", http_client=_client(handler)) == []
+
+    def test_the_list_as_the_service_serves_it(self, public_cve_list_excerpt: bytes) -> None:
+        """The endpoint is public, so unlike the rest of this file its answer
+        can be recorded and not only read off the source. The real records
+        differ from the transcribed ones above in two ways: each carries the
+        store's ``_id``, and a published record can have an empty title."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/publicjson"
+            return httpx.Response(
+                200,
+                content=public_cve_list_excerpt,
+                headers={"Content-Type": "application/json"},
+            )
+
+        spark = list_public_cves("spark", http_client=_client(handler))
+        assert [cve.cve_id for cve in spark] == [
+            "CVE-2021-38296",
+            "CVE-2022-31777",
+            "CVE-2022-33891",
+            "CVE-2023-22946",
+        ]
+        assert spark[2] == PublicCVE(
+            cve_id="CVE-2022-33891",
+            title="Apache Spark shell command injection vulnerability via Spark UI",
+            state="PUBLIC",
+            owner="spark",
+            updated="2022-07-18T06:58:42.467Z",
+        )
+
+        airflow = list_public_cves("airflow", http_client=_client(handler))
+        assert [cve.cve_id for cve in airflow] == [
+            "CVE-2020-17515",
+            "CVE-2020-17511",
+            "CVE-2020-17513",
+        ]
+        assert [cve.title for cve in airflow] == ["", "", ""]
+
+        assert len(list_public_cves("", http_client=_client(handler))) == 7
