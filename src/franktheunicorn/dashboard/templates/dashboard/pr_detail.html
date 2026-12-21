@@ -396,6 +396,23 @@
 </h3>
 <div id="post-result"></div>
 
+{% if review_round %}
+<div class="round-panel{% if review_round.escalations %} round-escalated{% endif %}" id="review-round">
+    <strong>Review round {{ review_round.number }}</strong>
+    <span class="faint">
+        {% if review_round.forced %}forced, nothing held back{% elif review_round.past_cap %}blockers only (past the {{ review_round.max_full_rounds }}-round cap){% else %}of {{ review_round.max_full_rounds }} full{% endif %}{% if review_round.head_sha %} · <code>{{ review_round.head_sha|slice:":7" }}</code>{% endif %}
+    </span>
+    <div class="round-counts">
+        {{ review_round.new_this_round }} new this round{% if review_round.held_this_round %}, {{ review_round.held_this_round }} held back{% endif %}{% if review_round.number > 1 %}
+        · earlier: {{ review_round.open_earlier|length }} open{% if review_round.open_earlier %} ({{ review_round.open_earlier|join:", " }}){% endif %}, {{ review_round.fixed }} fixed, {{ review_round.declined|length }} declined{% endif %}
+    </div>
+    {% if review_round.followup_note %}<div class="faint" style="font-size: 0.8rem;">Follow-up: {{ review_round.followup_note }}</div>{% endif %}
+    {% for line in review_round.escalations %}
+    <div class="round-escalation">{{ line }}</div>
+    {% endfor %}
+</div>
+{% endif %}
+
 {% if drafts %}
 <div class="draft-list" id="draft-list">
     {% for draft in drafts %}
@@ -414,11 +431,25 @@
 </div>
 {% endif %}
 
+{% if fixed_drafts %}
+<details style="margin-top: 1.5rem;">
+    <summary class="faint" style="cursor: pointer; font-size: 0.9rem;">
+        Fixed Since ({{ fixed_drafts|length }})
+        <span class="faint" style="font-size: 0.75rem;">&mdash; a later round found these addressed; not posted, Reopen if that is wrong</span>
+    </summary>
+    <div class="draft-list" style="margin-top: 0.5rem; opacity: 0.8;">
+        {% for draft in fixed_drafts %}
+        {% include "dashboard/_draft_item.html" %}
+        {% endfor %}
+    </div>
+</details>
+{% endif %}
+
 {% if suppressed_drafts %}
 <details style="margin-top: 1.5rem;">
     <summary class="faint" style="cursor: pointer; font-size: 0.9rem;">
         Suppressed Findings ({{ suppressed_drafts|length }})
-        <span class="faint" style="font-size: 0.75rem;">&mdash; auto-suppressed by rejection predictor</span>
+        <span class="faint" style="font-size: 0.75rem;">&mdash; held back by the round policy or auto-suppressed by the rejection predictor; Approve releases one</span>
     </summary>
     <div class="draft-list suppressed" data-suppressed-section style="margin-top: 0.5rem; opacity: 0.8;">
         {% for draft in suppressed_drafts %}

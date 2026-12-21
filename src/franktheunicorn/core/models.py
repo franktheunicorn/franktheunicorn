@@ -450,6 +450,44 @@ class ReviewDraft(models.Model):
     edited_body = models.TextField(blank=True, default="")
     rejection_reason = models.TextField(blank=True, default="")
 
+    # Re-review rounds (review/rounds.py). The ref is frozen: a tier letter
+    # read off the severity when the finding was first filed (B blocker,
+    # M major, L low) and a per-PR sequence number, so "M2" means the same
+    # finding on every later round whatever happens to its severity or text.
+    finding_seq = models.IntegerField(null=True, blank=True)
+    finding_ref = models.CharField(max_length=16, blank=True, default="")
+    #: The round and head this finding was first filed on. Null for a draft
+    #: that predates round tracking.
+    found_round = models.IntegerField(null=True, blank=True)
+    found_sha = models.CharField(max_length=64, blank=True, default="")
+    #: Why the round policy held this back ("round-cap" / "unchanged-code").
+    #: Held findings are is_auto_suppressed, so they fold away with the rest;
+    #: approving one releases it, and this stays as the record that the
+    #: operator disagreed with the hold.
+    HELD_REASON_CHOICES = [
+        ("", "Not held"),
+        ("round-cap", "Past the full-review round cap"),
+        ("unchanged-code", "On code unchanged since the last round"),
+    ]
+    held_reason = models.CharField(
+        max_length=20, choices=HELD_REASON_CHOICES, blank=True, default=""
+    )
+    #: What a later round's follow-up read made of an earlier finding. Blank
+    #: is open. "declined" is only ever set on a posted finding — an author
+    #: cannot decline what they never saw.
+    RESOLUTION_CHOICES = [
+        ("", "Open"),
+        ("fixed", "Fixed"),
+        ("declined", "Declined"),
+    ]
+    resolution = models.CharField(max_length=16, choices=RESOLUTION_CHOICES, blank=True, default="")
+    resolution_note = models.TextField(blank=True, default="")
+    resolved_round = models.IntegerField(null=True, blank=True)
+    resolved_sha = models.CharField(max_length=64, blank=True, default="")
+    #: The operator pressed Reopen: the follow-up read was wrong about this
+    #: one, and no later round gets to rule on it again.
+    resolution_by_operator = models.BooleanField(default=False)
+
     # Statuses counted as a "live" line-level finding for surfacing on the
     # dashboard and for the draft_findings scoring signal. Excludes "rejected"
     # (operator dismissed) and "recalled" (pulled from GitHub).
@@ -466,7 +504,7 @@ class ReviewDraft(models.Model):
             line_number__isnull=False,
             is_auto_suppressed=False,
             status__in=cls.LINE_FINDING_STATUSES,
-        )
+        ) & ~Q(resolution="fixed")
 
     @classmethod
     def wipe_for_regenerate(cls, pull_request: PullRequest) -> int:
@@ -489,6 +527,15 @@ class ReviewDraft(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            # Two passes over one PR (the LLM side and an agent thread) hand
+            # out refs concurrently; this is what makes a number unique.
+            models.UniqueConstraint(
+                fields=["pull_request", "finding_seq"],
+                condition=Q(finding_seq__isnull=False),
+                name="reviewdraft_unique_finding_seq",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"Draft for {self.pull_request} @ {self.file_path}:{self.line_number}"
@@ -504,6 +551,79 @@ class ReviewDraft(models.Model):
         if self.line_number:
             url += f"R{self.line_number}"
         return url
+
+
+class FindingAudit(models.Model):
+    """A blind verdict on one finding (review/precision.py).
+
+    Given from the audit page, which shows the finding's text and code and
+    nothing about where it came from, how severe or confident it claimed to
+    be, or what happened to it. Kept apart from ``ReviewDraft.status`` on
+    purpose: that is what the operator did with the finding in the queue, this
+    is whether the finding was right, and the report is the two side by side.
+    """
+
+    VERDICT_CHOICES = [
+        ("real", "Real problem"),
+        ("not-real", "Not a real problem"),
+        ("unsure", "Can't tell"),
+    ]
+
+    draft = models.OneToOneField(ReviewDraft, on_delete=models.CASCADE, related_name="audit")
+    verdict = models.CharField(max_length=16, choices=VERDICT_CHOICES)
+    note = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return f"Audit of draft #{self.draft_id}: {self.verdict}"
+
+
+class ReviewRound(models.Model):
+    """One review of one head of a PR (review/rounds.py).
+
+    Round 1 is the first review; each later round is a review of a head the
+    previous round did not see. Two passes over the same head (the LLM side
+    and the agent threads, or a Force Run) share a round.
+    """
+
+    MODE_CHOICES = [
+        ("full", "Full"),
+        ("blockers-only", "Blockers only"),
+    ]
+
+    pull_request = models.ForeignKey(
+        PullRequest, on_delete=models.CASCADE, related_name="review_rounds"
+    )
+    number = models.IntegerField()
+    head_sha = models.CharField(max_length=64, blank=True, default="")
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES, default="full")
+    #: Force Run Agents on this head: the operator asked for everything, so
+    #: the round policy holds nothing back.
+    forced = models.BooleanField(default=False)
+    #: The diff this round read, as ``{path: [[new_line, hash], ...]}`` over
+    #: its added lines, and every path it touched. What "did this code change
+    #: since the last round" is answered from — no git, so a rebase or a
+    #: force-push does not make every line look new.
+    added_lines = models.JSONField(default=dict)
+    files = models.JSONField(default=list)
+    #: False when the diff could not be fetched or was too big to keep: no
+    #: delta question is answered against this round.
+    has_snapshot = models.BooleanField(default=False)
+    #: When the follow-up read of earlier findings ran, and what it said.
+    followup_at = models.DateTimeField(null=True, blank=True)
+    followup_note = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["pull_request", "number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pull_request", "number"], name="reviewround_unique_number"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Round {self.number} of {self.pull_request}"
 
 
 class AgentVibe(models.Model):
@@ -631,6 +751,9 @@ class OperatorAction(models.Model):
         ("approve_fork_workflows", "Approved Fork Workflow Runs"),
         # Branch CI (review/branch_ci.py): the operator's call on an incident.
         ("branch_ci_verdict", "Branch-CI Verdict"),
+        # Re-review rounds: the follow-up read called a finding fixed or
+        # declined and the operator said it was not.
+        ("reopen_finding", "Reopened Finding"),
     ]
     action_type = models.CharField(max_length=50, choices=ACTION_CHOICES)
     review_draft = models.ForeignKey(

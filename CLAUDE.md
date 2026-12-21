@@ -125,6 +125,41 @@ src/franktheunicorn/
                      #   CICheckHistory ledger: a posted "flake"/"your change"
                      #   comment, or a dismissal with "it's a flake" / "it's real",
                      #   counts for or against that job.
+                     #   rounds.py is re-review rounds: what a second, third,
+                     #   tenth review of one PR may add. A ReviewRound is one
+                     #   review of a head the previous round did not see (two
+                     #   passes over one head share it; a gate-declined push is
+                     #   not a round). Every finding gets a frozen ref when first
+                     #   filed — tier letter off its severity then (B critical,
+                     #   M important, L the rest) plus a per-PR sequence — by
+                     #   apply_round_policy, which runs over whatever is
+                     #   un-numbered at the end of process_pr (and lazily from
+                     #   the PR page), so all five draft-creating paths are
+                     #   covered without knowing about rounds. The same pass
+                     #   holds what the round may not add: past max_full_rounds
+                     #   (3) only critical is filed; in a re-review round below
+                     #   it, a new finding under late_min_severity on code
+                     #   unchanged since the last round. "Unchanged" is read off
+                     #   the two rounds' diffs (hashes of their added lines on
+                     #   the ReviewRound row), not git — a rebase makes every
+                     #   line new to `git diff old..new`. Held = kept,
+                     #   is_auto_suppressed with held_reason, released by
+                     #   Approve; Force Run Agents holds nothing. run_followup
+                     #   (task review_followup, one call per re-review round
+                     #   with open earlier findings) marks each fixed / declined
+                     #   / open; "declined" only for a posted finding, "fixed"
+                     #   leaves line_finding_q and the post selection, Reopen is
+                     #   sticky. round_summary is the PR page's panel, including
+                     #   the "yours to decide" line once the cap is passed with
+                     #   a B or M still open.
+                     #   precision.py is the finding-precision report (/precision/):
+                     #   per source, category, tier and round, ruled precision
+                     #   (kept over kept + rejected in the queue) beside blind
+                     #   precision from /precision/audit/, which shows a random
+                     #   finding of any status — held and fixed included — with
+                     #   no source, severity, confidence or status, and stores
+                     #   the verdict as a FindingAudit. Measurement only: it
+                     #   flags a source, the operator edits llm_checks.
                      #   fork_setup.py is the "Fork Setup" queue: an open PR whose
                      #   CI never ran. Two sides. The author's fork: on Spark the
                      #   `Build` check is written `action_required` ("PR build
@@ -530,6 +565,8 @@ The anti-pattern list is the primary feedback mechanism — not a side feature. 
 - **Committers are read off the forge once per boot.** A project's `committer_teams` (`apache/spark-committers` — team members, needs an org member's token) and, only when no team could be read, `committer_repos` (`apache/spark` — everyone with write access via `collaborators?affiliation=all&permission=push`, which needs a write-access token and also counts org owners) are read by `worker/committers.py` at worker boot and stored on `Project.committers_cache`. Every reader goes through `core.committers.project_committers` / `committers_for_pr`, the union with the config's hand-written `committers` — never `pc.committers` directly. An unreadable repo is a WARNING naming the fix; if none can be read the stored list stays. Org membership is not committership (every ASF committer is an `apache` MEMBER): the dashboard bolds an approver whose `author_association` is MEMBER/OWNER and adds `*` only for a committer (`scoring/reviewer_standing.py`). Committer-authored PRs are never skipped from review; the CI-failure pass's `skip_committers` (default on) is the one place they are left out.
 - **Blame: run fresh, don't cache.** Run `git blame` on the base branch for changed files each time. No blame cache.
 - **The almost-ready queue never merges or approves on its own.** `scoring/merge_readiness.py` ranks; every forge write (the LGTM review, the "please rebase" comment, the merge) is a button the operator presses, and the merge button only exists where `merge_queue.enabled` already is. The queue's job is to be wrong in a way that teaches it: "not ready" always asks why, and the answer changes the next ranking (`MergeReadinessFeedback`, `CICheckHistory`). Don't add a signal here without deciding how the operator's disagreement with it gets recorded.
+- **A re-review is bounded, and a held finding is never a deleted one.** `review/rounds.py` exists because a reviewer that re-reads the whole diff on every push finds something new every time. Its three rules — blockers only past `review_rounds.max_full_rounds`, no new minor finding on code unchanged since the last round, and a fixed / declined / open read of earlier findings instead of re-deriving them — all change what the operator *sees*, never what exists: a held finding is a row with its reason under Suppressed Findings, approving it releases it, and Force Run Agents holds nothing back. Each rule has its disagreement recorded where the precision report reads it (`held_reason` on an approved draft, `resolution_by_operator` from Reopen), and the blind audit samples held findings on purpose, so "is the hold throwing away real catches" has a number. Don't add a rule here that drops a finding outright, and don't let the follow-up's "fixed" do more than fold a draft away: it is a model's reading of a diff. Past the cap with a blocker or major still open, the page says the loop is the operator's; frank does not keep arguing.
+- **Precision is measured blind, and the queue's verdict is not the measure.** What the operator did with a finding in the queue (`ReviewDraft.status`) is colored by its source badge, its confidence and how busy the day was; `FindingAudit` is the same person's verdict on the text and code alone. `review/precision.py` shows both and trusts the blind one once it has `MIN_VERDICTS`. A new finding source needs nothing to appear there (it is keyed on `ReviewDraft.sources`), and the audit page must keep hiding provenance — don't add the ref, the severity chip or the source badge to `finding_audit.html`.
 - **The CI Failures queue never comments on its own** (taking its own stale comment back down is the exception — see below). `review/ci_failure.py` classifies and drafts; the comment goes out when the operator presses Post, after a live re-read of the PR (still open, same head, still red) — a draft can be hours old, and "your CI is failing" on a PR whose author just fixed it is worse than silence. The automatic half (`ci_failure.enabled`, off by default) only finds and classifies. It runs independently of the review gates and of merge readiness: a PR nobody reviewed or approved is exactly the one whose author is waiting to hear why CI failed. A remediation command in the comment comes from a rule (the project's, or the built-in table written against the project's own workflow file) or from the model under a prompt that forbids passing on commands the log asks for; when adding a rule, name only scripts that exist in the project and say what the tool's own output says. Disagreement is recorded the way the almost-ready queue records it: the dismissal reason, and `CICheckHistory` for "it's a flake" / "it's real".
 - **A posted CI-failure / fork-setup comment comes back down once it no longer applies.** `review/comment_cleanup.py` is the one forge write either queue makes without a press, and it only ever *deletes the comment frank itself posted* (the `forge_comment_id` stored at post time — never a search of the thread), only on an open PR, and only when a live read says so: the head moved past `posted_sha` (a new push — the comment is about a commit that is no longer the PR, whatever the new one's CI does), CI passed on that commit (every check finished, none failed; no checks at all is "don't know"), or, for a fork-setup comment, no `action_required` check is left on it. A read that fails keeps the comment; a 404 on delete counts as done; any other delete failure is a WARNING and retried next sweep. A body-only review fallback (`forge_comment_kind="review"`) can't be deleted and is left. The sweep is the targetless `retract_stale_comments` command (bulk), queued from the main thread's turns every 10 minutes when a posted comment is still up (`runner._schedule_comment_cleanup`); the post buttons also take the previous comment (on an older head) down before posting a new one. Per project: `ci_failure.retract_stale_comment` / `fork_setup.retract_stale_comment`, default on. The row keeps `comment_retracted_at` / `comment_retract_reason` and the panel says so.
 - **The Fork Setup queue never comments or approves on its own.** `review/fork_setup.py` finds and diagnoses; the comment goes out on Post after a live re-read (open, same head, the setup check still there), and approving upstream workflow runs is a button that lists the waiting runs live and approves only those still waiting on that head. Approval runs a stranger's workflow on the project's runners, so the panel says when a waiting run's workflow file is not on the base branch, or the PR touches `.github/workflows/`. A remediation names only GitHub UI labels and Spark scripts/workflows that exist; when adding a kind, say what GitHub's own page says. A setup problem for the author keeps the PR out of the CI Failures tab — don't draft "read the log" for a run that never happened.
@@ -585,7 +622,7 @@ If any check fails, the commit or push is blocked and the agent must fix the iss
 
 When working on features, know which version they belong to:
 
-- **v1 (now):** PR ingestion, scoring, draft reviews, anti-patterns, dashboard, digest, test verification, workspace mode, Zombie Queue (closed-PR follow-up), CI Failures queue (classify a red run, draft the fix for the author), Fork Setup queue (CI never ran: diagnose the fork, draft the setting to change, approve waiting runs), Branch CI (red master / release line: dig in, name the likely culprit, bisect on only the failed part to confirm it, alert)
+- **v1 (now):** PR ingestion, scoring, draft reviews, anti-patterns, dashboard, digest, test verification, workspace mode, Zombie Queue (closed-PR follow-up), CI Failures queue (classify a red run, draft the fix for the author), Fork Setup queue (CI never ran: diagnose the fork, draft the setting to change, approve waiting runs), Branch CI (red master / release line: dig in, name the likely culprit, bisect on only the failed part to confirm it, alert), re-review rounds (frozen finding refs, a round cap, fixed/declined/open follow-up), finding precision with a blind audit
 - **v1.25:** Direct agent feedback channel (Claude Code / Codex session links)
 - **v1.5:** Community context search, JIRA, CodeRabbit, auto-posting, CLI triage
 - **v1.75:** Rejection predictor (sklearn), auto-suppress low-value findings

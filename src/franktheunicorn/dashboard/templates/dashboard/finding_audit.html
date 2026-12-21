@@ -1,0 +1,39 @@
+{% extends "dashboard/base.html" %}
+{% load markdown_filters %}
+{% block title %}Blind audit — franktheunicorn{% endblock %}
+{% block content %}
+<h2>Blind audit</h2>
+<p class="faint" style="font-size: 0.85rem;">
+    One finding, picked at random from every status. Its source, severity, confidence and what happened to it are hidden on purpose.
+    Is the problem it describes real? {{ audited }} audited so far.
+    <a href="{% url 'dashboard:finding_precision' %}{{ query }}">Back to the report</a>
+</p>
+
+{% if draft %}
+<div class="draft-item audit-item">
+    <strong>{% if draft.file_path %}<a href="{{ draft.github_diff_url }}" target="_blank" rel="noopener noreferrer">{{ draft.file_path }}{% if draft.line_number %}:{{ draft.line_number }}{% endif %}</a>{% else %}Whole PR{% endif %}</strong>
+    <span class="faint" style="font-size: 0.8rem;">{{ draft.pull_request.project.owner }}/{{ draft.pull_request.project.repo }}#{{ draft.pull_request.number }}</span>
+    <div class="md-content" style="margin-top: 0.5rem;">{{ draft.comment_body|render_markdown }}</div>
+    {% if draft.suggestion %}<pre class="log-pre" style="font-size: 0.8rem;">{{ draft.suggestion }}</pre>{% endif %}
+    {% if draft.code_context %}
+    <details open><summary class="faint" style="font-size: 0.8rem; cursor: pointer;">Code it was pointing at</summary>
+        <pre class="log-pre" style="font-size: 0.8rem;">{{ draft.code_context }}</pre>
+    </details>
+    {% endif %}
+    <form method="post" action="{% url 'dashboard:finding_audit' %}" style="margin-top: 0.75rem;">
+        {% csrf_token %}
+        <input type="hidden" name="draft_id" value="{{ draft.pk }}">
+        <input type="hidden" name="days" value="{{ days }}">
+        {% if project %}<input type="hidden" name="project" value="{{ project.pk }}">{% endif %}
+        <input type="text" name="note" placeholder="Why (optional)" style="width: 100%; max-width: 32rem; font-size: 0.85rem; margin-bottom: 0.5rem;">
+        <div>
+            <button class="action-btn approve" type="submit" name="verdict" value="real">Real problem</button>
+            <button class="action-btn reject" type="submit" name="verdict" value="not-real">Not real</button>
+            <button class="action-btn" type="submit" name="verdict" value="unsure">Can't tell</button>
+        </div>
+    </form>
+</div>
+{% else %}
+<div class="empty-state"><p>Nothing left to audit in this window.</p></div>
+{% endif %}
+{% endblock %}

@@ -8,10 +8,14 @@
     {% endif %}
     {# Severity as a chip: a critical finding read exactly like a nit in the faint #}
     {# metadata, and severity is what decides which drafts to look at first. #}
+    {% if draft.finding_ref %}<span class="neutral-chip finding-ref" title="Frozen finding ref{% if draft.found_round %}, first filed in round {{ draft.found_round }}{% endif %}">{{ draft.finding_ref }}{% if draft.found_round %}<span class="faint"> · r{{ draft.found_round }}</span>{% endif %}</span>{% endif %}
     <span class="severity-badge sev-{{ draft.severity }}">{{ draft.severity }}</span>
     <span class="faint" style="font-size: 0.75rem;">
         (confidence: {{ draft.confidence|floatformat:1 }}, {{ draft.status }})
         {% if draft.tone_guard_applied %}<span title="Tone guard applied">TG</span>{% endif %}
+        {% if draft.held_reason and draft.is_auto_suppressed %}
+        <span class="neutral-chip" style="padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.7rem; margin-left: 0.25rem;" title="Held back by the re-review round policy. Approve releases it.">held: {{ draft.get_held_reason_display|lower }}</span>
+        {% endif %}
         {% if draft.rejection_probability != None %}
         <span title="P(rejection) from Bayesian model" style="margin-left: 0.25rem;">P(reject): {{ draft.rejection_probability|floatformat:2 }}</span>
         {% if draft.is_auto_suppressed %}
@@ -21,6 +25,20 @@
         {% endif %}
         {% endif %}
     </span>
+
+    {% if draft.resolution %}
+    <div class="finding-resolution res-{{ draft.resolution }}">
+        <strong>{{ draft.get_resolution_display }}</strong>{% if draft.resolved_round %} in round {{ draft.resolved_round }}{% endif %}{% if draft.resolution_note %} — {{ draft.resolution_note }}{% endif %}
+        <button class="action-btn"
+                hx-post="{% url 'dashboard:reopen_draft' draft.pk %}"
+                hx-target="#draft-{{ draft.pk }}"
+                hx-swap="outerHTML"
+                style="margin-left: 0.5rem; font-size: 0.75rem;"
+                title="The follow-up read was wrong; no later round rules on this finding again">Reopen</button>
+    </div>
+    {% elif draft.resolution_by_operator %}
+    <div class="faint" style="font-size: 0.75rem; margin-top: 0.25rem;">Reopened by you; later rounds leave it alone.</div>
+    {% endif %}
 
     {% if draft.status == "edited" and draft.edited_body %}
     <div class="md-content" style="margin-top: 0.25rem;">{{ draft.edited_body|render_markdown }}</div>

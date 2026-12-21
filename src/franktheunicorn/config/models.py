@@ -2781,6 +2781,41 @@ class MergeabilityTriageConfig(BaseModel):
     max_diff_chars: int = Field(default=40_000, gt=0)
 
 
+class ReviewRoundsConfig(BaseModel):
+    """Re-review rounds (``review/rounds.py``): what a second, third, tenth
+    review of the same PR is allowed to add.
+
+    A round is one review of a head the previous round did not see. Every
+    finding gets a frozen ref (``B1`` / ``M2`` / ``L3``: blocker, major, low)
+    and the round it was found in, and each later round reads the earlier open
+    findings against the current diff and marks them fixed, declined or still
+    open rather than leaving them to be re-derived.
+
+    ``enabled`` defaults on: the refs and the round counter cost nothing, and
+    the two things that change what the operator sees are the reason the
+    feature exists — a re-review that keeps finding fresh nits on code it has
+    already read is the noise this stops. A held finding is kept and folded
+    away with its reason, never deleted, and approving it releases it. Force
+    Run Agents holds nothing back.
+    """
+
+    enabled: bool = True
+    #: Rounds that may file every tier. After this many, a round files only
+    #: ``critical`` findings (blockers-only) and the PR page says the loop is
+    #: the operator's to settle.
+    max_full_rounds: int = Field(default=3, ge=1)
+    #: In round 2 and later, the least severity a *new* finding needs when the
+    #: code it points at did not change since the previous round — the
+    #: reviewer had its chance at that code. ``informational`` holds nothing.
+    late_min_severity: Literal["critical", "important", "nit", "informational"] = "important"
+    #: One model call per re-review round, only when earlier findings are
+    #: still open: fixed / declined / still open for each (task
+    #: ``review_followup``). Off leaves earlier findings as they were.
+    followup: bool = True
+    followup_max_diff_chars: int = Field(default=60_000, gt=0)
+    followup_max_findings: int = Field(default=30, gt=0)
+
+
 class ReviewWorthinessConfig(BaseModel):
     """Who answers "is this PR worth a full review?" for ``minimize_reviews: true``.
 
@@ -3996,6 +4031,10 @@ class ProjectConfig(BaseModel):
     # Shepherding pass over the operator's own PRs (draft replies to
     # reviewers, rebase/staleness alerts). v2 — opt-in per project.
     shepherding_enabled: bool = False
+
+    # Re-review rounds: frozen finding refs, a cap on full-finding rounds, and
+    # a fixed / declined / open read of earlier findings (see ReviewRoundsConfig).
+    review_rounds: ReviewRoundsConfig = Field(default_factory=ReviewRoundsConfig)
 
     # LLM sub-checks (v1) — e.g. ["coverage"]
     llm_checks: list[str] = Field(default_factory=list)

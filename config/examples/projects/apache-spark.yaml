@@ -317,6 +317,19 @@ security_model: |
   real attack surface: reflected or stored XSS and injection in log/UI pages
   are genuine findings, usually low-to-medium severity.
 
+# Re-review rounds (review/rounds.py). A round is one review of a new head.
+# Every finding gets a frozen ref (B1 / M2 / L3); round 4 and later file only
+# blockers; in rounds 2-3 a new nit on code that did not change since the last
+# round is held back (kept under Suppressed Findings, Approve releases it); and
+# each re-review asks the model once which earlier findings are fixed, declined
+# or still open. These are the defaults; Force Run Agents holds nothing back.
+# /precision/ shows what the hold and each check are worth.
+# review_rounds:
+#   enabled: true
+#   max_full_rounds: 3
+#   late_min_severity: important   # critical | important | nit | informational (= hold nothing)
+#   followup: true
+
 # LLM sub-checks — each runs a focused prompt and feeds findings through
 # the standard anti-pattern pipeline.  Add or remove as needed.
 llm_checks:

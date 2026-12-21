@@ -45,7 +45,7 @@ if TYPE_CHECKING:
         SnowflakeReviewConfig,
         WatchedUserConfig,
     )
-    from franktheunicorn.core.models import PullRequest, ReviewDraft
+    from franktheunicorn.core.models import PullRequest, ReviewDraft, ReviewRound
     from franktheunicorn.data_access.github.diff_fetcher import DiffFetcher
     from franktheunicorn.review.agent_cli import AgentCLIFinding
     from franktheunicorn.review.coderabbit import CodeRabbitFinding
@@ -1716,6 +1716,24 @@ def process_pr(
             log_lines.append(msg)
 
     live_skip: ReviewSkip | None = None
+    review_round: ReviewRound | None = None
+
+    def _close_round() -> None:
+        """Number this pass's findings and hold what the round may not add.
+
+        Idempotent, so it runs both before the post-review rescoring (which
+        should not count a held finding) and on every way out of the run.
+        """
+        if review_round is None:
+            return
+        try:
+            from franktheunicorn.review.rounds import apply_round_policy
+
+            outcome = apply_round_policy(pr, pc)
+            if outcome.held:
+                _log(f"Round {review_round.number}: {outcome.describe()}")
+        except Exception:
+            logger.exception("Round policy failed for PR #%d", pr.number)
 
     def _still_open() -> bool:
         """Recheck before each reviewer, including any fallback invocation."""
@@ -1897,6 +1915,21 @@ def process_pr(
                     return []
                 _log(f"Worthiness screen ({screen.source}): {screen.verdict}: {screen.reason}")
 
+        # The review is going ahead: open (or join) the round for this head.
+        # After the gates on purpose — a PR the triage turned away was not
+        # reviewed, so that push is not a round.
+        try:
+            from franktheunicorn.review.rounds import begin_round
+
+            review_round = begin_round(pr, pc, pr_diff, force=force)
+            if review_round is not None and review_round.number > 1:
+                _log(
+                    f"Review round {review_round.number} ({review_round.mode}"
+                    f"{', forced: nothing held back' if review_round.forced else ''})"
+                )
+        except Exception:
+            logger.exception("Could not open the review round for PR #%d", pr.number)
+
         community_ctx = ""
         jira_ctx = ""
         sentry_ctx = ""
@@ -1963,6 +1996,27 @@ def process_pr(
         prior_comments = fetch_prior_comments(forge_client, pc.owner, pc.repo, pr.number)
         if prior_comments:
             _log(f"PR #{pr.number}: {len(prior_comments)} existing comment(s) to avoid restating")
+
+        # Before the reviewers: what became of the earlier rounds' findings.
+        # One model call, and only when a re-review round has open ones.
+        if (
+            run_llm_side
+            and review_round is not None
+            and review_round.number > 1
+            and review_round.followup_at is None
+            and effective_config is not None
+            and not stub_only(effective_config)
+        ):
+            try:
+                from franktheunicorn.review.rounds import run_followup
+
+                note = run_followup(
+                    pr, pc, effective_config, review_round, pr_diff, prior_comments or []
+                )
+                if note:
+                    _log(f"Follow-up on earlier rounds: {note}")
+            except Exception:
+                logger.exception("Review follow-up failed for PR #%d", pr.number)
 
         # Skipped when the LLM has already had its turn and we are only here for a
         # reviewer that hasn't. The gate above lets a PR through if *any* expected
@@ -2138,6 +2192,7 @@ def process_pr(
             except Exception:
                 logger.exception("Error in LLM checks for PR #%d", pr.number)
 
+        _close_round()
         _log("Agent run complete.")
         # Approved-but-critical is recomputed from current state after every
         # run that leaves (or clears) drafts, like the readiness re-score below.
@@ -2150,6 +2205,7 @@ def process_pr(
         _refresh_merge_readiness_after_review(pr, pc, operator_config)
         return drafts
     finally:
+        _close_round()
         if close_forge and forge_client is not None:
             forge_client.close()
         if close_http:
