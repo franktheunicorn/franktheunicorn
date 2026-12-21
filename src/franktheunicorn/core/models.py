@@ -335,6 +335,10 @@ class PullRequest(models.Model):
     # a row per attempt: the read is always "which sources is this PR missing",
     # always for one PR, and the write is once per reviewer per run.
     agent_runs = models.JSONField(default=dict, blank=True)
+    #: The highest finding sequence number ever handed out on this PR
+    #: (review/rounds.py). Kept here, not derived from the drafts, because
+    #: Regenerate deletes drafts and a frozen ref must never be issued twice.
+    finding_seq_high = models.IntegerField(default=0)
 
     class Meta:
         constraints = [

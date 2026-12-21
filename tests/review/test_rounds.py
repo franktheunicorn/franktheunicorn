@@ -27,6 +27,7 @@ from franktheunicorn.review.rounds import (
     open_findings,
     parse_followup,
     reopen,
+    resurface,
     round_summary,
     run_followup,
     snapshot_diff,
@@ -408,15 +409,24 @@ class TestFollowup:
         assert "1 fixed" in note
         backend.metered_call.assert_not_called()
 
-    def test_followup_off_makes_no_call(self) -> None:
+    def test_followup_off_resolves_nothing_not_even_a_file_that_left(self) -> None:
         pr = PullRequestFactory()
-        _, second = _two_rounds(pr)
         pc = ProjectConfig(owner="a", repo="b", review_rounds=ReviewRoundsConfig(followup=False))
+        first = _push(pr, "sha1", _V1 + _diff("src/bar.py", ["x = 1"]), pc)
+        ReviewRound.objects.filter(pk=first.pk).update(
+            created_at=timezone.now() - timedelta(hours=2)
+        )
+        then = timezone.now() - timedelta(hours=1)
+        gone = _finding(pr, file_path="src/bar.py", created_at=then)
+        _finding(pr, created_at=then)
+        apply_round_policy(pr, pc)
+        second = _push(pr, "sha2", _V1, pc)
         backend = _answering("{}")
         with patch("franktheunicorn.review.backends.get_backend", return_value=backend):
-            note = run_followup(pr, pc, _op(), second, _V2)
+            assert run_followup(pr, pc, _op(), second, _V1) == ""
         backend.metered_call.assert_not_called()
-        assert "followup is off" in note
+        gone.refresh_from_db()
+        assert gone.resolution == ""
 
     def test_round_one_and_no_open_findings_do_nothing(self) -> None:
         pr = PullRequestFactory()
@@ -506,3 +516,76 @@ class TestReopenAndSummary:
 
     def test_no_round_no_summary(self) -> None:
         assert round_summary(PullRequestFactory(), _PC) is None
+
+
+@pytest.mark.django_db
+class TestSequenceSurvivesRegenerate:
+    def test_a_deleted_findings_number_is_not_reused(self) -> None:
+        pr = PullRequestFactory()
+        _push(pr, "sha1", _V1)
+        _finding(pr, severity="important")
+        _finding(pr)
+        apply_round_policy(pr, _PC)
+        assert ReviewDraft.wipe_for_regenerate(pr) == 2
+        again = _finding(pr, severity="important")
+        apply_round_policy(pr, _PC)
+        again.refresh_from_db()
+        pr.refresh_from_db()
+        assert again.finding_ref == "M3"
+        assert pr.finding_seq_high == 3
+
+
+@pytest.mark.django_db
+class TestResurface:
+    def _fixed(self) -> ReviewDraft:
+        draft: ReviewDraft = ReviewDraftFactory(
+            file_path="src/foo.py",
+            line_number=11,
+            comment_body="This reads the limit before the null check two lines down.",
+            finding_seq=1,
+            finding_ref="M1",
+            resolution="fixed",
+            resolved_round=2,
+            resolved_sha="sha2",
+            resolution_note="the guard was added",
+        )
+        return draft
+
+    def test_a_fixed_finding_raised_again_is_open_again(self) -> None:
+        draft = self._fixed()
+        assert resurface(draft, "check:correctness") is True
+        draft.refresh_from_db()
+        assert draft.resolution == ""
+        assert draft.resolved_round is None
+        assert "Raised again by check:correctness" in draft.resolution_note
+        assert "the guard was added" in draft.resolution_note
+        # Not the operator's ruling: a later follow-up may still call it fixed.
+        assert draft.resolution_by_operator is False
+
+    def test_open_and_declined_findings_are_left_alone(self) -> None:
+        declined = ReviewDraftFactory(resolution="declined", resolution_note="by design")
+        assert resurface(declined, "llm") is False
+        assert resurface(ReviewDraftFactory(), "llm") is False
+        declined.refresh_from_db()
+        assert declined.resolution == "declined"
+
+    def test_the_review_pipeline_resurfaces_what_it_dedups_into(self) -> None:
+        from franktheunicorn.review.backends.base import ReviewFinding
+        from franktheunicorn.review.drafter import create_drafts_from_findings
+
+        draft = self._fixed()
+        finding = ReviewFinding(
+            file_path=draft.file_path,
+            line_number=draft.line_number,
+            title="limit read before null check",
+            body=draft.comment_body,
+            severity="important",
+            confidence=0.8,
+        )
+        created = create_drafts_from_findings(draft.pull_request, [finding], source="llm")
+        assert created == []
+        draft.refresh_from_db()
+        assert draft.resolution == ""
+        assert ReviewDraft.objects.filter(
+            ReviewDraft.line_finding_q(), pull_request=draft.pull_request
+        ).exists()

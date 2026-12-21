@@ -305,6 +305,7 @@ def apply_round_policy(pr: PullRequest, pc: ProjectConfig | None) -> PolicyOutco
     from django.db import IntegrityError, transaction
     from django.db.models import Max
 
+    from franktheunicorn.core.models import PullRequest as PullRequestModel
     from franktheunicorn.core.models import ReviewDraft, ReviewRound
 
     cfg = _config(pc)
@@ -331,7 +332,14 @@ def apply_round_policy(pr: PullRequest, pc: ProjectConfig | None) -> PolicyOutco
             fields["is_auto_suppressed"] = True
         for _ in range(_REF_RETRIES):
             top = ReviewDraft.objects.filter(pull_request=pr).aggregate(m=Max("finding_seq"))["m"]
-            seq = (top or 0) + 1
+            # The stored high-water mark too: Regenerate deletes drafts, and
+            # the number of a deleted finding must not come round again.
+            high = (
+                PullRequestModel.objects.filter(pk=pr.pk)
+                .values_list("finding_seq_high", flat=True)
+                .first()
+            )
+            seq = max(top or 0, high or 0) + 1
             try:
                 with transaction.atomic():
                     claimed = ReviewDraft.objects.filter(
@@ -341,6 +349,10 @@ def apply_round_policy(pr: PullRequest, pc: ProjectConfig | None) -> PolicyOutco
                         finding_ref=f"{tier_letter(draft.severity)}{seq}",
                         **fields,
                     )
+                    if claimed:
+                        PullRequestModel.objects.filter(pk=pr.pk, finding_seq_high__lt=seq).update(
+                            finding_seq_high=seq
+                        )
             except IntegrityError:
                 continue
             if claimed:
@@ -574,7 +586,14 @@ def run_followup(
     from franktheunicorn.core.models import ReviewRound
 
     cfg = _config(pc)
-    if not cfg.enabled or review_round.number <= 1 or review_round.followup_at is not None:
+    # ``followup: false`` leaves earlier findings exactly as they were — the
+    # model-free "the file left the PR" resolution below included.
+    if (
+        not cfg.enabled
+        or not cfg.followup
+        or review_round.number <= 1
+        or review_round.followup_at is not None
+    ):
         return ""
     findings = open_findings(pr, review_round)
     if not findings:
@@ -601,10 +620,7 @@ def run_followup(
     source = ""
     done = True
     if remaining:
-        if not cfg.followup:
-            counts["open"] += len(remaining)
-            source = "review_rounds.followup is off"
-        elif operator_config is None or not diff:
+        if operator_config is None or not diff:
             counts["open"] += len(remaining)
             done = False
             source = "no diff to read" if not diff else "no operator config"
@@ -653,6 +669,40 @@ def run_followup(
             source,
         )
     return note
+
+
+def resurface(draft: ReviewDraft, source: str) -> bool:
+    """A reviewer raised *draft*'s finding again after a follow-up called it fixed.
+
+    The new finding dedups into this draft, so without this a regression (or
+    a wrong "fixed") could never come back: the only copy would stay folded
+    under Fixed Since. Declined findings are left alone — the reviewer saying
+    it again is not news there. True when the draft was put back.
+    """
+    from franktheunicorn.core.models import ReviewDraft
+
+    if draft.resolution != "fixed":
+        return False
+    note = (
+        f"Raised again by {source} after the round-{draft.resolved_round} follow-up "
+        f"called it fixed ({draft.resolution_note[:300]})."
+    )
+    updated = ReviewDraft.objects.filter(pk=draft.pk, resolution="fixed").update(
+        resolution="", resolution_note=note, resolved_round=None, resolved_sha=""
+    )
+    if not updated:
+        return False
+    draft.resolution = ""
+    draft.resolution_note = note
+    draft.resolved_round = None
+    draft.resolved_sha = ""
+    logger.info(
+        "Finding %s on PR #%d is open again: %s",
+        draft.finding_ref or draft.pk,
+        draft.pull_request.number,
+        note,
+    )
+    return True
 
 
 def reopen(draft: ReviewDraft) -> None:

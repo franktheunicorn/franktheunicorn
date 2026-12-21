@@ -498,6 +498,10 @@ def create_drafts_from_findings(
             if duplicate is None:
                 duplicate = _find_paraphrased_draft(existing_drafts, finding)
             if duplicate is not None:
+                # Filed before, called fixed since, and here it is again.
+                from franktheunicorn.review.rounds import resurface
+
+                resurface(duplicate, primary_source)
                 logger.debug(
                     "Skipping %s finding '%s' — already filed as draft #%d",
                     primary_source,

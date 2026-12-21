@@ -149,7 +149,10 @@ src/franktheunicorn/
                      #   with open earlier findings) marks each fixed / declined
                      #   / open; "declined" only for a posted finding, "fixed"
                      #   leaves line_finding_q and the post selection, Reopen is
-                     #   sticky. round_summary is the PR page's panel, including
+                     #   sticky, and a reviewer raising a fixed finding again
+                     #   puts it back (resurface, from both dedup gates). The
+                     #   sequence's high-water mark is PullRequest.
+                     #   finding_seq_high, since Regenerate deletes drafts. round_summary is the PR page's panel, including
                      #   the "yours to decide" line once the cap is passed with
                      #   a B or M still open.
                      #   precision.py is the finding-precision report (/precision/):

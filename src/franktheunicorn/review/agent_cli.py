@@ -769,6 +769,10 @@ def create_drafts_from_agent_cli(
                     ),
                 )
             if dup is not None:
+                # Filed before, called fixed since, and here it is again.
+                from franktheunicorn.review.rounds import resurface
+
+                resurface(dup, source)
                 if source not in dup.sources:
                     dup.sources = [*dup.sources, source]
                     dup.save(update_fields=["sources", "updated_at"])

@@ -38,6 +38,8 @@
     </div>
     {% elif draft.resolution_by_operator %}
     <div class="faint" style="font-size: 0.75rem; margin-top: 0.25rem;">Reopened by you; later rounds leave it alone.</div>
+    {% elif draft.resolution_note %}
+    <div class="faint" style="font-size: 0.75rem; margin-top: 0.25rem;">{{ draft.resolution_note }}</div>
     {% endif %}
 
     {% if draft.status == "edited" and draft.edited_body %}
