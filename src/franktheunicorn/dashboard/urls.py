@@ -18,6 +18,9 @@ urlpatterns = [
     # Finding actions (htmx)
     path("draft/<int:draft_id>/approve/", views.approve_draft, name="approve_draft"),
     path("draft/<int:draft_id>/reject/", views.reject_draft, name="reject_draft"),
+    path("draft/<int:draft_id>/reopen/", views.reopen_draft, name="reopen_draft"),
+    path("precision/", views.finding_precision, name="finding_precision"),
+    path("precision/audit/", views.finding_audit, name="finding_audit"),
     path("draft/<int:draft_id>/edit/", views.edit_draft, name="edit_draft"),
     path("draft/<int:draft_id>/recall/", views.recall_draft, name="recall_draft"),
     path("pr/<int:pr_id>/post/", views.post_review, name="post_review"),

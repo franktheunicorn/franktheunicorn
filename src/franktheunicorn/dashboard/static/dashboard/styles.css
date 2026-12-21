@@ -985,3 +985,21 @@ thead th { border-bottom: 2px solid var(--border); }
   word-break: break-all;
 }
 .attachment-table th { color: var(--muted); font-weight: 600; }
+
+/* Re-review rounds (review/rounds.py): the frozen finding ref, what a later
+ * round made of a finding, and where the PR's review loop stands. */
+.finding-ref { padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.75rem; font-weight: 600; font-family: ui-monospace, monospace; }
+.finding-resolution { margin-top: 0.25rem; font-size: 0.8rem; padding: 0.3rem 0.5rem; border-radius: 3px; overflow-wrap: anywhere; }
+.finding-resolution.res-fixed { background: var(--green-bg); color: var(--green); }
+.finding-resolution.res-declined { background: var(--orange-bg); color: var(--orange); }
+.round-panel { background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+.round-panel.round-escalated { border-color: var(--orange); }
+.round-counts { margin-top: 0.2rem; }
+.round-escalation { margin-top: 0.35rem; padding: 0.3rem 0.5rem; border-radius: 3px; background: var(--orange-bg); color: var(--orange); font-weight: 600; }
+
+/* Finding precision (review/precision.py). */
+.precision-scope { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin: 0.75rem 0 1rem; font-size: 0.9rem; }
+.precision-table td:not(:first-child), .precision-table th:not(:first-child) { text-align: right; white-space: nowrap; }
+.precision-low td:first-child { font-weight: 600; }
+.precision-flag { background: var(--orange-bg); color: var(--orange); padding: 0.1rem 0.4rem; border-radius: 3px; font-size: 0.7rem; font-weight: 600; white-space: nowrap; }
+.audit-item { max-width: 60rem; }

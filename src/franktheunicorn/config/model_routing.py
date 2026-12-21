@@ -65,6 +65,8 @@ TASK_DEFAULT_TIERS: dict[str, str] = {
     "ci_analysis": TIER_STANDARD,
     "ci_failure": TIER_STANDARD,
     "shepherding": TIER_STANDARD,
+    # "Did the push fix M2": reads a diff against a finding, one call a round.
+    "review_followup": TIER_STANDARD,
     # Verdicts.
     "security_triage": TIER_REASONING,
     "security_guidance": TIER_REASONING,

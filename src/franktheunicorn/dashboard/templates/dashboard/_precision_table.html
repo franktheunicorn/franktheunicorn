@@ -1,0 +1,21 @@
+{# One breakdown: rows of review.precision.PrecisionRow. #}
+<table class="precision-table">
+    <thead><tr>
+        <th>{{ label }}</th><th>Filed</th><th>Kept</th><th>Rejected</th><th>Ruled precision</th>
+        <th>Blind real / not</th><th>Blind precision</th><th>Pending</th><th>Held</th><th>Fixed since</th>
+    </tr></thead>
+    <tbody>
+        {% for row in rows %}
+        <tr{% if row.low %} class="precision-low"{% endif %}>
+            <td>{{ row.key }}{% if row.low %} <span class="precision-flag" title="At least {{ min_verdicts }} verdicts and under {{ low_precision_pct }}% of them say it was right">{{ flag|default:"low precision" }}</span>{% endif %}</td>
+            <td>{{ row.filed }}</td><td>{{ row.kept }}</td><td>{{ row.rejected }}</td>
+            <td>{{ row.precision_pct }}</td>
+            <td>{{ row.blind_real }} / {{ row.blind_not_real }}{% if row.blind_unsure %} <span class="faint">(+{{ row.blind_unsure }} unsure)</span>{% endif %}</td>
+            <td>{{ row.blind_pct }}</td>
+            <td>{{ row.pending }}</td><td>{{ row.held }}</td><td>{{ row.fixed }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="10" class="faint">Nothing filed in this window.</td></tr>
+        {% endfor %}
+    </tbody>
+</table>

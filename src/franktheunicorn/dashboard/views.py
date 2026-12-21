@@ -915,13 +915,31 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
     )
     if pr.state == "open":
         _refresh_closed_state(pr)
+    # Before the queries below: a draft filed by a path that never went through
+    # a review run (or one from before rounds existed) gets its ref here.
+    project_config_for_rounds = None
+    try:
+        from franktheunicorn.config.loader import get_project_config as _get_pc
+        from franktheunicorn.review.rounds import apply_round_policy
+
+        project_config_for_rounds = _get_pc(pr.project.full_name)
+        apply_round_policy(pr, project_config_for_rounds)
+    except Exception:
+        logger.debug("Could not number findings for PR #%d", pr.number, exc_info=True)
     drafts = (
         ReviewDraft.objects.filter(
             pull_request=pr,
             is_auto_suppressed=False,
         )
+        .exclude(resolution="fixed")
         .select_related("pull_request")
         .order_by("file_path", "line_number")
+    )
+    # Fixed since: what a later round's follow-up found the author addressed.
+    fixed_drafts = (
+        ReviewDraft.objects.filter(pull_request=pr, is_auto_suppressed=False, resolution="fixed")
+        .select_related("pull_request")
+        .order_by("finding_seq")
     )
     suppressed_drafts = (
         ReviewDraft.objects.filter(
@@ -1015,6 +1033,8 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
             "candidate": candidate,
             "merge_intent_reviewer": _merge_intent_reviewer(pr, project_config),
             "drafts": drafts,
+            "fixed_drafts": fixed_drafts,
+            "review_round": _round_summary(pr, project_config),
             "suppressed_drafts": suppressed_drafts,
             "agent_vibes": agent_vibes,
             "dep_changes": dep_changes,
@@ -1702,6 +1722,17 @@ def fork_setup_dismiss(request: HttpRequest, pr_id: int) -> HttpResponse:
     )
 
 
+def _round_summary(pr: PullRequest, project_config: object) -> object:
+    """Where the PR's review loop stands; None when there is nothing to say."""
+    try:
+        from franktheunicorn.review.rounds import round_summary
+
+        return round_summary(pr, project_config)  # type: ignore[arg-type]
+    except Exception:
+        logger.debug("Round summary failed for PR #%d", pr.number, exc_info=True)
+        return None
+
+
 # --- Finding actions (htmx) ---
 
 
@@ -1754,6 +1785,27 @@ def reject_draft(request: HttpRequest, draft_id: int) -> HttpResponse:
             project=draft.pull_request.project,
         )
 
+    return render(request, "dashboard/_draft_item.html", {"draft": draft})
+
+
+@require_POST
+def reopen_draft(request: HttpRequest, draft_id: int) -> HttpResponse:
+    """The follow-up read called this finding fixed or declined; the operator disagrees.
+
+    Reopening is sticky: no later round's follow-up rules on it again.
+    """
+    from franktheunicorn.review.rounds import reopen
+
+    draft = get_object_or_404(ReviewDraft.objects.select_related("pull_request"), pk=draft_id)
+    if draft.resolution:
+        was = f"{draft.resolution} in round {draft.resolved_round}: {draft.resolution_note}"
+        reopen(draft)
+        OperatorAction.objects.create(
+            action_type="reopen_finding",
+            review_draft=draft,
+            pull_request=draft.pull_request,
+            notes=was[:1000],
+        )
     return render(request, "dashboard/_draft_item.html", {"draft": draft})
 
 
@@ -1861,9 +1913,11 @@ def post_review(request: HttpRequest, pr_id: int) -> HttpResponse:
     # Edited drafts are included: the operator's rewrite is the strongest
     # approval signal, and the poster prefers edited_body when present.
     approved = list(
-        ReviewDraft.objects.filter(pull_request=pr, status__in=["accepted", "edited"]).order_by(
-            "file_path", "line_number"
-        )
+        ReviewDraft.objects.filter(pull_request=pr, status__in=["accepted", "edited"])
+        # A later round found it fixed; posting it now would ask for a change
+        # the author already made. Reopen puts it back.
+        .exclude(resolution="fixed")
+        .order_by("file_path", "line_number")
     )
 
     if not approved:
@@ -2088,6 +2142,73 @@ def anti_pattern_toggle(request: HttpRequest, ap_id: int) -> HttpResponse:
     ap.is_active = not ap.is_active
     ap.save(update_fields=["is_active", "updated_at"])
     return render(request, "dashboard/_anti_pattern_row.html", {"ap": ap})
+
+
+# --- Finding precision & blind audit ---
+
+
+def _precision_scope(request: HttpRequest) -> tuple[Project | None, int | None, str]:
+    """(project, days, querystring) from ``?project=<id>&days=<n>``; days=0 is all time."""
+    data = request.POST if request.method == "POST" else request.GET
+    project = None
+    raw_project = data.get("project", "")
+    if raw_project.isdigit():
+        project = Project.objects.filter(pk=int(raw_project)).first()
+    raw_days = data.get("days", "90")
+    days: int | None = int(raw_days) if raw_days.isdigit() else 90
+    if days == 0:
+        days = None
+    query = f"?days={days or 0}" + (f"&project={project.pk}" if project is not None else "")
+    return project, days, query
+
+
+def finding_precision(request: HttpRequest) -> HttpResponse:
+    """Which reviewers and checks are worth their noise: ruled and blind precision."""
+    from franktheunicorn.review.precision import LOW_PRECISION, MIN_VERDICTS, build_report
+
+    project, days, query = _precision_scope(request)
+    return render(
+        request,
+        "dashboard/precision.html",
+        {
+            "report": (report := build_report(project, days)),
+            "overall": [report.total],
+            "project": project,
+            "days": days or 0,
+            "query": query,
+            "projects": Project.objects.order_by("owner", "repo"),
+            "day_choices": (30, 90, 365, 0),
+            "min_verdicts": MIN_VERDICTS,
+            "low_precision_pct": int(LOW_PRECISION * 100),
+        },
+    )
+
+
+def finding_audit(request: HttpRequest) -> HttpResponse:
+    """Blind audit: one finding's text and code, nothing about where it came from.
+
+    POST records the verdict and redirects to the next finding.
+    """
+    from franktheunicorn.core.models import FindingAudit
+    from franktheunicorn.review.precision import next_to_audit, record_audit
+
+    project, days, query = _precision_scope(request)
+    if request.method == "POST":
+        draft = get_object_or_404(ReviewDraft, pk=request.POST.get("draft_id") or 0)
+        if not record_audit(draft, request.POST.get("verdict", ""), request.POST.get("note", "")):
+            return HttpResponse("Unknown verdict.", status=400)
+        return redirect(reverse("dashboard:finding_audit") + query)
+    return render(
+        request,
+        "dashboard/finding_audit.html",
+        {
+            "draft": next_to_audit(project, days),
+            "project": project,
+            "days": days or 0,
+            "query": query,
+            "audited": FindingAudit.objects.count(),
+        },
+    )
 
 
 # --- History & Stats ---
