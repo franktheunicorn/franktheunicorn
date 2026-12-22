@@ -797,9 +797,23 @@ class TestDraftReviewMultiBackendAttribution:
             ("openai", ReviewResult(findings=[finding_b]), False),
         ]
 
-        with patch("franktheunicorn.review.drafter._run_single_backend", side_effect=call_results):
+        def tone_guard_changes_nothing(
+            findings: list[ReviewFinding], *args: object, **kwargs: object
+        ) -> tuple[list[ReviewFinding], list[bool]]:
+            return findings, [False] * len(findings)
+
+        # A real provider, so the tone guard runs after the review: without the
+        # second patch it asks api.openai.com to rewrite each finding.
+        with (
+            patch("franktheunicorn.review.drafter._run_single_backend", side_effect=call_results),
+            patch(
+                "franktheunicorn.review.drafter.apply_tone_guard_batch",
+                side_effect=tone_guard_changes_nothing,
+            ) as tone_guard,
+        ):
             drafts = draft_review(db_pr, spark_project_config, operator_config)
 
+        tone_guard.assert_called_once()
         backend_used = {d.backend_used for d in drafts}
         assert backend_used == {"openai/qwen3.8-27b", "openai/sonnet"}
         for d in drafts:

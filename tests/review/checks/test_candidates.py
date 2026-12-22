@@ -356,7 +356,15 @@ class TestRunnerIntegration:
         assert run["candidates"] == 4
 
     def test_a_non_candidate_check_records_no_count(self, db_pr: PullRequest) -> None:
-        self._run(db_pr, {"pr-description": []}, judge=False, candidates=None)
+        # pr-description has a scan() of its own, which the dispatcher calls in
+        # place of _run_single_check: _run's patch does not reach it. The first
+        # thing it does is look the project's PR template up on GitHub. No
+        # template is nothing to audit, which is all this test needs of it.
+        with patch(
+            "franktheunicorn.review.checks.pr_description._fetch_template", return_value=""
+        ) as fetch_template:
+            self._run(db_pr, {"pr-description": []}, judge=False, candidates=None)
+        fetch_template.assert_called_once_with("apache", "spark")
         db_pr.refresh_from_db()
         assert "candidates" not in db_pr.agent_runs["check:pr-description"]
 
