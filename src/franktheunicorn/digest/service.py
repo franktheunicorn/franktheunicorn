@@ -37,6 +37,8 @@ class DigestEntry:
     url: str
     queue: str = "review"
     test_verdict: str = ""
+    #: The project's areas of interest this PR touches, by name.
+    areas: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -58,6 +60,10 @@ class DailyDigest:
 
     generated_at: datetime = field(default_factory=lambda: datetime.now(tz=UTC))
     high_interest: list[DigestEntry] = field(default_factory=list)
+    #: Recently active PRs touching a ``review_areas_of_interest`` entry,
+    #: whatever they scored: "someone opened a transpiler PR" is news at any
+    #: score, and the high-interest list alone would hide a quiet one.
+    areas_of_interest: list[DigestEntry] = field(default_factory=list)
     your_prs: list[DigestEntry] = field(default_factory=list)
     ai_generated: list[DigestEntry] = field(default_factory=list)
     moderation: list[DigestEntry] = field(default_factory=list)
@@ -107,6 +113,11 @@ def build_daily_digest(hours: int = 24) -> DailyDigest:
             url=pr.url,
             queue=pr.queue,
             test_verdict=test_verdict,
+            areas=[
+                str(area["name"])
+                for area in (pr.areas_of_interest or [])
+                if isinstance(area, dict) and area.get("name")
+            ],
         )
 
     digest = DailyDigest()
@@ -117,6 +128,9 @@ def build_daily_digest(hours: int = 24) -> DailyDigest:
 
         if pr.interest_score >= 0.7:
             digest.high_interest.append(entry)
+        # Not your own: you know what you opened, and it is listed below.
+        if entry.areas and pr.queue != "your-prs":
+            digest.areas_of_interest.append(entry)
         if pr.queue == "your-prs":
             digest.your_prs.append(entry)
         if pr.queue == "ai-generated":
@@ -193,6 +207,16 @@ def render_digest_text(digest: DailyDigest) -> str:
             lines.append(
                 f'  {e.project_name}#{e.pr_number} — "{e.pr_title}"'
                 f"\n  score: {e.interest_score:.2f} · {e.pending_drafts} drafts{test_str}"
+                f"{_url_line(e)}"
+            )
+        lines.append("")
+
+    if digest.areas_of_interest:
+        lines.append("IN YOUR AREAS OF INTEREST")
+        for e in digest.areas_of_interest:
+            lines.append(
+                f'  {e.project_name}#{e.pr_number} — "{e.pr_title}"'
+                f"\n  {', '.join(e.areas)} · score: {e.interest_score:.2f}"
                 f"{_url_line(e)}"
             )
         lines.append("")

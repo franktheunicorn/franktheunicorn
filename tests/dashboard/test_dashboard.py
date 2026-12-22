@@ -476,8 +476,10 @@ class TestQueueTabs:
         fold = html.split('<details class="tab-group tab-group-empty">', 1)[1].split("</details>")[
             0
         ]
-        assert "14 empty</summary>" in fold
+        # Every tab but the two this PR is in and the active one.
+        assert f"{len(QUEUE_TABS) - 3} empty</summary>" in fold
         assert "?queue=zombie" in fold and "?queue=ci-failures" in fold
+        assert "?queue=areas-of-interest" in fold  # no PR here touches an area
         assert "?queue=wip" not in fold and "?queue=ai-generated" not in fold
         assert 'class="active" aria-current="page"' in html
 

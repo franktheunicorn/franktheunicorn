@@ -359,6 +359,7 @@ Interest scoring determines what surfaces in the dashboard and in what order the
 |--------|--------|-------------|
 | `is_operator_pr` | **P0** | Operator's own PR has new activity. Always surfaces. Always first. |
 | `path_overlap` | 30 | PR touches files in `watch_paths` |
+| `area_of_interest` | 25 | PR touches a `review_areas_of_interest` entry (its paths, keywords or labels). An area's own `weight` replaces the default; several areas score as the strongest one, not the sum. See "Areas of interest" below. |
 | `mentioned_or_assigned` | 25 | Operator @-mentioned or assigned as reviewer |
 | `has_review_request` | 20 | Explicit review request from GitHub |
 | `prior_review_history` | 15 | Operator has previously reviewed PRs from this author |
@@ -372,6 +373,41 @@ Interest scoring determines what surfaces in the dashboard and in what order the
 The `is_operator_pr` signal is not a score boost — it's a separate priority lane (see §2.3 Shepherding).
 
 **Deliberately excluded:** Generic social scoring, LinkedIn integration, PR author "quality" scoring. These are either too brittle, irrelevant to OSS, or risk reinforcing contributor bias.
+
+#### Areas of interest
+
+`watched_paths` says *where* the operator works. `review_areas_of_interest` says *what they care about*, by name: "UDF transpilation", "language-agnostic UDFs", "AI functions". A watched path is one flat list with one weight; an area is a named thing the dashboard can show, the digest can list, and a reviewer can be pointed at.
+
+An entry is either a sentence (prompt text only, the original form) or a mapping:
+
+```yaml
+review_areas_of_interest:
+  - "ANSI mode — ask whether the change behaves the same with ANSI on and off."
+  - name: "UDF transpilation"
+    description: "Python UDFs lowered to Catalyst expressions. Ask about ANSI and null parity."
+    paths: ["*[Tt]ranspil*"]           # same rules as watched_paths
+    keywords: ["transpil", "SPARK-54783"]  # PR title or description
+    title_keywords: ["ConvertToCatalyst"]  # PR title only
+    labels: ["PYTHON"]
+    weight: 30                         # replaces the signal's default 25
+    auto_review: true                  # a match alone earns the full review
+```
+
+Matching is deterministic (`scoring/areas.py`): no model call, so it is free, runs on every PR, and gives the same answer twice. A keyword matches case-insensitively at the start of a word, so `transpil` finds "transpiler" and "Transpilation" and `decommission` finds `BlockManagerDecommissioner`, but `OOM` does not fire on "bloom filter". `title_keywords` exists because a description mentions things in passing and a title rarely does: in 1,496 recent Spark commits "decommission" was in one title and in six other descriptions, and "OOM" in no title and ten descriptions.
+
+What a match does:
+
+| | every area | only `auto_review: true` |
+|---|---|---|
+| Interest score (`area_of_interest`) | yes | |
+| Badge on the PR row, "Areas of Interest" tab, digest section | yes | |
+| Pointed out to the reviewer ("this PR touches…") with the area's description | yes | |
+| Earns the full review under `auto_review_policy: triage` and `minimize_reviews` without asking the model | | yes |
+| Earns the review under the default `mentioned_or_authored` policy | | yes |
+
+`auto_review` is off by default on purpose. An area broad enough to be useful as a badge ("every PySpark change") is not one to hand a standing order for reviews, and the spend is the operator's. The model-judged path is unchanged: the triage and worthiness prompts still list every area, sentence or mapping, and the triage now answers *which* ones a PR touches, so a PR that reaches an area without touching its paths is still named.
+
+There is no feedback loop here and that is deliberate: the matcher has no weights to learn. Disagreeing with a match is an edit to the YAML, and `manage.py relabel_prs` applies the edit to every open PR at once (`--dry-run` to see what would move).
 
 ### 2.2 Moderation Flags & Routing Queues
 
@@ -550,6 +586,7 @@ blame_watching:
 |--------|--------|-------------|
 | `is_operator_pr` | **P0** | Operator's own PR. Always surfaces, always first. |
 | `path_overlap` | 30 | PR touches files in `watch_paths` |
+| `area_of_interest` | 25 | PR touches a `review_areas_of_interest` entry; per-area `weight` overrides |
 | `mentioned_or_assigned` | 25 | Operator @-mentioned or assigned |
 | `has_review_request` | 20 | Explicit review request |
 | `touches_operator_code` | 20 | **Blame Layer 1:** PR modifies lines authored by operator |

@@ -221,7 +221,32 @@ frequent_contributors:
   - "cloud-fan"
   - "dongjoon-hyun"
   - "HyukjinKwon"
+review_areas_of_interest:
+  - name: "UDF transpilation"
+    description: "Python UDFs lowered to Catalyst. Ask about ANSI and null parity."
+    paths: ["*[Tt]ranspil*"]
+    keywords: ["transpil"]
+    auto_review: true
 enabled: true
+```
+
+`watched_paths` is where you work; `review_areas_of_interest` is what you care
+about, by name. A PR that matches an area's `paths`, `keywords` (title or
+description), `title_keywords` or `labels` scores higher, wears the area's
+name as a badge, shows up under the **Areas of Interest** tab and in the
+digest, and the reviewer is told which area it touches and what you said to
+weigh there. `auto_review: true` additionally makes a match enough to earn the
+full review on its own — leave it off for broad areas. A plain string is still
+accepted and is prompt text only.
+
+`config/examples/projects/apache-spark.yaml` has a worked set (UDF
+transpilation, language-agnostic UDFs, AI functions, Connect parallel reads,
+decommissioning and more), each documented in place. After editing the areas,
+apply them to the PRs already in the database:
+
+```bash
+python manage.py relabel_prs --dry-run   # what would join or leave each area
+python manage.py relabel_prs
 ```
 
 ## 4b. Other forges (Forgejo, Gitea, GitLab)

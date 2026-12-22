@@ -1798,6 +1798,100 @@ class TestMultiQueueRouting:
 
 
 @pytest.mark.django_db
+class TestAreasOfInterestStoredByRouting:
+    """The areas a PR touches are written next to its queues, by the same routing."""
+
+    _SRC = {"name": "App source", "paths": ["src/"], "auto_review": True}
+
+    def _config(self, areas: list[Any]) -> ProjectConfig:
+        return ProjectConfig(owner="apache", repo="spark", review_areas_of_interest=areas)
+
+    def test_a_poll_stores_what_the_pr_touches(self, tmp_path: Path) -> None:
+        # _ContributorDetectionClient says every PR changes src/app.py.
+        client = _ContributorDetectionClient(tmp_path, [_pr_data(301, "alice")], ["alice"])
+        config = self._config(
+            [self._SRC, {"name": "Docs", "paths": ["docs/"]}, "a plain descriptor — no matchers"]
+        )
+        [pr] = poll_project(client, config, operator_username="holdenk")
+
+        fresh = PullRequest.objects.get(pk=pr.pk)  # proves the save wrote the field
+        assert fresh.areas_of_interest == [
+            {
+                "name": "App source",
+                "why": "changes src/app.py",
+                "files": ["src/app.py"],
+                "auto_review": True,
+            }
+        ]
+        # The match scored, too: the signal is in the persisted breakdown.
+        assert fresh.score_breakdown["area_of_interest"] == 25.0
+
+    def test_a_poll_with_no_areas_stores_none(self, tmp_path: Path) -> None:
+        client = _ContributorDetectionClient(tmp_path, [_pr_data(302, "alice")], ["alice"])
+        [pr] = poll_project(client, self._config([]), operator_username="holdenk")
+        fresh = PullRequest.objects.get(pk=pr.pk)
+        assert fresh.areas_of_interest == []
+        assert "area_of_interest" not in fresh.score_breakdown
+
+    def test_a_reroute_picks_up_an_edited_config(self) -> None:
+        from franktheunicorn.backends.poller import reroute_pull_request
+
+        pr = PullRequestFactory(
+            project=ProjectFactory(owner="apache", repo="spark"),
+            title="Lower str.strip in the transpiler",
+            body="A long enough description that no moderation flag fires on this change. "
+            "It lowers one more string method and adds the parity test for it.",
+            labels=["SQL"],
+            author_association="MEMBER",
+            changed_files=["python/pyspark/sql/transpile.py"],
+            queue="review",
+            queues=["review"],
+        )
+        config = self._config([{"name": "UDF transpilation", "keywords": ["transpil"]}])
+
+        assert reroute_pull_request(pr, "holdenk", config) is True
+        fresh = PullRequest.objects.get(pk=pr.pk)
+        assert [area["name"] for area in fresh.areas_of_interest] == ["UDF transpilation"]
+        assert fresh.areas_of_interest[0]["why"] == 'title mentions "transpil"'
+        # Same config again: nothing moved, nothing saved.
+        assert reroute_pull_request(fresh, "holdenk", config) is False
+
+    def test_a_reroute_clears_areas_the_config_dropped(self) -> None:
+        from franktheunicorn.backends.poller import reroute_pull_request
+
+        pr = PullRequestFactory(
+            project=ProjectFactory(owner="apache", repo="spark"),
+            title="Lower str.strip in the transpiler",
+            body="A long enough description that no moderation flag fires on this change. "
+            "It lowers one more string method and adds the parity test for it.",
+            labels=["SQL"],
+            author_association="MEMBER",
+            queue="review",
+            queues=["review"],
+            areas_of_interest=[{"name": "Gone", "why": "", "files": [], "auto_review": False}],
+        )
+        assert reroute_pull_request(pr, "holdenk", self._config([])) is True
+        assert PullRequest.objects.get(pk=pr.pk).areas_of_interest == []
+
+    def test_a_dry_reroute_reports_the_move_and_saves_nothing(self) -> None:
+        from franktheunicorn.backends.poller import reroute_pull_request
+
+        pr = PullRequestFactory(
+            project=ProjectFactory(owner="apache", repo="spark"),
+            title="Lower str.strip in the transpiler",
+            body="A long enough description that no moderation flag fires on this change. "
+            "It lowers one more string method and adds the parity test for it.",
+            labels=["SQL"],
+            author_association="MEMBER",
+            queue="review",
+            queues=["review"],
+        )
+        config = self._config([{"name": "UDF transpilation", "keywords": ["transpil"]}])
+        assert reroute_pull_request(pr, "holdenk", config, save=False) is True
+        assert PullRequest.objects.get(pk=pr.pk).areas_of_interest == []
+
+
+@pytest.mark.django_db
 def test_reap_closed_pull_requests_relists_and_closes() -> None:
     from franktheunicorn.backends.poller import reap_closed_pull_requests
     from franktheunicorn.config.models import ProjectConfig

@@ -6,6 +6,14 @@ likely mergeable or touching a ``review_areas_of_interest`` entry — plus the
 PRs ``interest_reason`` already cares about. The suggestion is kept either way:
 it is what the PR needs to land, and that is worth reading even when nothing
 else ran.
+
+Two readings of "touches an area" meet here and are kept apart. An area with
+matchers is matched from the row (``scoring/areas.py``), and where its entry
+sets ``auto_review`` that match is an ``interest_reason``: deterministic, free,
+and read live from the config. The triage's own ``touches_area_of_interest`` is
+the model's reading of the diff against every listed area — the only reading
+an area without matchers gets — and it says *which* areas, so the dashboard
+can name them.
 """
 
 from __future__ import annotations
@@ -13,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -46,8 +55,12 @@ Answer with one JSON object and nothing after it:
 {{"verdict": "likely-mergeable" | "needs-work" | "unclear",
   "summary": "<one or two sentences: why>",
   "suggestion": "<what it needs to land, addressed to the maintainer; empty if nothing>",
-  "touches_area_of_interest": <true if it touches any listed area of interest>}}
+  "touches_area_of_interest": <true if it touches any listed area of interest>,
+  "areas_of_interest": [<the leading label of each listed area it touches; [] if none>]}}
 """
+
+#: Area names kept from one triage answer. A PR touching more is a refactor.
+_MAX_TRIAGE_AREAS = 5
 
 
 @dataclass
@@ -57,6 +70,9 @@ class Triage:
     suggestion: str = ""
     touches_area: bool = False
     source: str = ""
+    #: Which listed areas the model said it touches. Empty when it named none,
+    #: or named none that the project lists.
+    areas: tuple[str, ...] = ()
 
     @property
     def wants_full_review(self) -> bool:
@@ -65,6 +81,7 @@ class Triage:
 
 def interest_reason(pr: PullRequest, pc: ProjectConfig, operator_username: str) -> str:
     """Why *pr* gets a full review regardless of triage, or "" if it doesn't."""
+    from franktheunicorn.scoring.areas import describe_matches, earning_review, match_pr_areas
     from franktheunicorn.scoring.signals import path_matches
     from franktheunicorn.worker.runner import _should_auto_review
 
@@ -78,6 +95,12 @@ def interest_reason(pr: PullRequest, pc: ProjectConfig, operator_username: str) 
         return f"{pr.author} is a contributor you follow"
     if any(path_matches(f, wp) for f in pr.changed_files or [] for wp in pc.watched_paths):
         return "it touches watched_paths"
+    # An area of interest that sets auto_review is the operator saying "these I
+    # want looked at" as plainly as a watched path does, and costs as little to
+    # test. One that does not is left to the triage, which is shown every area.
+    areas = earning_review(match_pr_areas(pr, pc))
+    if areas:
+        return f"it touches your area of interest: {describe_matches(areas)}"
     if pr.merge_intent:
         return "it is already approved"
     if pr.merge_readiness_verdict:
@@ -105,6 +128,7 @@ def current_triage(pr: PullRequest) -> Triage | None:
         suggestion=str(detail.get("suggestion", "")),
         touches_area=bool(detail.get("touches_area")),
         source=str(detail.get("source", "")),
+        areas=tuple(str(name) for name in detail.get("areas") or []),
     )
 
 
@@ -120,7 +144,7 @@ def build_prompt(pr: PullRequest, pc: ProjectConfig, diff: str, max_diff_chars: 
     )
     if len(diff) > max_diff_chars:
         diff = diff[:max_diff_chars] + f"\n[... diff truncated at {max_diff_chars} chars]"
-    areas = "\n".join(f"- {a}" for a in pc.review_areas_of_interest) or "(none listed)"
+    areas = "\n".join(f"- {a}" for a in pc.area_descriptors()) or "(none listed)"
     facts = [
         f"Project: {pc.owner}/{pc.repo}",
         f"Target branch: {pr.base_branch or 'unknown'}",
@@ -146,7 +170,31 @@ def build_prompt(pr: PullRequest, pc: ProjectConfig, diff: str, max_diff_chars: 
     )
 
 
-def parse_triage(raw: str) -> Triage | None:
+def _named_areas(raw: object, known_areas: Sequence[str]) -> tuple[str, ...]:
+    """The project's areas the model named, in the project's spelling and order.
+
+    The model is asked for each area's leading label and answers with roughly
+    that: a different case, a trailing period, the whole descriptor. An answer
+    counts for the longest listed name it starts with (so "Spark Connect
+    parallel reads" is that area, not also "Spark Connect"), and anything else
+    is dropped — what reaches the dashboard is the config's text, never the
+    model's.
+    """
+    if not isinstance(raw, list) or not known_areas:
+        return ()
+    longest_first = sorted((name for name in known_areas if name), key=len, reverse=True)
+    named: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        said = item.strip().lower()
+        hit = next((name for name in longest_first if said.startswith(name.lower())), None)
+        if hit is not None:
+            named.add(hit)
+    return tuple(name for name in known_areas if name in named)[:_MAX_TRIAGE_AREAS]
+
+
+def parse_triage(raw: str, known_areas: Sequence[str] = ()) -> Triage | None:
     from franktheunicorn.review.backends.base import json_object_candidates
 
     for candidate in json_object_candidates(raw or ""):
@@ -159,11 +207,14 @@ def parse_triage(raw: str) -> Triage | None:
         verdict = str(data.get("verdict", "")).strip().lower()
         if verdict not in _VERDICTS:
             continue
+        touches_area = data.get("touches_area_of_interest") is True
         return Triage(
             verdict=verdict,
             summary=str(data.get("summary") or "")[:1000],
             suggestion=str(data.get("suggestion") or "")[:2000],
-            touches_area=data.get("touches_area_of_interest") is True,
+            touches_area=touches_area,
+            # Names without the flag are not an answer: the flag is the gate.
+            areas=_named_areas(data.get("areas_of_interest"), known_areas) if touches_area else (),
         )
     return None
 
@@ -195,6 +246,7 @@ def run_triage(
     from franktheunicorn.review.backends.base import BaseLLMBackend
 
     prompt = build_prompt(pr, pc, diff, operator_config.mergeability_triage.max_diff_chars)
+    known_areas = [area.name for area in pc.review_areas_of_interest]
     for cfg in triage_backend_configs(operator_config):
         label = f"{cfg.provider}/{cfg.reviewer or cfg.model or 'default'}"
         try:
@@ -211,7 +263,7 @@ def run_triage(
         except Exception:
             logger.debug("Mergeability triage via %s failed", label, exc_info=True)
             continue
-        triage = parse_triage(raw)
+        triage = parse_triage(raw, known_areas)
         if triage is not None:
             triage.source = label
             return triage
@@ -238,6 +290,7 @@ def record_triage(pr: PullRequest, triage: Triage) -> None:
         "summary": triage.summary,
         "suggestion": triage.suggestion,
         "touches_area": triage.touches_area,
+        "areas": list(triage.areas),
         "source": triage.source,
         "state": _state(pr),
     }

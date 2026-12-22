@@ -207,3 +207,78 @@ class TestRelabelPrs:
         project = _spark(default_branch="master")
         _backport(project, 13, "master")
         assert "apache/spark: 1 open PR(s), 1 move" in _run("--project", "Apache/Spark")
+
+
+@pytest.mark.django_db
+class TestRelabelAreasOfInterest:
+    """An edit to ``review_areas_of_interest`` reaches every open row at once."""
+
+    _AREAS = ProjectConfig(
+        owner="apache",
+        repo="spark",
+        review_areas_of_interest=[
+            {"name": "UDF transpilation", "paths": ["*[Tt]ranspil*"], "keywords": ["transpil"]},
+            {"name": "Kubernetes", "paths": ["resource-managers/kubernetes/"]},
+        ],
+    )
+
+    def _pr(self, project: Project, number: int, files: list[str], **kw: Any) -> PullRequest:
+        return PullRequestFactory(
+            project=project,
+            number=number,
+            title=f"[SPARK-{number}] A change",
+            body="",
+            labels=["SQL"],
+            author_association="MEMBER",
+            base_branch="master",
+            changed_files=files,
+            queue="review",
+            queues=["review"],
+            **kw,
+        )
+
+    def test_reports_and_stores_the_areas_a_pr_joined(
+        self, client: _Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{_CMD}.load_project_configs", lambda _dir: [self._AREAS])
+        project = _spark(default_branch="master")
+        hit = self._pr(project, 1, ["python/pyspark/sql/transpile.py"])
+        miss = self._pr(project, 2, ["docs/index.md"])
+
+        out = _run()
+
+        assert "joined area: UDF transpilation (1): #1" in out
+        hit.refresh_from_db()
+        miss.refresh_from_db()
+        assert [area["name"] for area in hit.areas_of_interest] == ["UDF transpilation"]
+        assert miss.areas_of_interest == []
+        # The queues did not move; only the area did.
+        assert hit.queues == ["review"]
+        assert "joined review" not in out
+
+    def test_reports_the_areas_a_pr_left(
+        self, client: _Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{_CMD}.load_project_configs", lambda _dir: [self._AREAS])
+        project = _spark(default_branch="master")
+        stale = [{"name": "Shuffle", "why": "changes x", "files": ["x"], "auto_review": False}]
+        pr = self._pr(project, 3, ["docs/index.md"], areas_of_interest=stale)
+
+        out = _run()
+
+        assert "left area: Shuffle (1): #3" in out
+        pr.refresh_from_db()
+        assert pr.areas_of_interest == []
+
+    def test_dry_run_reports_without_storing(
+        self, client: _Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{_CMD}.load_project_configs", lambda _dir: [self._AREAS])
+        project = _spark(default_branch="master")
+        pr = self._pr(project, 4, ["resource-managers/kubernetes/core/pom.xml"])
+
+        out = _run("--dry-run")
+
+        assert "area: Kubernetes (1): #4" in out
+        pr.refresh_from_db()
+        assert pr.areas_of_interest == []

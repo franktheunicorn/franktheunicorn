@@ -178,6 +178,9 @@ header nav { flex-basis: 100%; margin-top: 0; }
 .security-badge { display: inline-block; background: var(--red-bg); color: var(--red); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
 .badge-conflict { display: inline-block; background: var(--red-bg); color: var(--red); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
 .badge-mentioned { display: inline-block; background: var(--blue-bg); color: var(--blue); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
+/* An area of interest the PR matched (review_areas_of_interest). Purple: none
+   of the state badges use it, and an area is a subject, not a state. */
+.badge-area { display: inline-block; background: var(--purple-bg); color: var(--purple); padding: 0.05rem 0.35rem; border-radius: 3px; font-weight: 600; font-size: 0.75rem; }
 
 .draft-list { margin-top: 1rem; }
 .draft-item { overflow-wrap: anywhere; background: var(--yellow-bg); border-left: 3px solid var(--yellow); padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; font-size: 0.9rem; }
@@ -321,6 +324,10 @@ thead th { border-bottom: 2px solid var(--border); }
    on all of them; the accent is reused for the left rule. */
 .context-panel.is-jira { background: var(--blue-bg); border-color: var(--blue); border-left-width: 3px; }
 .context-panel.is-session { background: var(--blue-bg); border-color: var(--blue); border-left-width: 3px; margin-top: 0.75rem; padding: 0.5rem 0.75rem; }
+/* The areas of interest a PR matched, with what matched. Paths can be long. */
+.context-panel.is-areas { background: var(--purple-bg); border-color: var(--purple); border-left-width: 3px; margin-top: 0.75rem; padding: 0.5rem 0.75rem; }
+.area-list { list-style: none; margin: 0.3rem 0 0; padding: 0; font-size: 0.85rem; }
+.area-list li { margin: 0.15rem 0; overflow-wrap: anywhere; }
 /* Zombie Queue: closed-but-unmerged PRs whose JIRA is still open. Green,
    because zombies. Every colour is a theme token so dark mode follows. */
 .context-panel.is-zombie { background: var(--green-bg); border-color: var(--green); border-left-width: 3px; }

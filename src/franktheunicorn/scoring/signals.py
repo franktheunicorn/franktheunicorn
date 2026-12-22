@@ -7,8 +7,13 @@ Each function returns int | None (points if signal fires, None to skip).
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from fnmatch import fnmatch
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from franktheunicorn.scoring.areas import AreaMatch
 
 WEIGHTS: dict[str, int] = {
     "path_overlap": 30,
@@ -21,6 +26,7 @@ WEIGHTS: dict[str, int] = {
     "merge_conflict": -15,
     "new_human_contributor": 10,
     "keyword_match": 10,
+    "area_of_interest": 25,
     "ai_generated": 10,
     "llm_interest": 20,
     "committer_is_on_it": -25,
@@ -243,6 +249,24 @@ def score_keyword_match(title: str, body: str, keywords: list[str]) -> int | Non
     if any(kw.lower() in text for kw in keywords):
         return WEIGHTS["keyword_match"]
     return None
+
+
+def score_area_of_interest(matches: Sequence[AreaMatch]) -> int | None:
+    """Boost when the PR touches an area of interest the operator declared.
+
+    *matches* is ``scoring.areas.match_areas``'s answer: the areas with
+    ``paths`` / ``keywords`` / ``labels`` that this PR's files, title,
+    description or labels hit. Not scaled by how much of the PR is in the area
+    the way ``path_overlap`` is — one file in the transpiler is a transpiler
+    change, whatever else rode along. An area's own ``weight`` replaces the
+    default; several matching areas score as the largest, not the sum, so
+    listing overlapping areas does not stack.
+    """
+    if not matches:
+        return None
+    default = WEIGHTS["area_of_interest"]
+    points = max(default if m.weight is None else m.weight for m in matches)
+    return points or None
 
 
 def score_ai_generated(author: str, ai_agents: list[str] | None = None) -> int | None:
