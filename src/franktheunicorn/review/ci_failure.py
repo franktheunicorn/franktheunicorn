@@ -2285,7 +2285,9 @@ def _base_breakages(
     """``failed job name -> branch-CI incident`` on *pr*'s base branch that explains it.
 
     Open incidents, plus the *cited* ones whatever their status: incidents
-    this row's findings already named for this same head. Such a run failed
+    this row's findings already named for this same head, still on the PR's
+    base branch (a PR retargeted without a push keeps its head, and the old
+    base's breakage says nothing about the new one). Such a run failed
     while the base branch was red, and the base passing since does not change
     why — it changes what to do (rebase now), which
     :func:`branch_breakage_finding` says. Without them a re-classification
@@ -2299,9 +2301,9 @@ def _base_breakages(
             known = {i.pk for i in incidents}
             incidents += [
                 i
-                for i in BranchCIIncident.objects.filter(
-                    pk__in=cited, project=pr.project, status="resolved"
-                ).select_related("series")
+                for i in branch_ci.breakages_on(pr.project, pr.base_branch)
+                .filter(pk__in=cited, status="resolved")
+                .order_by("-created_at")
                 if i.pk not in known
             ]
     except Exception:

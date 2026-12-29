@@ -1797,6 +1797,24 @@ class TestBranchCIBreakage:
         row.refresh_from_db()
         assert all(f.branch_incident_id is None for f in ci_failure.findings_from(row.failures))
 
+    def test_a_resolved_incident_on_the_old_base_explains_nothing_after_a_retarget(
+        self, spark: Project
+    ) -> None:
+        """Same head, different base: the old base's breakage is not the new one's."""
+        incident = self._incident(spark)
+        pr = _red_pr(spark, base_branch="branch-3.5")
+        row = CIFailureAssessmentFactory(pull_request=pr)
+        client = _FakeClient(failures=[_job(SQL_JOB, "Run tests", "[info] - x *** FAILED ***")])
+        classify(row, SPARK, client, None)
+        assert ci_failure.findings_from(row.failures)[0].branch_incident_id == incident.pk
+        incident.status = "resolved"
+        incident.save()
+        pr.base_branch = "master"
+        pr.save()
+        classify(row, SPARK, client, None)
+        row.refresh_from_db()
+        assert all(f.branch_incident_id is None for f in ci_failure.findings_from(row.failures))
+
     def test_base_state_reads_the_incident_live(self, spark: Project) -> None:
         incident = self._incident(spark)
         cited = _finding("a", cause="pre-existing", rule=f"branch-ci:{incident.pk}")
