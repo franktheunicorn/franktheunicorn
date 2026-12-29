@@ -522,6 +522,26 @@ src/franktheunicorn/
     discord/         #   Discord search (API-only, v1.5)
     perplexity/      #   Web search via Perplexity (v1.5)
     sentry/          #   Production-error context (v1.5)
+    develocity/      #   Test history off a Develocity server
+                     #   (develocity.apache.org) as flake evidence: which
+                     #   test classes failed in a branch's own CI builds, in
+                     #   how many of the builds that ran them. API
+                     #   (/api/tests/containers, needs an access key) or the
+                     #   public Tests dashboard's JSON (/tests-data/top,
+                     #   undocumented: an answer that does not parse is an
+                     #   error, never an empty report). history.branch_history
+                     #   is the one door: gated on the project's
+                     #   `develocity.enabled` (off by default, on in the Spark
+                     #   sample), one read per project+branch per
+                     #   cache_minutes, None on any failure. Read by
+                     #   ci_failure's test layer (a failed suite the PR did
+                     #   not touch that also failed on the base branch:
+                     #   rule develocity-flaky, or develocity-broken when it
+                     #   never passed in >= 3 builds) and shown as a count
+                     #   line in the ci_failure and branch_ci model prompts.
+                     #   Incomplete by nature (sbt scans only, recent builds
+                     #   only): absence is never "stable", and nothing reads
+                     #   it that way.
     dependencies/    #   PR dependency-change detection
     package_registry/ #  Changelog/release-notes lookup for deps
     email_inbox/     #   Security report ingestion via IMAP

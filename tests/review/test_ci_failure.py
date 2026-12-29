@@ -26,6 +26,7 @@ from franktheunicorn.core.models import (
     PullRequest,
     WorkerCommand,
 )
+from franktheunicorn.data_access.develocity import TestOutcomeReport, TestOutcomes
 from franktheunicorn.review import ci_failure
 from franktheunicorn.review.ci_failure import (
     CIFailure,
@@ -36,6 +37,7 @@ from franktheunicorn.review.ci_failure import (
     classify_by_rules,
     classify_pr,
     compose_comment,
+    develocity_evidence,
     evidence_lines,
     failed_tests,
     fallback_finding,
@@ -738,6 +740,27 @@ class TestBuildPrompt:
         assert "flaked 2x, judged real 1x" in user
         assert "Failed step: Run tests" in user
 
+    def test_develocity_counts_are_shown_for_the_suites_it_names_and_only_those(
+        self, spark: Project
+    ) -> None:
+        pr = _red_pr(spark)
+        log = "[error] Failed tests:\n[error] \to.a.s.JoinSuite\n[error] \to.a.s.StateStoreCoordinatorSuite"
+        failures = [
+            CIFailure(check="Build", job=SQL_JOB, step="Run tests", log=log),
+            CIFailure(check="Build", job=LINT_JOB, step="Scala linter", log="[error] boom"),
+        ]
+        kwargs: dict[str, Any] = {"diff": "", "base_failing": set(), "history": {}, "spark": True}
+        system, user = build_prompt(pr, failures, develocity=_develocity(2, 38), **kwargs)
+        line = (
+            "Develocity, master CI builds without this change, last 14 days: "
+            "StateStoreCoordinatorSuite failed in 2 of 40 builds"
+        )
+        assert user.count(line) == 1
+        assert "JoinSuite failed in" not in user
+        assert 'A "Develocity" line' in system
+        _system, without = build_prompt(pr, failures, **kwargs)
+        assert "Develocity" not in without
+
     def test_no_spark_notes_elsewhere_and_overflow_jobs_are_only_named(
         self, spark: Project
     ) -> None:
@@ -949,6 +972,28 @@ class TestClassify:
         assert "Foo.scala:9" in row.comment_body
         assert "rule 1" in outcome
         assert row.classified_at is not None
+
+    def test_a_suite_develocity_has_seen_fail_on_the_base_branch_costs_no_model_call(
+        self, spark: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[tuple[str, str]] = []
+
+        def history(pc: ProjectConfig, branch: str) -> TestOutcomeReport:
+            asked.append((pc.full_name, branch))
+            return _develocity(failed=3, passed=37)
+
+        monkeypatch.setattr(ci_failure, "branch_history", history)
+        row = self._row(spark)
+        log = "[error] Failed tests:\n[error] \torg.apache.spark.sql.StateStoreCoordinatorSuite"
+        client = _FakeClient(failures=[_job(SQL_JOB, "Run tests", log)])
+        backend = CannedLLMBackend("should never be asked")
+        classify(row, SPARK, client, backend)
+        row.refresh_from_db()
+        assert asked == [("apache/spark", "master")]
+        assert backend.calls == []
+        assert (row.status, row.cause) == ("classified", "flake")
+        assert row.failures[0]["rule"] == "develocity-flaky"
+        assert "failed in 3 of the 40 builds that ran it ([Develocity](" in row.comment_body
 
     def test_the_model_is_asked_only_about_what_no_rule_explains(self, spark: Project) -> None:
         row = self._row(spark)
@@ -1521,6 +1566,20 @@ class TestSurveyRules:
 _STATE_SUITE = "StateStoreCoordinatorSuite"
 
 
+def _develocity(
+    failed: int = 1,
+    passed: int = 9,
+    name: str = "org.apache.spark.sql.StateStoreCoordinatorSuite",
+) -> TestOutcomeReport:
+    return TestOutcomeReport(
+        server="https://develocity.apache.org",
+        project="spark",
+        tags=("master", "CI"),
+        window_days=14,
+        tests=(TestOutcomes(name=name, failed=failed, passed=passed),),
+    )
+
+
 class TestTestLayer:
     def test_a_failing_test_this_pr_changes_is_the_authors(self) -> None:
         failure = _report(_STATE_SUITE)
@@ -1563,6 +1622,77 @@ class TestTestLayer:
         log = "[error] Failed tests:\n[error] \tJoinSuite\n[error] \tDataFrameSuite"
         finding = _rules(_spark_job(log=log), failing_elsewhere={"JoinSuite": [1]})
         assert finding is None
+
+    def test_failing_on_the_base_branchs_own_builds_is_a_flake(self) -> None:
+        finding = _rules(_report(_STATE_SUITE), develocity=_develocity(failed=2, passed=38))
+        assert finding is not None
+        assert (finding.rule, finding.cause, finding.category) == (
+            "develocity-flaky",
+            "flake",
+            "test",
+        )
+        assert "On `master`'s own CI builds over the last 14 days" in finding.summary
+        assert "`StateStoreCoordinatorSuite` failed in 2 of the 40 builds" in finding.summary
+        assert "https://develocity.apache.org/scans/tests?" in finding.summary
+        assert "tests.container=org.apache.spark.sql.StateStoreCoordinatorSuite" in finding.summary
+        assert "other recent PRs" not in finding.summary
+        assert "newbie/spark/actions/runs/4242" in finding.remediation
+
+    def test_never_passing_on_the_base_branch_is_broken_there_not_a_rerun(self) -> None:
+        finding = _rules(_report(_STATE_SUITE), develocity=_develocity(failed=5, passed=0))
+        assert finding is not None
+        assert (finding.rule, finding.cause, finding.category) == (
+            "develocity-broken",
+            "pre-existing",
+            "base-broken",
+        )
+        assert "Nothing to change in the PR" in finding.remediation
+        assert "Re-run" not in finding.remediation
+
+    def test_two_failures_out_of_two_are_too_few_to_call_the_branch_broken(self) -> None:
+        finding = _rules(_report(_STATE_SUITE), develocity=_develocity(failed=2, passed=0))
+        assert finding is not None
+        assert finding.rule == "develocity-flaky"
+
+    def test_in_the_diff_outranks_develocity(self) -> None:
+        finding = _rules(
+            _report(_STATE_SUITE),
+            changed_files=["a/StateStoreCoordinatorSuite.scala"],
+            develocity=_develocity(failed=9, passed=1),
+        )
+        assert finding is not None
+        assert finding.rule == "test-in-diff"
+
+    def test_develocity_and_other_prs_together_explain_every_test(self) -> None:
+        log = "[error] Failed tests:\n[error] \tJoinSuite\n[error] \tStateStoreCoordinatorSuite"
+        report = _develocity(failed=1, passed=9)
+        # Half an explanation is none: JoinSuite is in neither.
+        assert _rules(_spark_job(log=log), develocity=report) is None
+        finding = _rules(
+            _spark_job(log=log), develocity=report, failing_elsewhere={"JoinSuite": [7, 3]}
+        )
+        assert finding is not None
+        assert finding.rule == "develocity-flaky"
+        assert "`JoinSuite`, `StateStoreCoordinatorSuite` failed here" in finding.summary
+        assert "also failing on other recent PRs" in finding.summary
+        assert "#3, #7" in finding.summary
+
+    def test_fewer_failures_than_min_failures_is_no_evidence(self) -> None:
+        report = _develocity(failed=1, passed=30)
+        assert _rules(_report(_STATE_SUITE), develocity=report, develocity_min_failures=2) is None
+        assert develocity_evidence([_STATE_SUITE, "JoinSuite"], report) == {
+            _STATE_SUITE: report.tests[0]
+        }
+        assert develocity_evidence([_STATE_SUITE], None) == {}
+
+    def test_other_prs_alone_still_read_as_before(self) -> None:
+        finding = _rules(
+            _report(_STATE_SUITE),
+            failing_elsewhere={_STATE_SUITE: [5]},
+            develocity=_develocity(name="org.apache.spark.sql.OtherSuite"),
+        )
+        assert finding is not None
+        assert finding.rule == "failing-elsewhere"
 
     def test_in_the_diff_outranks_an_aborted_suite(self) -> None:
         log = (
