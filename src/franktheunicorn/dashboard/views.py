@@ -12,13 +12,14 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import urlencode
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from franktheunicorn.config.models import OperatorConfig, ProjectConfig
+    from franktheunicorn.core.models import BranchCIIncident
     from franktheunicorn.security.sheet_sync import SheetImportResult
     from franktheunicorn.security.zip_import import ZipImportResult
 
@@ -97,48 +98,120 @@ SECURITY_FINDINGS_QUEUE = "security-findings"
 #: critical-severity draft. Rare by design; every row deserves a look today.
 APPROVED_CRITICAL_QUEUE = "approved-critical"
 
+#: The "Areas of Interest" tab key. Not a ``PullRequest.queue`` value: it
+#: filters open PRs on ``PullRequest.areas_of_interest``, the project's
+#: ``review_areas_of_interest`` entries the PR's files, title, description or
+#: labels matched (scoring/areas.py). A PR stays in whatever queue it was
+#: routed to as well — touching the transpiler does not stop a PR being from a
+#: new contributor.
+AREAS_OF_INTEREST_QUEUE = "areas-of-interest"
+
 #: The "My Team" tab key. Not a ``PullRequest.queue`` value either: it filters
 #: open PRs on their author, against ``team.members`` in operator.yaml, so a
 #: teammate's PR shows here as well as wherever it was routed.
 MY_TEAM_QUEUE = "my-team"
 
-# Queue definitions for the tab bar. "almost-ready" is not a PullRequest.queue
-# value: it cuts across the moderation queues (a new contributor's PR can be
-# almost ready) and is filtered on merge_readiness_verdict instead.
+#: The tab bar's groups, in display order. Seventeen flat tabs wrapped to three
+#: rows on a laptop and five on a phone, with nothing to say which belonged
+#: together; each QUEUE_TABS entry names its group, and group_queue_tabs() lays
+#: them out. The labels are short on purpose: they share a line with the tabs.
+QUEUE_TAB_GROUPS: list[tuple[str, str]] = [
+    ("review", "To review"),
+    ("merge", "Merge"),
+    ("ci", "CI"),
+    ("mine", "Mine"),
+    ("triage", "Triage"),
+]
+
+# Queue definitions for the tab bar, listed group by group in display order.
+# "almost-ready" is not a PullRequest.queue value: it cuts across the
+# moderation queues (a new contributor's PR can be almost ready) and is
+# filtered on merge_readiness_verdict instead.
 QUEUE_TABS: list[dict[str, str]] = [
-    {"key": "review", "label": "Review"},
-    {"key": ALMOST_READY_QUEUE, "label": "Almost Ready to Merge"},
-    {"key": "intending-to-merge", "label": "Intending to Merge"},
-    {"key": "backport", "label": "Backports"},
-    # Open PRs whose CI is red on their current head, each with a drafted
-    # comment for the author (review/ci_failure.py). Cuts across the routing
-    # queues like almost-ready does; index() attaches the per-PR panel.
-    {"key": CI_FAILURES_QUEUE, "label": "CI Failures"},
-    # Open PRs whose CI never ran: the author's fork needs a setting changed
-    # (Actions off, a PR from fork master, a branch too old for the build
-    # workflow), or upstream runs wait for a maintainer (review/fork_setup.py).
-    {"key": FORK_SETUP_QUEUE, "label": "Fork Setup"},
+    {"key": "review", "label": "Review", "group": "review"},
+    # Open PRs touching one of the project's areas of interest, wherever they
+    # were routed. Next to Review: it is the other answer to "what should I
+    # look at", by subject rather than by score.
+    {"key": AREAS_OF_INTEREST_QUEUE, "label": "Areas of Interest", "group": "review"},
+    {"key": APPROVED_CRITICAL_QUEUE, "label": "Approved w/ Critical", "group": "review"},
     {
         "key": SECURITY_FINDINGS_QUEUE,
         "label": "Security Findings",
         "icon": "dashboard/img/shield.svg",
+        "group": "review",
     },
-    {
-        "key": APPROVED_CRITICAL_QUEUE,
-        "label": "Approved w/ Critical",
-    },
-    {"key": "your-prs", "label": "Your PRs"},
-    {"key": MY_TEAM_QUEUE, "label": "My Team"},
-    {"key": "mentioned", "label": "Mentioned"},
-    {"key": "ai-generated", "label": "AI-Generated"},
-    {"key": "new-contributor", "label": "New Contributors"},
-    {"key": "consider-closing", "label": "Consider Closing"},
-    {"key": "needs-triage", "label": "Needs Triage"},
-    {"key": "wip", "label": "WIP"},
+    {"key": "new-contributor", "label": "New Contributors", "group": "review"},
+    {"key": "ai-generated", "label": "AI-Generated", "group": "review"},
+    {"key": ALMOST_READY_QUEUE, "label": "Almost Ready to Merge", "group": "merge"},
+    {"key": "intending-to-merge", "label": "Intending to Merge", "group": "merge"},
+    {"key": "backport", "label": "Backports", "group": "merge"},
+    # Open PRs whose CI is red on their current head, each with a drafted
+    # comment for the author (review/ci_failure.py). Cuts across the routing
+    # queues like almost-ready does; index() attaches the per-PR panel.
+    {"key": CI_FAILURES_QUEUE, "label": "CI Failures", "group": "ci"},
+    # Open PRs whose CI never ran: the author's fork needs a setting changed
+    # (Actions off, a PR from fork master, a branch too old for the build
+    # workflow), or upstream runs wait for a maintainer (review/fork_setup.py).
+    {"key": FORK_SETUP_QUEUE, "label": "Fork Setup", "group": "ci"},
+    {"key": "your-prs", "label": "Your PRs", "group": "mine"},
+    {"key": MY_TEAM_QUEUE, "label": "My Team", "group": "mine"},
+    {"key": "mentioned", "label": "Mentioned", "group": "mine"},
+    {"key": "needs-triage", "label": "Needs Triage", "group": "triage"},
+    {"key": "consider-closing", "label": "Consider Closing", "group": "triage"},
+    {"key": "wip", "label": "WIP", "group": "triage"},
     # Closed-but-unmerged PRs whose JIRA is still open (review/zombie.py). The
     # one tab whose rows are not open PRs; index() knows.
-    {"key": ZOMBIE_QUEUE, "label": "Zombie Queue", "icon": "dashboard/img/zombie-duck.svg"},
+    {
+        "key": ZOMBIE_QUEUE,
+        "label": "Zombie Queue",
+        "icon": "dashboard/img/zombie-duck.svg",
+        "group": "triage",
+    },
 ]
+
+
+class QueueTabGroup(TypedDict):
+    """One labelled run of tabs in the inbox's tab bar (or optgroup in its picker)."""
+
+    key: str
+    label: str
+    tabs: list[dict[str, object]]
+
+
+def group_queue_tabs(
+    tabs: Sequence[dict[str, object]], active: str, *, fold_empty: bool = True
+) -> tuple[list[QueueTabGroup], list[dict[str, object]]]:
+    """Lay the tab bar out: ``(groups, empty)``.
+
+    ``groups`` is QUEUE_TAB_GROUPS order, each ``{"key", "label", "tabs"}``
+    holding the tabs with something in them (the tabs' own order kept); a
+    group left with none is dropped. ``empty`` is every tab with a zero count,
+    which the bar folds behind one "N empty" disclosure rather than hiding:
+    the Zombie, CI Failures and Fork Setup tabs are where the buttons that
+    fill them live, so an empty tab must stay one click away. The active tab
+    is never folded, whatever its count — the bar has to show where you are.
+    With ``fold_empty=False`` every tab stays in its group and ``empty`` is
+    ``[]`` — the phone's queue picker, where an empty option costs no space
+    and is easier to find under its own group. A tab naming no known group
+    goes last, in a group of its own, so a new tab without one is visible
+    rather than lost.
+    """
+    labels = dict(QUEUE_TAB_GROUPS)
+    by_group: dict[str, list[dict[str, object]]] = {key: [] for key, _ in QUEUE_TAB_GROUPS}
+    empty: list[dict[str, object]] = []
+    for tab in tabs:
+        if fold_empty and not tab.get("count") and tab.get("key") != active:
+            empty.append(tab)
+            continue
+        group = str(tab.get("group", ""))
+        by_group.setdefault(group if group in labels else "", []).append(tab)
+    groups = [
+        QueueTabGroup(key=key, label=labels.get(key, "Other"), tabs=members)
+        for key, members in by_group.items()
+        if members
+    ]
+    return groups, empty
+
 
 # Valid project type values and their human-readable labels.
 VALID_PROJECT_TYPES: frozenset[str] = frozenset({"asf", "personal", "org"})
@@ -228,6 +301,10 @@ def _queue_members_q(queue: str, readiness_off: Q | None = None, team: Sequence[
         # A committer approved it and a reviewer left a critical-severity
         # draft — recomputed on every agent run (review/approved_critical.py).
         return Q(state="open", approved_critical=True)
+    if queue == AREAS_OF_INTEREST_QUEUE:
+        # Open PRs whose stored match list is not empty — written with the
+        # routing on every refresh, and by relabel_prs after a config edit.
+        return Q(state="open") & PullRequest.areas_of_interest_q()
     if queue == MY_TEAM_QUEUE:
         # Open PRs a teammate authored. Case-insensitive per login: the config
         # and the forge need not agree on casing. No team, no rows.
@@ -471,9 +548,11 @@ def index(request: HttpRequest) -> HttpResponse:
         tab["key"]: base_qs.filter(_queue_members_q(tab["key"], readiness_off, team)).count()
         for tab in QUEUE_TABS
     }
-    queue_tabs_with_counts = [
+    queue_tabs_with_counts: list[dict[str, object]] = [
         {**tab, "count": queue_counts.get(tab["key"], 0)} for tab in QUEUE_TABS
     ]
+    queue_tab_groups, empty_queue_tabs = group_queue_tabs(queue_tabs_with_counts, queue)
+    queue_picker_groups, _ = group_queue_tabs(queue_tabs_with_counts, queue, fold_empty=False)
 
     enabled_projects_qs = Project.objects.filter(enabled=True).filter(Project.configured_q())
     available_type_keys = list(
@@ -501,6 +580,10 @@ def index(request: HttpRequest) -> HttpResponse:
             **zombie_context,
             "pull_requests": pr_list,
             "queue_tabs": queue_tabs_with_counts,
+            "queue_tab_groups": queue_tab_groups,
+            "empty_queue_tabs": empty_queue_tabs,
+            "queue_picker_groups": queue_picker_groups,
+            "active_queue_is_tab": any(tab["key"] == queue for tab in QUEUE_TABS),
             "active_queue": queue,
             "queue_counts": queue_counts,
             "active_project_type": active_project_type,
@@ -510,6 +593,7 @@ def index(request: HttpRequest) -> HttpResponse:
             "learned_rules": learned_rules,
             "almost_ready_queue": ALMOST_READY_QUEUE,
             "security_findings_queue": SECURITY_FINDINGS_QUEUE,
+            "areas_of_interest_queue": AREAS_OF_INTEREST_QUEUE,
             "ci_failures_queue": CI_FAILURES_QUEUE,
             "ci_failure_tab": ci_failure_tab,
             "fork_setup_queue": FORK_SETUP_QUEUE,
@@ -848,13 +932,31 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
     )
     if pr.state == "open":
         _refresh_closed_state(pr)
+    # Before the queries below: a draft filed by a path that never went through
+    # a review run (or one from before rounds existed) gets its ref here.
+    project_config_for_rounds = None
+    try:
+        from franktheunicorn.config.loader import get_project_config as _get_pc
+        from franktheunicorn.review.rounds import apply_round_policy
+
+        project_config_for_rounds = _get_pc(pr.project.full_name)
+        apply_round_policy(pr, project_config_for_rounds)
+    except Exception:
+        logger.debug("Could not number findings for PR #%d", pr.number, exc_info=True)
     drafts = (
         ReviewDraft.objects.filter(
             pull_request=pr,
             is_auto_suppressed=False,
         )
+        .exclude(resolution="fixed")
         .select_related("pull_request")
         .order_by("file_path", "line_number")
+    )
+    # Fixed since: what a later round's follow-up found the author addressed.
+    fixed_drafts = (
+        ReviewDraft.objects.filter(pull_request=pr, is_auto_suppressed=False, resolution="fixed")
+        .select_related("pull_request")
+        .order_by("finding_seq")
     )
     suppressed_drafts = (
         ReviewDraft.objects.filter(
@@ -907,8 +1009,15 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
 
     # Merge readiness: the verdict and, when it is "not ready", exactly why —
     # the detail page is where "why isn't this in the almost-ready tab" gets
-    # answered.
-    candidate = _merge_candidate_context(pr, project_config, operator_config.github_username)
+    # answered. Only for an open PR of a project that has the feature on: on a
+    # closed or merged PR, or with merge_readiness.enabled: false (whose
+    # verdicts the poll clears), the panel was a "Not ready" with an LGTM, a
+    # Merge and a "Not ready..." button that none of them could act on.
+    candidate = (
+        _merge_candidate_context(pr, project_config, operator_config.github_username)
+        if pr.state == "open" and _merge_readiness_enabled(project_config)
+        else None
+    )
     # The zombie panel: present for any PR the scan put in the queue (or that
     # the operator asked to assess), whatever tab the PR is on now.
     zombie = ZombieAssessment.objects.filter(pull_request=pr).first()
@@ -941,6 +1050,8 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
             "candidate": candidate,
             "merge_intent_reviewer": _merge_intent_reviewer(pr, project_config),
             "drafts": drafts,
+            "fixed_drafts": fixed_drafts,
+            "review_round": _round_summary(pr, project_config),
             "suppressed_drafts": suppressed_drafts,
             "agent_vibes": agent_vibes,
             "dep_changes": dep_changes,
@@ -950,6 +1061,8 @@ def pr_detail(request: HttpRequest, pr_id: int) -> HttpResponse:
             "jira_context": jira_context,
             "jira_server": jira_server,
             "agent_run_summary": agent_run_summary,
+            # Folded into one row by the template: a name each, no empty columns.
+            "agent_not_run": [a for a in agent_run_summary if not a["did_run"]],
             "last_agent_command": last_agent_command,
             "run_in_flight": run_in_flight,
             "prev_pr": prev_pr,
@@ -1177,10 +1290,16 @@ def _ci_failure_tab_context() -> dict[str, object]:
     except Exception:
         logger.debug("Could not build the CI Failures tab header", exc_info=True)
         return {}
+    try:
+        branch_incidents = _branch_ci_banner()
+    except Exception:
+        logger.debug("Could not read the branch-CI incidents", exc_info=True)
+        branch_incidents = []
     return {
         "auto_projects": state.auto_projects,
         "in_flight": state.in_flight,
         "backend_configured": state.backend_configured,
+        "branch_incidents": branch_incidents,
     }
 
 
@@ -1301,6 +1420,7 @@ def ci_failure_post(request: HttpRequest, pr_id: int) -> HttpResponse:
     from franktheunicorn.backends.base import ReviewBody
     from franktheunicorn.backends.mentions import escape_handles, normalize_allowlist
     from franktheunicorn.review.ci_failure import post_blocker, record_posted
+    from franktheunicorn.review.comment_cleanup import retract_superseded
 
     # The author is the one person this comment is for; anyone else named in
     # it (by the model, or quoted from a log) is backticked unless allowlisted.
@@ -1310,17 +1430,23 @@ def ci_failure_post(request: HttpRequest, pr_id: int) -> HttpResponse:
     if client is None:
         return refuse("Cannot comment: no forge client/token configured.")
     comment: object = None
+    kind = "issue-comment"
     try:
         try:
             if request.POST.get("force") != "1":
                 blocker = post_blocker(client, row)  # type: ignore[arg-type]
                 if blocker:
                     return refuse(f"Not posted: {blocker}.", post_blocked=True)
+            # The comment this one replaces is about an older commit: take it
+            # down first (review/comment_cleanup.py). Best-effort; a failure
+            # is logged and the new comment still goes out.
+            retract_superseded(client, row)  # type: ignore[arg-type]
             try:
                 comment = client.create_issue_comment(  # type: ignore[attr-defined]
                     pr.project.owner, pr.project.repo, pr.number, body
                 )
             except NotImplementedError:
+                kind = "review"
                 comment = client.create_review(  # type: ignore[attr-defined]
                     pr.project.owner,
                     pr.project.repo,
@@ -1333,7 +1459,7 @@ def ci_failure_post(request: HttpRequest, pr_id: int) -> HttpResponse:
         logger.exception("CI-failure comment failed for PR #%d", pr.number)
         return refuse("Comment failed (see web log).")
     comment_id = comment.get("id") if isinstance(comment, dict) else None
-    record_posted(row, body, comment_id if isinstance(comment_id, int) else None)
+    record_posted(row, body, comment_id if isinstance(comment_id, int) else None, kind)
     return _ci_failure_response(request, pr, note=f"Posted on {pr.project} #{pr.number}.")
 
 
@@ -1680,6 +1806,7 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
 
     from franktheunicorn.backends.base import ReviewBody
     from franktheunicorn.backends.mentions import escape_handles, normalize_allowlist
+    from franktheunicorn.review.comment_cleanup import retract_superseded
     from franktheunicorn.review.fork_setup import post_blocker, record_posted
 
     body = escape_handles(body, normalize_allowlist([pr.author, *_mention_allowlist()]))
@@ -1687,6 +1814,7 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
     if client is None:
         return refuse("Cannot comment: no forge client/token configured.")
     comment: object = None
+    kind = "issue-comment"
     try:
         try:
             if request.POST.get("force") != "1":
@@ -1695,11 +1823,16 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
                     # "Post anyway" only where it could: a build that has since
                     # been linked leaves nothing for the comment to be about.
                     return refuse(f"Not posted: {blocker}.", post_blocked=row.needs_author)
+            # The comment this one replaces is about an older commit: take it
+            # down first (review/comment_cleanup.py). Best-effort; a failure
+            # is logged and the new comment still goes out.
+            retract_superseded(client, row)  # type: ignore[arg-type]
             try:
                 comment = client.create_issue_comment(  # type: ignore[attr-defined]
                     pr.project.owner, pr.project.repo, pr.number, body
                 )
             except NotImplementedError:
+                kind = "review"
                 comment = client.create_review(  # type: ignore[attr-defined]
                     pr.project.owner,
                     pr.project.repo,
@@ -1712,7 +1845,7 @@ def fork_setup_post(request: HttpRequest, pr_id: int) -> HttpResponse:
         logger.exception("Fork-setup comment failed for PR #%d", pr.number)
         return refuse("Comment failed (see web log).")
     comment_id = comment.get("id") if isinstance(comment, dict) else None
-    record_posted(row, body, comment_id if isinstance(comment_id, int) else None)
+    record_posted(row, body, comment_id if isinstance(comment_id, int) else None, kind)
     return _fork_setup_response(request, pr, note=f"Posted on {pr.project} #{pr.number}.")
 
 
@@ -1774,6 +1907,17 @@ def fork_setup_dismiss(request: HttpRequest, pr_id: int) -> HttpResponse:
     )
 
 
+def _round_summary(pr: PullRequest, project_config: object) -> object:
+    """Where the PR's review loop stands; None when there is nothing to say."""
+    try:
+        from franktheunicorn.review.rounds import round_summary
+
+        return round_summary(pr, project_config)  # type: ignore[arg-type]
+    except Exception:
+        logger.debug("Round summary failed for PR #%d", pr.number, exc_info=True)
+        return None
+
+
 # --- Finding actions (htmx) ---
 
 
@@ -1826,6 +1970,27 @@ def reject_draft(request: HttpRequest, draft_id: int) -> HttpResponse:
             project=draft.pull_request.project,
         )
 
+    return render(request, "dashboard/_draft_item.html", {"draft": draft})
+
+
+@require_POST
+def reopen_draft(request: HttpRequest, draft_id: int) -> HttpResponse:
+    """The follow-up read called this finding fixed or declined; the operator disagrees.
+
+    Reopening is sticky: no later round's follow-up rules on it again.
+    """
+    from franktheunicorn.review.rounds import reopen
+
+    draft = get_object_or_404(ReviewDraft.objects.select_related("pull_request"), pk=draft_id)
+    if draft.resolution:
+        was = f"{draft.resolution} in round {draft.resolved_round}: {draft.resolution_note}"
+        reopen(draft)
+        OperatorAction.objects.create(
+            action_type="reopen_finding",
+            review_draft=draft,
+            pull_request=draft.pull_request,
+            notes=was[:1000],
+        )
     return render(request, "dashboard/_draft_item.html", {"draft": draft})
 
 
@@ -1933,9 +2098,11 @@ def post_review(request: HttpRequest, pr_id: int) -> HttpResponse:
     # Edited drafts are included: the operator's rewrite is the strongest
     # approval signal, and the poster prefers edited_body when present.
     approved = list(
-        ReviewDraft.objects.filter(pull_request=pr, status__in=["accepted", "edited"]).order_by(
-            "file_path", "line_number"
-        )
+        ReviewDraft.objects.filter(pull_request=pr, status__in=["accepted", "edited"])
+        # A later round found it fixed; posting it now would ask for a change
+        # the author already made. Reopen puts it back.
+        .exclude(resolution="fixed")
+        .order_by("file_path", "line_number")
     )
 
     if not approved:
@@ -2160,6 +2327,73 @@ def anti_pattern_toggle(request: HttpRequest, ap_id: int) -> HttpResponse:
     ap.is_active = not ap.is_active
     ap.save(update_fields=["is_active", "updated_at"])
     return render(request, "dashboard/_anti_pattern_row.html", {"ap": ap})
+
+
+# --- Finding precision & blind audit ---
+
+
+def _precision_scope(request: HttpRequest) -> tuple[Project | None, int | None, str]:
+    """(project, days, querystring) from ``?project=<id>&days=<n>``; days=0 is all time."""
+    data = request.POST if request.method == "POST" else request.GET
+    project = None
+    raw_project = data.get("project", "")
+    if raw_project.isdigit():
+        project = Project.objects.filter(pk=int(raw_project)).first()
+    raw_days = data.get("days", "90")
+    days: int | None = int(raw_days) if raw_days.isdigit() else 90
+    if days == 0:
+        days = None
+    query = f"?days={days or 0}" + (f"&project={project.pk}" if project is not None else "")
+    return project, days, query
+
+
+def finding_precision(request: HttpRequest) -> HttpResponse:
+    """Which reviewers and checks are worth their noise: ruled and blind precision."""
+    from franktheunicorn.review.precision import LOW_PRECISION, MIN_VERDICTS, build_report
+
+    project, days, query = _precision_scope(request)
+    return render(
+        request,
+        "dashboard/precision.html",
+        {
+            "report": (report := build_report(project, days)),
+            "overall": [report.total],
+            "project": project,
+            "days": days or 0,
+            "query": query,
+            "projects": Project.objects.order_by("owner", "repo"),
+            "day_choices": (30, 90, 365, 0),
+            "min_verdicts": MIN_VERDICTS,
+            "low_precision_pct": int(LOW_PRECISION * 100),
+        },
+    )
+
+
+def finding_audit(request: HttpRequest) -> HttpResponse:
+    """Blind audit: one finding's text and code, nothing about where it came from.
+
+    POST records the verdict and redirects to the next finding.
+    """
+    from franktheunicorn.core.models import FindingAudit
+    from franktheunicorn.review.precision import next_to_audit, record_audit
+
+    project, days, query = _precision_scope(request)
+    if request.method == "POST":
+        draft = get_object_or_404(ReviewDraft, pk=request.POST.get("draft_id") or 0)
+        if not record_audit(draft, request.POST.get("verdict", ""), request.POST.get("note", "")):
+            return HttpResponse("Unknown verdict.", status=400)
+        return redirect(reverse("dashboard:finding_audit") + query)
+    return render(
+        request,
+        "dashboard/finding_audit.html",
+        {
+            "draft": next_to_audit(project, days),
+            "project": project,
+            "days": days or 0,
+            "query": query,
+            "audited": FindingAudit.objects.count(),
+        },
+    )
 
 
 # --- History & Stats ---
@@ -2389,6 +2623,18 @@ def _project_config_or_default(pr: PullRequest) -> ProjectConfig:
     return _ProjectConfig(owner=pr.project.owner, repo=pr.project.repo)
 
 
+def _merge_readiness_enabled(project_config: ProjectConfig | None) -> bool:
+    """Whether ``project_config`` has the almost-ready queue on (the default).
+
+    No YAML for the project means the defaults, which have it on — the same
+    reading ``_merge_readiness_disabled_q`` gives the inbox tab.
+    """
+    from franktheunicorn.config.models import MergeReadinessConfig
+
+    readiness = getattr(project_config, "merge_readiness", None)
+    return not isinstance(readiness, MergeReadinessConfig) or readiness.enabled
+
+
 def _merge_candidate_context(
     pr: PullRequest,
     project_config: ProjectConfig | None,
@@ -2461,6 +2707,10 @@ def _merge_candidate_context(
     ci_reasons_raw = ci.get("reasons")
     committers = committers_for_pr(project_config, pr)
     return {
+        # Not ready is stored as the empty verdict, the same value a PR that
+        # was never scored has; a stored detail is what tells them apart (every
+        # evaluation writes one, and clear_merge_readiness empties it).
+        "evaluated": bool(detail),
         "verdict": pr.merge_readiness_verdict,
         "score": pr.merge_readiness_score,
         "reasons": _str_list("reasons"),
@@ -3035,6 +3285,10 @@ def security_report_list(request: HttpRequest) -> HttpResponse:
             # the operator isn't offered a press that does nothing. Cheap to check
             # (one indexed lookup) and done once per page load, not per row.
             "has_undo": _has_sheet_undo(),
+            # Opens the folded Import panel on an install with no reports at all,
+            # where importing is the first thing to do. Whole backlog, not this
+            # view's filters: an empty tab is not an empty install.
+            "backlog_empty": not SecurityReport.objects.exists(),
         },
     )
 
@@ -7189,6 +7443,9 @@ def bug_review_list(request: HttpRequest) -> HttpResponse:
     tab_qs[IntroducedBug.BUG_REVIEW_FILTER] = bugs.filter(IntroducedBug.bug_review_q())
     tab_counts = {key: qs.count() for key, qs in tab_qs.items()}
     tab_counts["all"] = bugs.count()
+    # The template cannot read a hyphenated key ({{ tab_counts.bug-review }} is a
+    # subtraction), so the "New" tab's count rendered blank.
+    tab_counts["bug_review"] = tab_counts[IntroducedBug.BUG_REVIEW_FILTER]
 
     if status_filter == IntroducedBug.BUG_REVIEW_FILTER:
         bugs = bugs.filter(IntroducedBug.bug_review_q())
@@ -7336,3 +7593,220 @@ def health(request: HttpRequest) -> HttpResponse:
     process that was fine. Readiness (k8s) still uses ``/``.
     """
     return HttpResponse("ok", content_type="text/plain")
+
+
+# --------------------------------------------------------------------------
+# Branch CI (review/branch_ci.py): CI on the projects' own branches
+# --------------------------------------------------------------------------
+
+
+def _branch_ci_banner() -> list[dict[str, object]]:
+    """Open branch-CI incidents for the CI Failures tab's banner, with their blast radius."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_ci import affected_assessments
+
+    rows: list[dict[str, object]] = []
+    for incident in (
+        BranchCIIncident.objects.filter(status="open")
+        .select_related("series", "project")
+        .order_by("-created_at")[:20]
+    ):
+        try:
+            affected = len(affected_assessments(incident))
+        except Exception:
+            logger.debug("Could not count PRs hit by incident #%d", incident.pk, exc_info=True)
+            affected = 0
+        rows.append({"incident": incident, "affected": affected})
+    return rows
+
+
+def branch_ci_list(request: HttpRequest) -> HttpResponse:
+    """Every watched series' latest verdict, and the incidents, open ones first."""
+    from franktheunicorn.core.models import BranchCIIncident, BranchCISeries
+    from franktheunicorn.review.branch_ci import SWEEP_COMMAND
+
+    parsed_project = _parse_project_slug(request.GET.get("project", ""))
+    series_qs = BranchCISeries.objects.select_related("project")
+    incidents_qs = BranchCIIncident.objects.select_related("series", "project")
+    if parsed_project is not None:
+        series_qs = series_qs.filter(
+            project__owner=parsed_project[0], project__repo=parsed_project[1]
+        )
+        incidents_qs = incidents_qs.filter(
+            project__owner=parsed_project[0], project__repo=parsed_project[1]
+        )
+    open_incidents = list(incidents_qs.filter(status="open").order_by("-created_at"))
+    # CI that has passed since is not something to act on: the page lists what
+    # is still red, and keeps the back-to-green ones folded away (the template's
+    # <details>, closed unless ?show=resolved).
+    resolved_qs = incidents_qs.filter(status="resolved")
+    resolved_total = resolved_qs.count()
+    resolved = list(resolved_qs.order_by("-resolved_at")[:50])
+    series = list(series_qs.order_by("project__owner", "project__repo", "branch", "workflow_name"))
+    last_sweep = WorkerCommand.objects.filter(command=SWEEP_COMMAND).order_by("-created_at").first()
+    configs = _project_configs_by_name()
+    enabled = sorted(name for name, pc in configs.items() if pc.enabled and pc.branch_ci.enabled)
+    return render(
+        request,
+        "dashboard/branch_ci_list.html",
+        {
+            "open_incidents": open_incidents,
+            "resolved_incidents": resolved,
+            "resolved_total": resolved_total,
+            "show_resolved": request.GET.get("show") == "resolved",
+            "series": series,
+            "red_series": sum(1 for s in series if s.is_red),
+            "last_sweep": last_sweep,
+            "enabled_projects": enabled,
+            "active_project": request.GET.get("project", "") if parsed_project else "",
+        },
+    )
+
+
+def branch_ci_detail(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """One breakage: the dig, the suspects, the PRs it hits in the CI Failures queue."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_ci import DIG_COMMAND, affected_assessments, causes_from
+
+    incident = get_object_or_404(
+        BranchCIIncident.objects.select_related("series", "project"), pk=incident_id
+    )
+    suspects = [s for s in incident.suspects if isinstance(s, dict)]
+    by_sha = {str(s.get("sha") or ""): s for s in suspects}
+    causes = []
+    for cause in causes_from(incident.root_causes):
+        causes.append({"cause": cause, "suspect": by_sha.get(cause.culprit)})
+    dig_in_flight = any(
+        (kwargs or {}).get("incident_id") == incident.pk
+        for kwargs in WorkerCommand.objects.filter(
+            command=DIG_COMMAND, status__in=in_flight_statuses()
+        ).values_list("kwargs", flat=True)
+    )
+    return render(
+        request,
+        "dashboard/branch_ci_detail.html",
+        {
+            "incident": incident,
+            "series": incident.series,
+            "causes": causes,
+            "suspects": suspects,
+            "affected": affected_assessments(incident),
+            "alerts": list(incident.alerts.order_by("created_at")),
+            "dig_in_flight": dig_in_flight,
+            "verdict_choices": [c for c in BranchCIIncident.VERDICT_CHOICES if c[0]],
+            **_branch_ci_bisect_context(incident),
+        },
+    )
+
+
+def _bisect_gate(incident: BranchCIIncident) -> str:
+    """Why the incident cannot be bisected from here, or ``""``."""
+    from franktheunicorn.review.branch_ci import _project_config_for
+
+    pc = _project_config_for(incident.project)
+    if not pc.tests.enabled:
+        return (
+            f"Bisecting re-runs the failed part in the test runner's container, so it needs "
+            f"tests.enabled (and an image: container_image, dockerfile or auto_build) in "
+            f"{incident.project.full_name}'s project config."
+        )
+    return ""
+
+
+def _branch_ci_bisect_context(incident: BranchCIIncident) -> dict[str, object]:
+    from franktheunicorn.review.branch_bisect import COMMAND, in_flight, latest_bisect, results_from
+
+    bisect = latest_bisect(incident)
+    results = results_from(bisect.targets) if bisect is not None else []
+    for result in results:
+        result.steps.reverse()  # newest first
+    return {
+        "bisect": bisect,
+        "bisect_results": results,
+        "bisect_in_flight": incident.pk in in_flight([incident.pk]),
+        "bisect_gate": _bisect_gate(incident),
+        "bisect_command": COMMAND,
+    }
+
+
+@require_POST
+def branch_ci_bisect(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """ "Bisect": re-run only the failed part on the range until one commit is to blame."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.security.queue import queue_branch_ci_bisect
+
+    incident = get_object_or_404(
+        BranchCIIncident.objects.select_related("series", "project"), pk=incident_id
+    )
+    gate = _bisect_gate(incident)
+    if gate:
+        messages.error(request, gate)
+    elif queue_branch_ci_bisect(incident.pk):
+        messages.success(
+            request,
+            "Queued the bisect for the worker. Each step is one container run of the failed "
+            "part; this page shows the steps as they finish.",
+        )
+    else:
+        messages.info(request, "A bisect of this incident is already queued or running.")
+    return redirect(reverse("dashboard:branch_ci_detail", args=[incident.pk]))
+
+
+@require_POST
+def branch_ci_check_now(request: HttpRequest) -> HttpResponse:
+    """ "Check now": sweep every enabled project's branches, due or not (worker command)."""
+    from franktheunicorn.security.queue import PRIORITY_INTERACTIVE, queue_branch_ci_sweep
+
+    if queue_branch_ci_sweep(priority=PRIORITY_INTERACTIVE, force=True):
+        messages.success(
+            request,
+            "Queued a branch-CI sweep of every project with branch_ci.enabled. Reload in a "
+            "minute; a new breakage is dug into and alerted from the same sweep.",
+        )
+    else:
+        messages.info(request, "A branch-CI sweep is already queued or running.")
+    return redirect(reverse("dashboard:branch_ci_list"))
+
+
+@require_POST
+def branch_ci_redig(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """ "Dig again": re-read the failed jobs and the suspects, ask the model again."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.security.queue import queue_branch_ci_dig
+
+    incident = get_object_or_404(BranchCIIncident, pk=incident_id)
+    if queue_branch_ci_dig(incident.pk):
+        messages.success(request, "Queued the dig for the worker; reload in a minute.")
+    else:
+        messages.info(request, "A dig of this incident is already queued or running.")
+    return redirect(reverse("dashboard:branch_ci_detail", args=[incident.pk]))
+
+
+@require_POST
+def branch_ci_verdict(request: HttpRequest, incident_id: int) -> HttpResponse:
+    """The operator's call. "Flake" / "real" teach ``CICheckHistory`` about the jobs."""
+    from franktheunicorn.core.models import BranchCIIncident
+    from franktheunicorn.review.branch_ci import record_verdict
+
+    incident = get_object_or_404(
+        BranchCIIncident.objects.select_related("series", "project"), pk=incident_id
+    )
+    verdict = request.POST.get("verdict", "")
+    note = request.POST.get("note", "").strip()[:2000]
+    try:
+        record_verdict(incident, verdict, note)
+    except ValueError:
+        messages.error(request, f"Unknown verdict {verdict!r}.")
+    else:
+        label = dict(BranchCIIncident.VERDICT_CHOICES).get(verdict, verdict)
+        messages.success(
+            request,
+            f"Recorded: {label}."
+            + (
+                " Counted against the failed jobs in the flake history, which the CI Failures "
+                "queue reads too."
+                if verdict in ("flake", "real")
+                else ""
+            ),
+        )
+    return redirect(reverse("dashboard:branch_ci_detail", args=[incident.pk]))

@@ -38,6 +38,9 @@ design — are where reviewers spend the most effort; as of this writing they ar
 `doc-accuracy`, and `design` (enable via `llm_checks:` in project YAML). The
 prompts below are those checks' prompts. The second audit added
 `test-pinning`, `parity`, `config-docs`, and `error-framework`.
+`test-runtime` asks what a changed test costs to run. It comes from Nicholas
+Chammas's SPARK-62997 test-speed PRs rather than a corpus audit; see
+[spark-test-runtime-review.md](spark-test-runtime-review.md).
 
 ---
 

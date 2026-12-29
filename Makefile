@@ -9,7 +9,7 @@ ifeq ($(wildcard $(VENV)/bin/python),)
   ACTIVATE_MSG := "(run 'make venv' first or 'make setup')"
 endif
 
-.PHONY: help venv env setup test lint format typecheck check serve worker worker-debug migrate up down up-status clear-fallbacks check-migrations docker-up docker-build clean magpie-check magpie-sync
+.PHONY: help venv env setup test lint format typecheck check serve worker worker-debug migrate up down reload up-status clear-fallbacks check-migrations docker-up docker-build clean magpie-check magpie-sync
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
@@ -79,6 +79,9 @@ up: ## Start web + worker locally without Docker (port 7742, falls back to 4242)
 
 down: ## Stop local web + worker started by make up (and any frank systemd units)
 	./scripts/run_local_all.sh down
+
+reload: ## Restart local web + worker (picks up code and config; the worker doesn't hot-reload)
+	./scripts/run_local_all.sh reload
 
 up-status: ## Show local web + worker status
 	./scripts/run_local_all.sh status

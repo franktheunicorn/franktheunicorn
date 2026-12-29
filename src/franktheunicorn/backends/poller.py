@@ -8,6 +8,7 @@ and stores results in the database. Works with any ``ForgeClient``
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections.abc import Mapping, Sequence
@@ -24,6 +25,7 @@ from franktheunicorn.config.models import MergeIntentConfig, ProjectConfig
 from franktheunicorn.core.concurrency import map_ordered
 from franktheunicorn.core.models import Project, PullRequest, ReviewDraft
 from franktheunicorn.core.session_detector import detect_agent_session
+from franktheunicorn.scoring.areas import match_pr_areas
 from franktheunicorn.scoring.merge_readiness import (
     LISTED_VERDICTS,
     READINESS_UPDATE_FIELDS,
@@ -680,6 +682,7 @@ def _refresh_one_pull_request(
             "is_mentioned",
             "is_low_context",
             "is_likely_unowned",
+            "areas_of_interest",
             "mergeable",
             "additions",
             "deletions",
@@ -1631,11 +1634,19 @@ def _route_pr_to_queue(
     pr_obj.queues = queues
     pr_obj.queue = queues[0]
 
+    # Which of the project's areas of interest the PR touches. Not a routing
+    # queue (the tab cuts across them, like Security Findings), but written
+    # here because the inputs are the same rows and the same rule applies: a
+    # change to the config's areas should reach every open row through the
+    # batch re-route (relabel_prs), not only the ones that happen to move.
+    pr_obj.areas_of_interest = [match.to_dict() for match in match_pr_areas(pr_obj, project_config)]
+
     logger.debug(
-        "PR #%d routed to queues=%s (flags=%s)",
+        "PR #%d routed to queues=%s (flags=%s, areas=%s)",
         pr_obj.number,
         ", ".join(queues),
         ", ".join(flags) if flags else "none",
+        ", ".join(str(area["name"]) for area in pr_obj.areas_of_interest) or "none",
     )
 
 
@@ -1681,12 +1692,18 @@ ROUTING_FIELDS = (
     "is_mentioned",
     "is_low_context",
     "is_likely_unowned",
+    "areas_of_interest",
 )
+
+#: The JSON list fields among them, compared by content.
+_ROUTING_LIST_FIELDS = frozenset({"queues", "areas_of_interest"})
 
 
 def _routing_state(pr_obj: PullRequest) -> tuple[object, ...]:
     return tuple(
-        tuple(pr_obj.queues or []) if field == "queues" else getattr(pr_obj, field)
+        json.dumps(getattr(pr_obj, field) or [], sort_keys=True)
+        if field in _ROUTING_LIST_FIELDS
+        else getattr(pr_obj, field)
         for field in ROUTING_FIELDS
     )
 
@@ -2036,6 +2053,7 @@ def ingest_single_pr(
             "is_mentioned",
             "is_low_context",
             "is_likely_unowned",
+            "areas_of_interest",
             "mergeable",
             "base_sha",
             "head_sha",

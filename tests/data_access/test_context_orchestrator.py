@@ -1225,8 +1225,11 @@ class TestFetchCommunityContext:
         result = fetch_community_context(pr, config)
         assert "dev@spark" in result
 
-    def test_returns_empty_when_query_empty(self) -> None:
-        pr = PullRequestFactory(title="", changed_files=[])
+    @patch("franktheunicorn.data_access.context_orchestrator._fetch_single_source")
+    def test_returns_empty_when_query_empty(self, mock_fetch: MagicMock) -> None:
+        # A PR's number is a query of its own ("#42"), so it has to be blank too.
+        # With only the title and files blank, this searched the archive for it.
+        pr = PullRequestFactory(number=0, title="", changed_files=[])
         config = ProjectConfig(
             owner="apache",
             repo="spark",
@@ -1238,6 +1241,7 @@ class TestFetchCommunityContext:
         )
         result = fetch_community_context(pr, config)
         assert result == ""
+        mock_fetch.assert_not_called()
 
     @patch("franktheunicorn.data_access.context_orchestrator._fetch_single_source")
     def test_fetches_and_caches_results(self, mock_fetch: MagicMock) -> None:

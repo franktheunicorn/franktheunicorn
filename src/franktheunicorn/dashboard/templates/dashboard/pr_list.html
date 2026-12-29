@@ -5,11 +5,27 @@
 {% block title %}PRs — franktheunicorn{% endblock %}
 {% block content %}
 {% comment %} Filter bar: project type + specific project selects.
-   hx-select ensures only #pr-content is swapped from the full-page response. {% endcomment %}
+   hx-select ensures only #pr-content is swapped from the full-page response;
+   hx-select-oob also swaps the queue picker, so its counts follow a filter
+   change. The picker is the phone's queue navigation (the tab bar is hidden
+   under 600px); on wider screens it is display:none and does the job the old
+   hidden input did — carry the active queue through a filter change. {% endcomment %}
 <form class="filter-bar" method="get"
       hx-get="/" hx-target="#pr-content" hx-select="#pr-content" hx-swap="outerHTML"
-      hx-push-url="true" hx-trigger="change">
-    <input type="hidden" name="queue" value="{{ active_queue }}">
+      hx-select-oob="#filter-queue" hx-push-url="true" hx-trigger="change">
+    <span class="queue-picker">
+        <label for="filter-queue">Queue:</label>
+        <select name="queue" id="filter-queue">
+            {% if not active_queue_is_tab %}<option value="{{ active_queue }}" selected>{{ active_queue }}</option>{% endif %}
+            {% for group in queue_picker_groups %}
+            <optgroup label="{{ group.label }}">
+                {% for tab in group.tabs %}
+                <option value="{{ tab.key }}"{% if active_queue == tab.key %} selected{% endif %}>{{ tab.label }} ({{ tab.count }})</option>
+                {% endfor %}
+            </optgroup>
+            {% endfor %}
+        </select>
+    </span>
     {% if available_project_types %}
     <label for="filter-type">Type:</label>
     <select name="project_type" id="filter-type">
@@ -33,15 +49,24 @@
 </form>
 
 <div id="pr-content">
-<div class="tab-bar">
-    {% for tab in queue_tabs %}
-    <a href="?queue={{ tab.key }}{% if active_project_type %}&amp;project_type={{ active_project_type }}{% endif %}{% if active_project %}&amp;project={{ active_project }}{% endif %}"
-       {% if active_queue == tab.key %}class="active"{% endif %}>
-        {% if tab.icon %}<img class="tab-icon" src="{% static tab.icon %}" alt="" width="20" height="16">{% endif %}{{ tab.label }}
-        <span class="tab-count">{{ tab.count }}</span>
-    </a>
+{% comment %} Queue tabs in labelled groups (views.QUEUE_TAB_GROUPS). Tabs with
+   nothing in them fold behind one native <details> — no JS — rather than
+   vanish: the Zombie, CI Failures and Fork Setup tabs carry the buttons that
+   fill them. The active tab is never folded. {% endcomment %}
+<nav class="tab-bar tab-bar-grouped" aria-label="Queues">
+    {% for group in queue_tab_groups %}
+    <div class="tab-group" role="group" aria-label="{{ group.label }}">
+        <span class="tab-group-label" aria-hidden="true">{{ group.label }}</span>
+        {% for tab in group.tabs %}{% include "dashboard/_queue_tab.html" %}{% endfor %}
+    </div>
     {% endfor %}
-</div>
+    {% if empty_queue_tabs %}
+    <details class="tab-group tab-group-empty">
+        <summary>{{ empty_queue_tabs|length }} empty</summary>
+        {% for tab in empty_queue_tabs %}{% include "dashboard/_queue_tab.html" %}{% endfor %}
+    </details>
+    {% endif %}
+</nav>
 
 {% if active_queue == almost_ready_queue %}
 <div class="mc-intro">
@@ -67,6 +92,12 @@
 </div>
 {% endif %}
 
+{% if active_queue == areas_of_interest_queue %}
+<div class="mc-intro">
+    <p class="muted">Open PRs that touch one of your areas of interest: a changed file under one of the area's <code>paths</code>, one of its <code>keywords</code> in the title or description (or <code>title_keywords</code> in the title), or one of its <code>labels</code>. Each badge says what matched (hover, or open the PR). Each PR also stays in whatever queue it was routed to. The areas are <code>review_areas_of_interest</code> in the project YAML; after editing them, <code>manage.py relabel_prs</code> re-matches every open PR at once.</p>
+</div>
+{% endif %}
+
 {% if active_queue == ci_failures_queue %}
 {% comment %} Finding is database work and classifying is a worker command, so the
    toolbar says what is in flight and whether anything classifies on its own. {% endcomment %}
@@ -87,6 +118,17 @@
     {% if ci_failure_tab.auto_projects %}Classified automatically each cycle for {{ ci_failure_tab.auto_projects|join:", " }}.
     {% else %}No project sets <code>ci_failure.enabled: true</code>, so nothing is classified on its own: this button, and the one on a PR's page, are the ways in.{% endif %}
     </p>
+    {% if ci_failure_tab.branch_incidents %}
+    <div class="warn-note bci-banner" style="margin-top: 0.5rem; font-size: 0.85rem;">
+        <strong>Red base branch{{ ci_failure_tab.branch_incidents|length|pluralize:"es" }}:</strong> a PR failing on the same jobs is diagnosed "already failing on the base branch", not blamed on its author.
+        <ul style="margin: 0.3rem 0 0 1.1rem; padding: 0;">
+        {% for row in ci_failure_tab.branch_incidents %}
+            <li><a href="{% url 'dashboard:branch_ci_detail' row.incident.pk %}">{{ row.incident.project.full_name }} <code>{{ row.incident.series.tested_branch }}</code> &mdash; {{ row.incident.series.workflow_name|default:row.incident.series.workflow_path }}</a>
+            red since <code>{{ row.incident.first_bad_sha|slice:":10" }}</code>{% if row.incident.first_bad_at %} ({{ row.incident.first_bad_at|timesince }} ago){% endif %}{% if row.incident.summary %}: {{ row.incident.summary|truncatechars:140 }}{% endif %}{% if row.affected %} &middot; <strong>{{ row.affected }}</strong> PR{{ row.affected|pluralize }} below red on the same jobs{% endif %}</li>
+        {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
 </div>
 {% endif %}
 
@@ -156,6 +198,7 @@
             {% if pr.likely_ai_generated %}· AI{% endif %}
             {% if pr.is_new_contributor %}· New Contributor{% endif %}
             {% if pr.is_mentioned %}· <span class="badge-mentioned" title="You are a requested reviewer, assignee, or @-mentioned in this PR">Mentioned</span>{% endif %}
+            {% for area in pr.areas_of_interest %}· <span class="badge-area" title="Area of interest: {{ area.why }}">{{ area.name }}</span> {% endfor %}
             {% if pr.merge_intent %}· <span class="badge-intent {{ pr.merge_intent }}" title="{{ pr.merge_intent_by }} {% if pr.merge_intent == 'conditional' %}conditionally approved{% else %}approved{% endif %} this {% if pr.merge_intent_at %}{{ pr.merge_intent_at|timesince }} ago{% endif %}{% if pr.merge_intent_excerpt %}: &ldquo;{{ pr.merge_intent_excerpt }}&rdquo;{% endif %}">{% if pr.merge_intent == 'conditional' %}Approved pending CI{% else %}Approved{% endif %}{% if pr.merge_intent_at %} {{ pr.merge_intent_at|timesince }} ago{% endif %}</span>
                 {% if pr.merge_intent_reviewer %}by {{ pr.merge_intent_reviewer|reviewer }}{% endif %}
                 {% if pr.ci_status %}· <span class="badge-ci {{ pr.ci_status }}" title="CI on the current head">CI: {{ pr.ci_status }}</span>{% endif %}
@@ -220,6 +263,10 @@
     <p>No team configured.</p>
     <p>List your teammates' forge logins under <code>team: members:</code> in operator.yaml. This tab reads it on the next page load; restart the worker so it also keeps their PRs fresh.</p>
     {% endif %}
+    {% elif active_queue == areas_of_interest_queue %}
+    <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
+    <p>No open PR touches an area of interest.</p>
+    <p>Areas are matched when they carry <code>paths</code>, <code>keywords</code>, <code>title_keywords</code> or <code>labels</code> under <code>review_areas_of_interest</code> in the project YAML. A plain descriptor string is only shown to the reviewer. <code>manage.py relabel_prs</code> re-matches every open PR after an edit.</p>
     {% elif active_queue == ci_failures_queue %}
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No CI failures waiting for you.</p>

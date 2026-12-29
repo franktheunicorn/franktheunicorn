@@ -584,11 +584,11 @@ def _run_model_attempt(
     from franktheunicorn.review.tool_executor import (
         agent_stderr,
         auth_failure_advice,
-        guard_agent_argv,
         guard_notes,
         guard_refusal,
         looks_like_auth_failure,
         looks_like_workspace_trust_refusal,
+        run_agent,
         workspace_trust_advice,
     )
 
@@ -609,12 +609,7 @@ def _run_model_attempt(
         else:
             argv = [*reviewer.cli_argv, *invocation]
             stdin = None
-        run_result = executor.run(
-            guard_agent_argv(argv, stdin=stdin is not None),
-            cwd=cwd,
-            timeout=config.timeout_seconds,
-            stdin=stdin,
-        )
+        run_result = run_agent(executor, argv, cwd=cwd, timeout=config.timeout_seconds, stdin=stdin)
         attempt.duration_seconds = time.monotonic() - started
         for note in guard_notes(run_result.stderr if run_result is not None else ""):
             logger.warning("Introduced scan for %s: %s", project_name, note)

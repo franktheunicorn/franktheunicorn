@@ -5,6 +5,21 @@
   button posts back and swaps this whole panel (outerHTML), so the id has to
   be stable across re-renders. `cand` comes from views._merge_candidate_context.
 {% endcomment %}
+{% if not cand.evaluated %}
+{# Never scored: a "Not ready, readiness 0, CI unknown" panel with five buttons #}
+{# would be a verdict nobody reached. One line and the button that reaches one #}
+{# instead; the refresh re-renders this partial, so the full panel swaps in. #}
+<div class="merge-candidate mc-pending" id="merge-candidate-{{ pr.pk }}">
+  <div class="mc-head">
+    <span class="mc-hint">Not evaluated yet &mdash; scored when the poll next refreshes this PR.</span>
+    <button type="button" class="action-btn mc-refresh"
+            hx-post="{% url 'dashboard:merge_candidate_refresh' pr.pk %}"
+            hx-target="#merge-candidate-{{ pr.pk }}" hx-swap="outerHTML"
+            title="Fetch head, reviews and CI from the forge and score it now">Evaluate now</button>
+  </div>
+  <div id="mc-result-{{ pr.pk }}" class="mc-result">{% if cand.note %}<span class="{% if cand.error %}error-note{% else %}ok-note{% endif %}">{{ cand.note }}</span>{% endif %}</div>
+</div>
+{% else %}
 <div class="merge-candidate mc-{{ cand.verdict|default:'not-ready' }}" id="merge-candidate-{{ pr.pk }}">
   <div class="mc-head">
     {% if cand.verdict == "ready" %}
@@ -90,3 +105,4 @@
   <div id="mc-result-{{ pr.pk }}" class="mc-result">{% if cand.note %}<span class="{% if cand.error %}error-note{% else %}ok-note{% endif %}">{{ cand.note }}</span>{% endif %}</div>
   {% if cand.evaluated_at %}<div class="mc-evaluated fainter">evaluated {{ cand.evaluated_at|slice:":16" }} UTC</div>{% endif %}
 </div>
+{% endif %}

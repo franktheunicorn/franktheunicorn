@@ -571,3 +571,49 @@ class TestBuildStep:
     def test_build_command_requires_warm_key_files(self) -> None:
         with pytest.raises(ValueError, match="warm_key_files"):
             TestExecutionConfig(enabled=True, build_command="make")
+
+
+class TestRunCommand:
+    """The narrowed-command entry point the branch-CI bisect uses."""
+
+    @pytest.fixture(autouse=True)
+    def _data_dir(self, tmp_path: Path, settings: Any) -> None:
+        settings.DATA_DIR = str(tmp_path / "data")
+
+    def test_no_prepare_and_no_cache_is_a_plain_locked_down_run(self, tmp_path: Path) -> None:
+        docker = _ok_docker()
+        result = DockerTestRunner().run_command(
+            docker, "img", tmp_path, "./dev/lint-scala", _enabled_config()
+        )
+        run = docker.containers.run.call_args.kwargs
+        assert run["command"] == ["sh", "-c", "./dev/lint-scala"]
+        assert run["network_mode"] == "none"
+        assert "build_failed" not in result
+
+    def test_a_setup_step_without_a_cache_gets_a_home_and_the_marker(self, tmp_path: Path) -> None:
+        docker = _ok_docker()
+        result = DockerTestRunner().run_command(
+            docker, "img", tmp_path, "run-it", _enabled_config(), prepare=["setup", ""]
+        )
+        run = docker.containers.run.call_args.kwargs
+        assert run["command"][-1] == (
+            "(setup) || { touch $HOME/.frank-build-failed; exit 1; }; run-it"
+        )
+        mounts = {v["bind"] for v in run["volumes"].values()}
+        assert "/frank-home" in mounts and "/frank-cache" not in mounts
+        assert result["build_failed"] is False
+
+    def test_with_a_cache_it_is_copied_in_before_the_prepare_steps(self, tmp_path: Path) -> None:
+        docker = _ok_docker()
+        DockerTestRunner().run_command(
+            docker, "img", tmp_path, "sbt testOnly", _build_config(), prepare=["cp launcher"]
+        )
+        run = docker.containers.run.call_args.kwargs
+        assert run["command"][-1].startswith("cp -a /frank-cache/. $HOME/ && (cp launcher) ||")
+        assert run["environment"]["COURSIER_MODE"] == "offline"
+
+    def test_the_public_warm_delegates(self, tmp_path: Path) -> None:
+        runner = DockerTestRunner()
+        with patch.object(DockerTestRunner, "_warm_build_cache") as warm:
+            runner.warm_build_cache(MagicMock(), "img", tmp_path, "s", _build_config())
+        warm.assert_called_once()

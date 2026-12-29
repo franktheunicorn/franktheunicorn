@@ -274,3 +274,15 @@ class TestGiteaIssueComment:
             client.close()
         assert result["id"] == 9
         assert json.loads(httpx_mock.get_requests()[-1].content) == {"body": "please rebase"}
+
+    def test_delete_issue_comment(self, httpx_mock: HTTPXMock) -> None:
+        client = GiteaClient(token="test-token", base_url="https://codeberg.test")
+        try:
+            httpx_mock.add_response(
+                url="https://codeberg.test/api/v1/repos/org/repo/issues/comments/9",
+                method="DELETE",
+                status_code=204,
+            )
+            client.delete_issue_comment("org", "repo", 7, 9)
+        finally:
+            client.close()

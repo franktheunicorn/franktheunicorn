@@ -282,9 +282,9 @@ def scan_project_for_variants(
 
     from franktheunicorn.review.tool_executor import (
         agent_stderr,
-        guard_agent_argv,
         guard_notes,
         guard_refusal,
+        run_agent,
     )
     from franktheunicorn.security.queue import queue_verification
 
@@ -315,7 +315,7 @@ def scan_project_for_variants(
             addendum=config.prompt_addendum,
         )
         argv = [*reviewer.cli_argv, *_invocation(reviewer, config, verifier.model, prompt)]
-        run_result = executor.run(guard_agent_argv(argv), cwd=cwd, timeout=config.timeout_seconds)
+        run_result = run_agent(executor, argv, cwd=cwd, timeout=config.timeout_seconds)
         for note in guard_notes(run_result.stderr if run_result is not None else ""):
             logger.warning(
                 "Variant scan for %s on CVE #%s: %s", project.full_name, cve_report.pk, note

@@ -14,15 +14,19 @@ import pytest
 
 from franktheunicorn.alerts.service import (
     alert_email_recipient,
+    branch_ci_failure_reasons,
     find_working_overlap_reasons,
     render_alert_email_text,
     run_alert_sweep,
+    run_branch_ci_alerts,
     send_pending_alert_emails,
+    sweep_branch_ci_alerts,
     sweep_pr_alerts,
     sweep_security_report_alerts,
 )
 from franktheunicorn.config.models import (
     AlertsConfig,
+    BranchCIConfig,
     OperatorConfig,
     ProjectAlertsConfig,
     ProjectConfig,
@@ -30,6 +34,9 @@ from franktheunicorn.config.models import (
 from franktheunicorn.core.models import Alert
 from tests.factories import (
     AlertFactory,
+    BranchCIIncidentFactory,
+    BranchCISeriesFactory,
+    CIFailureAssessmentFactory,
     ProjectFactory,
     PullRequestFactory,
     SecurityReportFactory,
@@ -505,3 +512,175 @@ class TestWorkerCycleIntegration:
             runner._run_cycle({}, [], "holdenk", None)
 
         mock_sweep.assert_not_called()
+
+
+@pytest.mark.django_db
+class TestBranchCIAlerts:
+    """A red master or release line is emailed once it has been dug into, and
+    its recovery once it is green again."""
+
+    RUN = "https://github.com/apache/spark/actions/runs/7"
+
+    @pytest.fixture
+    def spark(self, db: Any) -> Project:
+        return ProjectFactory(owner="apache", repo="spark")
+
+    def _incident(self, project: Project, **kwargs: Any) -> Any:
+        series = BranchCISeriesFactory(
+            project=project,
+            branch="master",
+            target_branch="branch-3.5",
+            event="schedule",
+            workflow_name="Build (branch-3.5, Scala 2.13, Hadoop 3, JDK 8)",
+        )
+        defaults: dict[str, Any] = {
+            "series": series,
+            "first_bad_sha": "9999999fff",
+            "first_bad_run_url": self.RUN,
+            "latest_bad_run_url": self.RUN,
+            "last_good_sha": "0000000aaa",
+            "red_runs": 2,
+            "dig_status": "dug",
+            "failing_jobs": ["Run / Build modules: sql"],
+            "failed_tests": ["JoinSuite"],
+            "suspects": [
+                {"sha": "1111111aaaa", "title": "[SPARK-1] Rework joins", "author": "alice"},
+                {"sha": "2222222bbbb", "title": "[SPARK-2] Docs\nsecond line", "author": "bob"},
+            ],
+            "root_causes": [
+                {
+                    "jobs": ["Run / Build modules: sql"],
+                    "category": "test",
+                    "cause": "commit",
+                    "culprit": "1111111aaaa",
+                    "confidence": "high",
+                    "summary": "JoinSuite fails.",
+                    "next_step": "Revert 1111111.",
+                }
+            ],
+            "cause": "commit",
+            "culprit_sha": "1111111aaaa",
+            "summary": "Test failure — likely 1111111aaa by alice",
+        }
+        defaults.update(kwargs)
+        return BranchCIIncidentFactory(**defaults)
+
+    def test_reasons_name_the_dig_the_suspects_and_the_prs_hit(self, spark: Project) -> None:
+        incident = self._incident(spark)
+        pr = PullRequestFactory(
+            project=spark, number=4242, base_branch="branch-3.5", head_sha="h", ci_status="fail"
+        )
+        CIFailureAssessmentFactory(
+            pull_request=pr,
+            head_sha="h",
+            status="classified",
+            failures=[{"jobs": ["Run / Build modules: sql"], "summary": "x", "remediation": "y"}],
+        )
+        text = "\n".join(branch_ci_failure_reasons(incident))
+        assert "on master (builds branch-3.5), schedule runs" in text
+        assert f"first red run: 9999999fff — {self.RUN}" in text
+        assert "red 2 runs in a row" in text
+        assert "last green: 0000000aaa" in text
+        assert "1111111aaa" in text and "alice" in text and "[SPARK-1] Rework joins" in text
+        assert "Revert 1111111." in text
+        assert "2 commit(s) since green" in text
+        assert "[SPARK-2] Docs second line (bob)" in text  # a commit body is one line
+        assert "1 open PR(s) in the CI Failures queue are red on the same jobs: #4242" in text
+
+    def test_a_dug_incident_alerts_once_and_is_emailed(
+        self, spark: Project, mailoutbox: list[Any]
+    ) -> None:
+        incident = self._incident(spark)
+        operator = _operator_config(email="me@example.com")
+        sent = run_branch_ci_alerts([_project_config(spark)], operator)
+        assert sent == 1
+        alert = Alert.objects.get()
+        assert alert.alert_type == "branch-ci-failure"
+        assert alert.branch_ci_incident == incident
+        assert alert.url == self.RUN
+        assert alert.title.startswith("apache/spark branch-3.5 is red — Build (branch-3.5")
+        assert "likely 1111111aaa by alice" in alert.title
+        (mail,) = mailoutbox
+        assert "[Branch CI Broken]" in mail.body
+        assert self.RUN in mail.body
+        incident.refresh_from_db()
+        assert incident.alerted
+        assert run_branch_ci_alerts([_project_config(spark)], operator) == 0
+        assert Alert.objects.count() == 1
+
+    def test_an_undug_incident_waits_for_its_first_dig(self, spark: Project) -> None:
+        incident = self._incident(spark, dig_status="pending", dig_attempts=0)
+        assert sweep_branch_ci_alerts([_project_config(spark)], _operator_config()) == []
+        incident.dig_status = "failed"
+        incident.dig_attempts = 1
+        incident.save()
+        (alert,) = sweep_branch_ci_alerts([_project_config(spark)], _operator_config())
+        assert "dig" in "\n".join(alert.reasons)
+
+    def test_min_failed_runs_holds_back_a_single_red_run(self, spark: Project) -> None:
+        self._incident(spark, red_runs=1)
+        pc = _project_config(spark)
+        pc.branch_ci = BranchCIConfig(min_failed_runs=2)
+        assert sweep_branch_ci_alerts([pc], _operator_config()) == []
+
+    def test_recovery_alerts_only_after_a_breakage_alert(self, spark: Project) -> None:
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        now = timezone.now()
+        alerted = self._incident(
+            spark,
+            status="resolved",
+            alerted=True,
+            first_bad_at=now - timedelta(hours=5),
+            resolved_at=now,
+            resolved_sha="fixedfixed1",
+            resolved_run_url="https://github.com/apache/spark/actions/runs/8",
+        )
+        self._incident(spark, status="resolved", alerted=False)
+        (alert,) = sweep_branch_ci_alerts([_project_config(spark)], _operator_config())
+        assert alert.alert_type == "branch-ci-recovered"
+        assert alert.branch_ci_incident == alerted
+        assert "is green again after 5.0h" in alert.title
+        assert alert.url.endswith("/runs/8")
+        assert "the dig had blamed 1111111aaa" in alert.reasons
+        assert sweep_branch_ci_alerts([_project_config(spark)], _operator_config()) == []
+
+    def test_recovery_can_be_turned_off(self, spark: Project) -> None:
+        self._incident(spark, status="resolved", alerted=True)
+        pc = _project_config(spark)
+        pc.branch_ci = BranchCIConfig(notify_recovery=False)
+        assert sweep_branch_ci_alerts([pc], _operator_config()) == []
+
+    def test_gates(self, spark: Project, caplog: pytest.LogCaptureFixture) -> None:
+        self._incident(spark)
+        pc = _project_config(spark)
+        assert sweep_branch_ci_alerts([pc], _operator_config(branch_ci=False)) == []
+        assert (
+            sweep_branch_ci_alerts([_project_config(spark, branch_ci=False)], _operator_config())
+            == []
+        )
+        assert sweep_branch_ci_alerts([], _operator_config()) == []  # project no longer configured
+        off = _project_config(spark)
+        off.branch_ci = BranchCIConfig(enabled=False)
+        assert sweep_branch_ci_alerts([off], _operator_config()) == []
+
+        caplog.set_level("INFO")
+        assert run_branch_ci_alerts([pc], _operator_config(enabled=False)) == 0
+        assert "1 open incident(s) not alerted" in caplog.text
+        assert run_branch_ci_alerts([pc], None) == 0
+        assert Alert.objects.count() == 0
+
+    def test_the_cycle_sweep_raises_them_too(self, spark: Project, mailoutbox: list[Any]) -> None:
+        self._incident(spark)
+        run_alert_sweep([_project_config(spark)], _operator_config(email="me@example.com"))
+        assert Alert.objects.filter(alert_type="branch-ci-failure").count() == 1
+        assert len(mailoutbox) == 1
+
+    def test_run_branch_ci_alerts_never_raises(self, spark: Project) -> None:
+        with patch(
+            "franktheunicorn.alerts.service.sweep_branch_ci_alerts",
+            side_effect=RuntimeError("boom"),
+        ):
+            assert run_branch_ci_alerts([], _operator_config()) == 0

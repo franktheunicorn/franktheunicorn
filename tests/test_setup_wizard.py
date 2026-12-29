@@ -1793,9 +1793,12 @@ class TestCustomEndpointFallback:
             "OPENAI_API_KEY": "",
             "GOOGLE_API_KEY": "",
         }
+        # The wizard saves a raw token to BASE_DIR/.env. Without this patch the
+        # test wrote a fake key into the checkout's real (gitignored) .env.
         with (
             patch("builtins.input", side_effect=inputs),
             patch.dict("os.environ", clean_env, clear=False),
+            patch("django.conf.settings.BASE_DIR", str(tmp_path)),
             _NO_DISCOVERY,
         ):
             call_command("setup_llm", output=str(output_path))
@@ -1803,6 +1806,7 @@ class TestCustomEndpointFallback:
         config = yaml.safe_load(output_path.read_text())
         backend = config["llm_backends"][0]
         assert backend["api_key_env"] == "FRANK_LLM_API_KEY"
+        assert (tmp_path / ".env").read_text() == "FRANK_LLM_API_KEY=sk-my-secret-token-value\n"
 
     def test_custom_skipped_when_enter_pressed(self, tmp_path: Path) -> None:
         """When user presses Enter at the endpoint prompt, no backend is added."""

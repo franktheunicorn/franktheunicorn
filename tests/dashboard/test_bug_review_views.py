@@ -29,6 +29,15 @@ class TestBugReviewList:
         assert new_bug.title.encode() in response.content
         assert fixed_bug.title.encode() not in response.content
 
+    def test_new_tab_count_renders(self, client: Client) -> None:
+        """The "New" tab's count used to render blank: its key was hyphenated."""
+        IntroducedBugFactory(title="New one")
+        IntroducedBugFactory(title="New two")
+        IntroducedBugFactory(title="Fixed", status="fixed")
+        html = client.get("/bugs/").content.decode()
+        assert 'New <span class="tab-count">2</span>' in html
+        assert 'Fixed <span class="tab-count">1</span>' in html
+
     def test_fixed_tab_shows_only_fixed(self, client: Client) -> None:
         fixed_bug = IntroducedBugFactory(title="Fixed bug", status="fixed")
         new_bug = IntroducedBugFactory(title="New bug")

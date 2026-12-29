@@ -180,6 +180,40 @@ tests:
     sed -e 's#^python/##' -e 's#\.py$##' -e 's#/#.#g'; done)
 ```
 
+## Branch-CI bisect
+
+The same container also answers a second question: "which commit broke
+master (or branch-3.5)?". When Branch CI opens an incident and the dig is
+done, `review/branch_bisect.py` checks out commits from the incident's range
+one at a time. On each one it re-runs **only the part that failed**:
+
+| What failed in CI | What runs on each commit |
+|-------------------|--------------------------|
+| A Scala/Java suite | `build/sbt '<project>/testOnly <Suite>'`, where `<project>` is read from the suite's module `pom.xml` |
+| A PySpark module | `python/run-tests --testnames <module>`, after `build_command` |
+| A compile error | `build/sbt '<project>/Test/compile'` for the module(s) the errors name |
+| A lint step | that step's script (`./dev/lint-scala`, `./dev/lint-java`, ...) |
+| pytest tests (any project) | `test_command` with the failing node ids |
+| Anything else | a `branch_ci.bisect.commands` rule, if one matches |
+
+The search spends as few runs as it can:
+
+1. Reproduce at the first red commit. A pass there ends the bisect as "did
+   not reproduce".
+2. Try the dig's culprit and its parent.
+3. Binary-search what is left.
+
+A commit whose build fails, times out, or exits without the failure in its
+output is skipped, like `git bisect skip`, and is never blamed. Every step
+warms the build cache from that commit, which is a no-op while
+`warm_key_files` are unchanged. That warm is the only part with network,
+and every narrowed run is `--network=none`. For Spark, add
+`branch_ci.bisect.setup_command: "cp $HOME/sbt-launch-*.jar build/"`, so
+that an sbt run that skips `build_command` still has its launcher.
+
+The bisect needs `tests.enabled`; that is the opt-in. A confirmed culprit
+replaces the dig's guess on the incident and raises a "bisected" alert.
+
 ## Resource tiers
 
 | Tier | CPU | Memory | Max runtime |

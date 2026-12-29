@@ -157,6 +157,28 @@ How to review (match the operator's actual review comments):
 )
 
 
+#: Heading over the areas a PR is known to touch. Shared with the agent-CLI
+#: prompt so the two paths say it the same way.
+MATCHED_AREAS_HEADING = (
+    "This PR touches these areas of interest (matched from the project's config "
+    "against its changed files, title, description and labels). Weigh them first, "
+    "and say so when the change gets one of them wrong:"
+)
+
+
+def format_matched_areas_section(matched_areas: list[str] | None) -> str:
+    """The areas a PR is known to touch, as a prompt block. Empty when none matched.
+
+    The lines are the operator's own words (an area's name, its description,
+    the pattern or keyword that matched), never the contributor's — which is
+    why the block can stand outside the fences.
+    """
+    lines = [line.strip() for line in matched_areas or [] if line and line.strip()]
+    if not lines:
+        return ""
+    return MATCHED_AREAS_HEADING + "\n" + "\n".join(f"  - {line}" for line in lines)
+
+
 def format_security_model_section(security_model: str) -> str:
     """Render the project's trust-boundary text for a security review prompt.
 
@@ -259,9 +281,14 @@ def build_user_message(diff: str, ctx: PRContext, nonce: str = "") -> str:
         f"PR #{ctx.pr_number}: {ctx.pr_title}",
         f"Author: {ctx.pr_author}",
         f"Project: {ctx.project_name}",
-        "",
-        fence_note(nonce),
     ]
+    # Here rather than in the system prompt: this is per-PR, the system prompt
+    # is per-project and cached across PRs, and every sub-check builds its
+    # prompt from this message, so they all learn which areas are in play.
+    matched_areas = format_matched_areas_section(ctx.matched_areas_of_interest)
+    if matched_areas:
+        header_parts.extend(["", matched_areas])
+    header_parts.extend(["", fence_note(nonce)])
 
     if ctx.pr_body:
         # Truncate very long PR bodies to keep prompt reasonable.
@@ -302,9 +329,11 @@ def build_user_message(diff: str, ctx: PRContext, nonce: str = "") -> str:
 
 __all__ = [
     "COMMENT_VOICE",
+    "MATCHED_AREAS_HEADING",
     "REVIEWING_GUIDANCE",
     "build_system_prompt",
     "build_user_message",
     "finding_schema_json",
+    "format_matched_areas_section",
     "format_security_model_section",
 ]

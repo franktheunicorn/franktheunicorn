@@ -18,6 +18,9 @@ urlpatterns = [
     # Finding actions (htmx)
     path("draft/<int:draft_id>/approve/", views.approve_draft, name="approve_draft"),
     path("draft/<int:draft_id>/reject/", views.reject_draft, name="reject_draft"),
+    path("draft/<int:draft_id>/reopen/", views.reopen_draft, name="reopen_draft"),
+    path("precision/", views.finding_precision, name="finding_precision"),
+    path("precision/audit/", views.finding_audit, name="finding_audit"),
     path("draft/<int:draft_id>/edit/", views.edit_draft, name="edit_draft"),
     path("draft/<int:draft_id>/recall/", views.recall_draft, name="recall_draft"),
     path("pr/<int:pr_id>/post/", views.post_review, name="post_review"),
@@ -66,6 +69,14 @@ urlpatterns = [
         views.ci_failure_update_branch,
         name="ci_failure_update_branch",
     ),
+    # Branch CI (review/branch_ci.py): CI on the projects' own branches. The
+    # sweep and the dig are worker commands; the verdict is a database write.
+    path("branch-ci/", views.branch_ci_list, name="branch_ci_list"),
+    path("branch-ci/check/", views.branch_ci_check_now, name="branch_ci_check_now"),
+    path("branch-ci/<int:incident_id>/", views.branch_ci_detail, name="branch_ci_detail"),
+    path("branch-ci/<int:incident_id>/dig/", views.branch_ci_redig, name="branch_ci_redig"),
+    path("branch-ci/<int:incident_id>/bisect/", views.branch_ci_bisect, name="branch_ci_bisect"),
+    path("branch-ci/<int:incident_id>/verdict/", views.branch_ci_verdict, name="branch_ci_verdict"),
     # Fork Setup queue (review/fork_setup.py): PRs whose CI never ran. The scan
     # and the per-PR check queue worker commands; post and approve are forge
     # writes behind a live re-read.

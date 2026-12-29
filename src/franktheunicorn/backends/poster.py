@@ -224,7 +224,11 @@ class GitHubPoster:
                 ReviewDraft.objects.filter(
                     pull_request=pr,
                     status__in=["accepted", "edited"],
-                ).order_by("file_path", "line_number")
+                )
+                # Approved, then the author pushed a fix before it was posted
+                # (review/rounds.py follow-up). Reopen puts it back.
+                .exclude(resolution="fixed")
+                .order_by("file_path", "line_number")
             )
 
         if not drafts:

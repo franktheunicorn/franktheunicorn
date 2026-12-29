@@ -1,10 +1,11 @@
 {% extends "dashboard/base.html" %}
+{% load markdown_filters %}
 {% block title %}Security Report — franktheunicorn{% endblock %}
 {% block content %}
 <a href="{% url 'dashboard:security_list' %}" class="back-link">&larr; Security Reports</a>
 
 <div style="margin-top: 0.5rem; margin-bottom: 1rem;">
-    <h2 style="display: inline;">{{ report.title|default:"Untitled Report" }}</h2>
+    <h2 style="display: inline;">{{ report.title|default:"Untitled Report"|render_markdown_inline }}</h2>
     <span class="score-badge {% if report.status == 'valid' %}{% elif report.status == 'expected-behavior' or report.status == 'invalid' %}low{% else %}mid{% endif %}"
           style="margin-left: 0.5rem; {% if report.status == 'valid' %}background: var(--red-bg); color: var(--red);{% elif report.status == 'duplicate' %}background: var(--orange-bg); color: var(--orange);{% endif %}">
         {{ report.get_status_display }}

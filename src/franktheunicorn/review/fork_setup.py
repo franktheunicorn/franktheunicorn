@@ -946,7 +946,12 @@ def scan(
 # --------------------------------------------------------------------------
 
 
-def record_posted(row: ForkSetupAssessment, body: str, comment_id: int | None = None) -> None:
+def record_posted(
+    row: ForkSetupAssessment,
+    body: str,
+    comment_id: int | None = None,
+    kind: str = "issue-comment",
+) -> None:
     from franktheunicorn.core.models import OperatorAction
 
     edited = body.strip() != row.comment_body.strip()
@@ -955,6 +960,9 @@ def record_posted(row: ForkSetupAssessment, body: str, comment_id: int | None = 
     row.posted_at = timezone.now()
     row.posted_sha = row.head_sha
     row.forge_comment_id = comment_id
+    row.forge_comment_kind = kind
+    row.comment_retracted_at = None
+    row.comment_retract_reason = ""
     row.post_count += 1
     row.save()
     OperatorAction.objects.create(

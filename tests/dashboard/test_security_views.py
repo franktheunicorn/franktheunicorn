@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -10,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
 from franktheunicorn.core.models import SecurityReport, SecurityTriageFeedback
@@ -94,6 +96,116 @@ class TestSecurityReportList:
         assert response.status_code == 200
         assert b"Report A" in response.content
         assert b"Report B" in response.content
+
+
+#: Every bulk endpoint the list page posts to besides Re-run Triage, by URL name.
+#: They live in the folded "More bulk actions" panel; a new one goes there too.
+FOLDED_BULK_ACTIONS = (
+    "security_reverify",
+    "security_rerun_triage_failed",
+    "security_rerun_procedural",
+    "security_rerun_duplicates",
+    "security_recheck_fixed",
+    "security_check_valid_fixed",
+    "security_mine_hardening_ideas",
+    "security_match_branches",
+    "security_scan_fixed",
+    "security_check_fixes_landed",
+    "security_fix_landed_recheck",
+    "security_check_cve_fixes_landed",
+    "security_close_addressed",
+)
+
+
+@pytest.mark.django_db
+class TestSecurityReportListLayout:
+    """The reports come first: the everyday two buttons stay in view and every
+    other bulk door folds into a native <details> that says what it holds."""
+
+    @staticmethod
+    def _panel(body: str, cls: str) -> str:
+        start = body.index(f'<details class="sec-tool {cls}"')
+        return body[start : body.index("</details>", start)]
+
+    def test_everyday_buttons_stay_out_of_the_fold(self, client: Client, db: Any) -> None:
+        SecurityReportFactory()
+        body = client.get("/security/").content.decode()
+        first_fold = body.index('<details class="sec-tool')
+        assert body.index("+ New Report") < first_fold
+        rerun = reverse("dashboard:security_rerun_triage")
+        assert body.index(f'action="{rerun}"') < first_fold
+
+    def test_every_other_bulk_action_is_inside_the_bulk_panel(
+        self, client: Client, db: Any
+    ) -> None:
+        SecurityReportFactory()
+        body = client.get("/security/").content.decode()
+        panel = self._panel(body, "sec-tool-bulk")
+        missing = [
+            name
+            for name in FOLDED_BULK_ACTIONS
+            if f'action="{reverse(f"dashboard:{name}")}"' not in panel
+        ]
+        assert missing == []
+        # Grouped by what a press spends, each group headed.
+        for heading in ("Triage", "Is it fixed yet?", "Paid agents", "Close"):
+            assert f"<h4>{heading} " in panel
+
+    def test_the_fold_sits_above_the_list(self, client: Client, db: Any) -> None:
+        SecurityReportFactory(title="Path traversal in uploads")
+        body = client.get("/security/").content.decode()
+        assert body.index('class="sec-tools"') < body.index("Path traversal in uploads")
+
+    def test_import_panel_opens_only_on_an_empty_install(self, client: Client, db: Any) -> None:
+        empty = client.get("/security/").content.decode()
+        assert '<details class="sec-tool sec-tool-import" open>' in empty
+
+        SecurityReportFactory()
+        body = client.get("/security/").content.decode()
+        assert '<details class="sec-tool sec-tool-import">' in body
+        # Folded, its summary still names both doors.
+        summary = self._panel(body, "sec-tool-import").split("</summary>")[0]
+        assert "upload here" in summary and "manage.py import_security_zip" in summary
+
+    def test_an_empty_tab_is_not_an_empty_install(self, client: Client, db: Any) -> None:
+        SecurityReportFactory(status="new")
+        body = client.get("/security/?status=valid").content.decode()
+        assert '<details class="sec-tool sec-tool-import">' in body
+
+    def test_sheet_summary_says_when_an_undo_is_waiting(self, client: Client, db: Any) -> None:
+        SecurityReportFactory()
+        with patch("franktheunicorn.dashboard.views._has_sheet_undo", return_value=True):
+            body = client.get("/security/").content.decode()
+        summary = self._panel(body, "sec-tool-sheet").split("</summary>")[0]
+        # Its own span, not inside the note the phone layout hides.
+        assert '<span class="sec-tool-flag">undo available</span>' in summary
+        assert "Review with the PMC" in summary
+
+    def test_status_picker_mirrors_the_tabs_and_keeps_the_view(
+        self, client: Client, db: Any
+    ) -> None:
+        SecurityReportFactory(status="new", source_agent="xbow")
+        SecurityReportFactory(status="valid", source_agent="xbow")
+        body = client.get("/security/?status=valid&sort=newest&agent=xbow").content.decode()
+        start = body.index(
+            '<form method="get" action="/security/" class="security-sort status-picker">'
+        )
+        picker = body[start : body.index("</form>", start)]
+        assert '<option value="valid" selected>Valid (1)</option>' in picker
+        assert '<option value="new">New (1)</option>' in picker
+        assert '<option value="all">All (2)</option>' in picker
+        assert '<input type="hidden" name="sort" value="newest">' in picker
+        assert '<input type="hidden" name="agent" value="xbow">' in picker
+
+    def test_status_picker_during_a_cve_lookup_selects_no_status(
+        self, client: Client, db: Any
+    ) -> None:
+        SecurityReportFactory()
+        body = client.get("/security/?cve=CVE-2026-1234").content.decode()
+        start = body.index('class="security-sort status-picker"')
+        picker = body[start : body.index("</form>", start)]
+        assert '<option value="" selected disabled>CVE lookup: CVE-2026-1234</option>' in picker
+        assert picker.count(" selected") == 1
 
 
 @pytest.mark.django_db
@@ -223,13 +335,18 @@ class TestSecurityReportListProjectFilter:
         # The project filter is a read filter: the bulk buttons act on the agent
         # scope, not the project. The bulk buttons carry the agent scope as a
         # hidden input; a regression that scoped them to the project filter
-        # would add a hidden project input alongside it. Assert none exists.
+        # would add a project field alongside it. Assert no POST form has one.
+        # (The read-only GET forms — the project filter, the phone status
+        # picker — do carry it: picking a status mustn't drop the project.)
         spark = ProjectFactory(owner="apache", repo="spark")
         SecurityReportFactory(title="Spark finding", project=spark)
 
         body = client.get("/security/?project=apache/spark").content.decode()
 
-        assert '<input type="hidden" name="project"' not in body
+        post_forms = re.findall(r'<form method="post".*?</form>', body, re.S)
+        assert len(post_forms) >= 14
+        assert not [form for form in post_forms if 'name="project"' in form]
+        assert '<input type="hidden" name="project" value="apache/spark">' in body
 
     def test_the_note_renders_and_names_the_project_when_set(self, client: Client) -> None:
         # On an install with no agent-labelled reports the scope note is absent

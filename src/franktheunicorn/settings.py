@@ -12,8 +12,7 @@ debug flag, allowed hosts, database URL) are still read from env vars.
 import os
 from pathlib import Path
 
-import dj_database_url
-
+from franktheunicorn.config.database import database_settings
 from franktheunicorn.config.resolver import resolve_config
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -94,31 +93,9 @@ TEMPLATES = [
 WSGI_APPLICATION = "franktheunicorn.wsgi.application"
 
 # Database: honours DATABASE_URL when set, otherwise SQLite (local-first default).
-_DATABASE_URL = os.environ.get("DATABASE_URL")
-if _DATABASE_URL:
-    DATABASES = {"default": dj_database_url.parse(_DATABASE_URL)}
-else:
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.sqlite3",
-            "NAME": str(DATA_DIR / "frank.sqlite3"),
-            # The web app and worker share this file. WAL lets readers and a
-            # writer coexist, and the busy timeout makes contending writers
-            # wait instead of failing fast with "database is locked".
-            #
-            # IMMEDIATE: a transaction takes the write lock when it begins. The
-            # default (DEFERRED) starts as a reader and upgrades on its first
-            # write, and an upgrade that collides with another writer fails at
-            # once — SQLite cannot honour the busy timeout there without risking
-            # deadlock. With the worker reviewing on ten threads that collision
-            # is routine, not rare.
-            "OPTIONS": {
-                "timeout": 20,
-                "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
-                "transaction_mode": "IMMEDIATE",
-            },
-        }
-    }
+# Either way a SQLite database gets WAL, a busy timeout and IMMEDIATE
+# transactions; config/database.py says why, and why the URL path needs them too.
+DATABASES = {"default": database_settings(os.environ.get("DATABASE_URL"), DATA_DIR)}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

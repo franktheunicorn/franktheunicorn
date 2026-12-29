@@ -1,0 +1,73 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Finding precision — franktheunicorn{% endblock %}
+{% block content %}
+<h2>Finding precision</h2>
+<p class="faint" style="font-size: 0.85rem;">
+    <strong>Ruled precision</strong> is what you did in the queue: kept (approved, edited, posted) over kept + rejected.
+    <strong>Blind precision</strong> is from the audit page, where a finding is shown without its source, severity, confidence or status.
+    Trust the blind one where there is enough of it. A row is marked once it has {{ min_verdicts }} verdicts and under {{ low_precision_pct }}% say it was right.
+</p>
+
+<form method="get" class="precision-scope">
+    <label>Project
+        <select name="project" onchange="this.form.submit()">
+            <option value="">All projects</option>
+            {% for p in projects %}<option value="{{ p.pk }}"{% if project and project.pk == p.pk %} selected{% endif %}>{{ p.owner }}/{{ p.repo }}</option>{% endfor %}
+        </select>
+    </label>
+    <label>Window
+        <select name="days" onchange="this.form.submit()">
+            {% for d in day_choices %}<option value="{{ d }}"{% if d == days %} selected{% endif %}>{% if d %}last {{ d }} days{% else %}all time{% endif %}</option>{% endfor %}
+        </select>
+    </label>
+    <noscript><button class="action-btn" type="submit">Apply</button></noscript>
+    <a class="action-btn approve" href="{% url 'dashboard:finding_audit' %}{{ query }}">Audit a finding blind</a>
+    <span class="faint" style="font-size: 0.8rem;">{{ report.audited }} audited, {{ report.unaudited }} not yet</span>
+</form>
+
+{% include "dashboard/_precision_table.html" with label="Overall" rows=overall %}
+
+<h3 style="margin-top: 1.5rem;">By source</h3>
+<p class="faint" style="font-size: 0.8rem;">Each LLM backend, each <code>check:&lt;name&gt;</code>, each agent CLI. A finding two sources both raised counts for both.</p>
+{% include "dashboard/_precision_table.html" with label="Source" rows=report.by_source flag="candidate to cut" %}
+
+<h3 style="margin-top: 1.5rem;">By category</h3>
+{% include "dashboard/_precision_table.html" with label="Category" rows=report.by_category %}
+
+<h3 style="margin-top: 1.5rem;">By tier</h3>
+{% include "dashboard/_precision_table.html" with label="Tier" rows=report.by_tier %}
+
+<h3 style="margin-top: 1.5rem;">By review round</h3>
+<p class="faint" style="font-size: 0.8rem;">Where the real catches arrive. If later rounds hold their precision, re-reviews are earning their cost; if round 3 is mostly rejections, lower <code>review_rounds.max_full_rounds</code>.</p>
+{% include "dashboard/_precision_table.html" with label="Round" rows=report.by_round %}
+
+<h3 style="margin-top: 1.5rem;">Round policy and follow-up</h3>
+<table>
+    <thead><tr><th>What</th><th>Count</th><th>What it tells you</th></tr></thead>
+    <tbody>
+        <tr><td>Held back by the round policy</td><td>{{ report.held.filed }}</td><td class="faint">Past the cap, or a late nit on unchanged code.</td></tr>
+        <tr><td>&hellip; later approved by you</td><td>{{ report.held_released }}</td><td class="faint">You disagreed with the hold.</td></tr>
+        <tr><td>&hellip; audited blind: real / not real</td><td>{{ report.held.blind_real }} / {{ report.held.blind_not_real }}</td><td class="faint">Real ones here are catches the hold is costing you.</td></tr>
+        <tr><td>Marked fixed by a follow-up</td><td>{{ report.followup_fixed }}</td><td class="faint"></td></tr>
+        <tr><td>Marked declined by a follow-up</td><td>{{ report.followup_declined }}</td><td class="faint"></td></tr>
+        <tr><td>Reopened by you</td><td>{{ report.followup_reopened }}</td><td class="faint">The follow-up read was wrong.</td></tr>
+    </tbody>
+</table>
+
+<h3 style="margin-top: 1.5rem;">Where the blind read disagrees with the queue</h3>
+{% if report.disagreements %}
+<table>
+    <thead><tr><th>Finding</th><th>In the queue</th><th>Blind</th><th>Source</th></tr></thead>
+    <tbody>
+        {% for d in report.disagreements %}
+        <tr>
+            <td><a href="{% url 'dashboard:pr_detail' d.draft.pull_request_id %}#draft-{{ d.draft.pk }}">{% if d.draft.finding_ref %}{{ d.draft.finding_ref }} · {% endif %}{{ d.draft.comment_body|truncatechars:110 }}</a></td>
+            <td>{{ d.ruling }}</td><td>{{ d.verdict }}</td><td class="faint">{{ d.draft.backend_used }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p class="faint">None yet: no audited finding was kept and called not real, or rejected and called real.</p>
+{% endif %}
+{% endblock %}

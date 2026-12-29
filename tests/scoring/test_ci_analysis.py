@@ -121,6 +121,54 @@ class TestBaseFailingChecks:
 
 
 class TestExcerptLog:
+    def test_the_cleanup_after_the_failed_step_is_not_the_excerpt(self) -> None:
+        """A PySpark job's tail is container removal and ``git config``; the old
+        excerpt quoted exactly that and nothing else."""
+        log = "\n".join(
+            [
+                "Had test failures in pyspark.ml.tests.test_tuning with python3.12; see logs.",
+                "##[error]Process completed with exit code 1.",
+                *[f"Stop and remove container: {i}" for i in range(200)],
+            ]
+        )
+        out = excerpt_log(log)
+        assert "Had test failures in pyspark.ml.tests.test_tuning" in out
+        assert "Stop and remove container" not in out
+
+    def test_jvm_chatter_and_passing_cases_are_dropped(self) -> None:
+        log = "\n".join(
+            [
+                "11:21:15.392 WARN org.apache.spark.Foo: will throw runtime exception",
+                "\x1b[0m[\x1b[0m\x1b[0minfo\x1b[0m] \x1b[0m\x1b[0m\x1b[32m- passes (66 milliseconds)\x1b[0m",
+                "[info] - breaks *** FAILED *** (3 milliseconds)",
+            ]
+        )
+        assert excerpt_log(log) == "[info] - breaks *** FAILED *** (3 milliseconds)"
+
+    def test_what_names_the_failure_outranks_a_wall_of_error_looking_lines(self) -> None:
+        lines = [
+            "[info] - join nulls *** FAILED ***",
+            "  3 did not equal 2 (JoinSuite.scala:42)",
+            *[f"java.lang.IllegalStateException: expected by the test {i}" for i in range(400)],
+            *[f"filler {i}" for i in range(40)],
+        ]
+        out = excerpt_log("\n".join(lines))
+        assert len(out) <= 8_000
+        assert out.startswith("[info] - join nulls *** FAILED ***\n  3 did not equal 2")
+        assert "\n[...]\n" in out  # says where lines were skipped
+        assert out.endswith("filler 39")
+
+    def test_a_suite_list_survives_whole(self) -> None:
+        suites = [f"[error] \torg.apache.spark.sql.Suite{i}" for i in range(10)]
+        lines = [
+            *[f"java.lang.RuntimeException: noise {i}" for i in range(300)],
+            "[error] Failed tests:",
+            *suites,
+            *[f"tail {i}" for i in range(60)],
+        ]
+        out = excerpt_log("\n".join(lines))
+        assert "[error] Failed tests:\n" + "\n".join(suites) in out
+
     def test_keeps_error_context_and_tail_drops_the_rest(self) -> None:
         lines = [f"noise {i}" for i in range(500)]
         lines[100] = "Traceback (most recent call last):"

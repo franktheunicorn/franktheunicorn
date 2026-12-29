@@ -199,6 +199,15 @@ class PullRequest(models.Model):
     queue = models.CharField(max_length=50, choices=QUEUE_CHOICES, default="review")
     queues = models.JSONField(default=list, blank=True)
 
+    # The project's areas of interest this PR touches (scoring/areas.py):
+    # ``[{"name", "why", "files", "auto_review"}]`` in config order, ``[]`` for
+    # none. Written with the routing on every refresh and by ``relabel_prs``,
+    # from the config's matchers and what is already on the row — no model, no
+    # forge read. The dashboard's badges and its "Areas of Interest" tab read
+    # it. The review gates do not: they match live against the current config,
+    # so an edited area gates the next cycle rather than the next refresh.
+    areas_of_interest = models.JSONField(default=list, blank=True)
+
     # Shepherding (v2 — §2.3)
     last_shepherded_at = models.DateTimeField(null=True, blank=True)
     reviewer_comment_count = models.IntegerField(default=0)
@@ -335,6 +344,10 @@ class PullRequest(models.Model):
     # a row per attempt: the read is always "which sources is this PR missing",
     # always for one PR, and the write is once per reviewer per run.
     agent_runs = models.JSONField(default=dict, blank=True)
+    #: The highest finding sequence number ever handed out on this PR
+    #: (review/rounds.py). Kept here, not derived from the drafts, because
+    #: Regenerate deletes drafts and a frozen ref must never be issued twice.
+    finding_seq_high = models.IntegerField(default=0)
 
     class Meta:
         constraints = [
@@ -357,6 +370,16 @@ class PullRequest(models.Model):
         a double quote, so the quoted-substring match is unambiguous.
         """
         return Q(queues__icontains=f'"{queue}"') | Q(queue=queue)
+
+    @staticmethod
+    def areas_of_interest_q() -> Q:
+        """A ``Q`` matching rows that touch at least one area of interest.
+
+        A text match on the ``"name"`` key every stored match carries, for the
+        reason ``queue_filter`` is one: it reads the same on SQLite and
+        Postgres, where JSON comparisons against ``[]`` do not.
+        """
+        return Q(areas_of_interest__icontains='"name"')
 
     @property
     def moved_since_approval(self) -> bool:
@@ -450,6 +473,44 @@ class ReviewDraft(models.Model):
     edited_body = models.TextField(blank=True, default="")
     rejection_reason = models.TextField(blank=True, default="")
 
+    # Re-review rounds (review/rounds.py). The ref is frozen: a tier letter
+    # read off the severity when the finding was first filed (B blocker,
+    # M major, L low) and a per-PR sequence number, so "M2" means the same
+    # finding on every later round whatever happens to its severity or text.
+    finding_seq = models.IntegerField(null=True, blank=True)
+    finding_ref = models.CharField(max_length=16, blank=True, default="")
+    #: The round and head this finding was first filed on. Null for a draft
+    #: that predates round tracking.
+    found_round = models.IntegerField(null=True, blank=True)
+    found_sha = models.CharField(max_length=64, blank=True, default="")
+    #: Why the round policy held this back ("round-cap" / "unchanged-code").
+    #: Held findings are is_auto_suppressed, so they fold away with the rest;
+    #: approving one releases it, and this stays as the record that the
+    #: operator disagreed with the hold.
+    HELD_REASON_CHOICES = [
+        ("", "Not held"),
+        ("round-cap", "Past the full-review round cap"),
+        ("unchanged-code", "On code unchanged since the last round"),
+    ]
+    held_reason = models.CharField(
+        max_length=20, choices=HELD_REASON_CHOICES, blank=True, default=""
+    )
+    #: What a later round's follow-up read made of an earlier finding. Blank
+    #: is open. "declined" is only ever set on a posted finding — an author
+    #: cannot decline what they never saw.
+    RESOLUTION_CHOICES = [
+        ("", "Open"),
+        ("fixed", "Fixed"),
+        ("declined", "Declined"),
+    ]
+    resolution = models.CharField(max_length=16, choices=RESOLUTION_CHOICES, blank=True, default="")
+    resolution_note = models.TextField(blank=True, default="")
+    resolved_round = models.IntegerField(null=True, blank=True)
+    resolved_sha = models.CharField(max_length=64, blank=True, default="")
+    #: The operator pressed Reopen: the follow-up read was wrong about this
+    #: one, and no later round gets to rule on it again.
+    resolution_by_operator = models.BooleanField(default=False)
+
     # Statuses counted as a "live" line-level finding for surfacing on the
     # dashboard and for the draft_findings scoring signal. Excludes "rejected"
     # (operator dismissed) and "recalled" (pulled from GitHub).
@@ -466,7 +527,7 @@ class ReviewDraft(models.Model):
             line_number__isnull=False,
             is_auto_suppressed=False,
             status__in=cls.LINE_FINDING_STATUSES,
-        )
+        ) & ~Q(resolution="fixed")
 
     @classmethod
     def wipe_for_regenerate(cls, pull_request: PullRequest) -> int:
@@ -489,6 +550,15 @@ class ReviewDraft(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        constraints = [
+            # Two passes over one PR (the LLM side and an agent thread) hand
+            # out refs concurrently; this is what makes a number unique.
+            models.UniqueConstraint(
+                fields=["pull_request", "finding_seq"],
+                condition=Q(finding_seq__isnull=False),
+                name="reviewdraft_unique_finding_seq",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"Draft for {self.pull_request} @ {self.file_path}:{self.line_number}"
@@ -504,6 +574,79 @@ class ReviewDraft(models.Model):
         if self.line_number:
             url += f"R{self.line_number}"
         return url
+
+
+class FindingAudit(models.Model):
+    """A blind verdict on one finding (review/precision.py).
+
+    Given from the audit page, which shows the finding's text and code and
+    nothing about where it came from, how severe or confident it claimed to
+    be, or what happened to it. Kept apart from ``ReviewDraft.status`` on
+    purpose: that is what the operator did with the finding in the queue, this
+    is whether the finding was right, and the report is the two side by side.
+    """
+
+    VERDICT_CHOICES = [
+        ("real", "Real problem"),
+        ("not-real", "Not a real problem"),
+        ("unsure", "Can't tell"),
+    ]
+
+    draft = models.OneToOneField(ReviewDraft, on_delete=models.CASCADE, related_name="audit")
+    verdict = models.CharField(max_length=16, choices=VERDICT_CHOICES)
+    note = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return f"Audit of draft #{self.draft_id}: {self.verdict}"
+
+
+class ReviewRound(models.Model):
+    """One review of one head of a PR (review/rounds.py).
+
+    Round 1 is the first review; each later round is a review of a head the
+    previous round did not see. Two passes over the same head (the LLM side
+    and the agent threads, or a Force Run) share a round.
+    """
+
+    MODE_CHOICES = [
+        ("full", "Full"),
+        ("blockers-only", "Blockers only"),
+    ]
+
+    pull_request = models.ForeignKey(
+        PullRequest, on_delete=models.CASCADE, related_name="review_rounds"
+    )
+    number = models.IntegerField()
+    head_sha = models.CharField(max_length=64, blank=True, default="")
+    mode = models.CharField(max_length=20, choices=MODE_CHOICES, default="full")
+    #: Force Run Agents on this head: the operator asked for everything, so
+    #: the round policy holds nothing back.
+    forced = models.BooleanField(default=False)
+    #: The diff this round read, as ``{path: [[new_line, hash], ...]}`` over
+    #: its added lines, and every path it touched. What "did this code change
+    #: since the last round" is answered from — no git, so a rebase or a
+    #: force-push does not make every line look new.
+    added_lines = models.JSONField(default=dict)
+    files = models.JSONField(default=list)
+    #: False when the diff could not be fetched or was too big to keep: no
+    #: delta question is answered against this round.
+    has_snapshot = models.BooleanField(default=False)
+    #: When the follow-up read of earlier findings ran, and what it said.
+    followup_at = models.DateTimeField(null=True, blank=True)
+    followup_note = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["pull_request", "number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["pull_request", "number"], name="reviewround_unique_number"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Round {self.number} of {self.pull_request}"
 
 
 class AgentVibe(models.Model):
@@ -630,6 +773,11 @@ class OperatorAction(models.Model):
         ("dismiss_fork_setup", "Dismissed Fork Setup"),
         ("restore_fork_setup", "Restored Fork Setup"),
         ("approve_fork_workflows", "Approved Fork Workflow Runs"),
+        # Branch CI (review/branch_ci.py): the operator's call on an incident.
+        ("branch_ci_verdict", "Branch-CI Verdict"),
+        # Re-review rounds: the follow-up read called a finding fixed or
+        # declined and the operator said it was not.
+        ("reopen_finding", "Reopened Finding"),
     ]
     action_type = models.CharField(max_length=50, choices=ACTION_CHOICES)
     review_draft = models.ForeignKey(
@@ -967,6 +1115,16 @@ class CIFailureAssessment(models.Model):
     posted_at = models.DateTimeField(null=True, blank=True)
     posted_sha = models.CharField(max_length=64, blank=True, default="")
     forge_comment_id = models.BigIntegerField(null=True, blank=True)
+    # ``issue-comment`` for a conversation comment (what can be deleted again),
+    # ``review`` for the body-only review a forge without conversation comments
+    # gets instead. "" on rows from before the field; those were all issue
+    # comments, and are read as one.
+    forge_comment_kind = models.CharField(max_length=20, blank=True, default="")
+    # When frank took ``forge_comment_id`` back off the PR and why — the head
+    # moved past the commit it was about, CI went green, or the fork's setup
+    # started working (review/comment_cleanup.py). Cleared by the next post.
+    comment_retracted_at = models.DateTimeField(null=True, blank=True)
+    comment_retract_reason = models.CharField(max_length=200, blank=True, default="")
     post_count = models.IntegerField(default=0)
 
     created_at = models.DateTimeField(default=timezone.now)
@@ -1111,6 +1269,16 @@ class ForkSetupAssessment(models.Model):
     posted_at = models.DateTimeField(null=True, blank=True)
     posted_sha = models.CharField(max_length=64, blank=True, default="")
     forge_comment_id = models.BigIntegerField(null=True, blank=True)
+    # ``issue-comment`` for a conversation comment (what can be deleted again),
+    # ``review`` for the body-only review a forge without conversation comments
+    # gets instead. "" on rows from before the field; those were all issue
+    # comments, and are read as one.
+    forge_comment_kind = models.CharField(max_length=20, blank=True, default="")
+    # When frank took ``forge_comment_id`` back off the PR and why — the head
+    # moved past the commit it was about, CI went green, or the fork's setup
+    # started working (review/comment_cleanup.py). Cleared by the next post.
+    comment_retracted_at = models.DateTimeField(null=True, blank=True)
+    comment_retract_reason = models.CharField(max_length=200, blank=True, default="")
     post_count = models.IntegerField(default=0)
     approved_at = models.DateTimeField(null=True, blank=True)
     approved_run_ids = models.JSONField(default=list, blank=True)
@@ -2377,20 +2545,255 @@ class EmailScanRecord(models.Model):
         return f"EmailScanRecord({self.action}): {self.subject[:60]}"
 
 
+class BranchCISeries(models.Model):
+    """One CI series on one of a project's own branches (review/branch_ci.py).
+
+    A series is one workflow, on one branch, for one event: Spark's push
+    ``Build`` on master is one, its nightly "Build (branch-3.5, ...)" on master
+    another. Runs of a series are comparable — the same jobs against the next
+    commit — which is what makes "it was green, now it is red" mean something.
+    ``target_branch`` is the branch the runs actually test: the run's own
+    branch for a push, but a scheduled build on master that names a release
+    line in its workflow name tests that release line, and its suspects are
+    that branch's commits.
+    """
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="branch_ci_series")
+    branch = models.CharField(max_length=255)
+    target_branch = models.CharField(max_length=255, blank=True, default="")
+    workflow_id = models.BigIntegerField()
+    workflow_name = models.CharField(max_length=255, blank=True, default="")
+    workflow_path = models.CharField(max_length=255, blank=True, default="")
+    event = models.CharField(max_length=40)
+
+    # The newest completed run that gave a verdict (green or red).
+    last_run_id = models.BigIntegerField(null=True, blank=True)
+    last_run_url = models.CharField(max_length=500, blank=True, default="")
+    last_head_sha = models.CharField(max_length=64, blank=True, default="")
+    last_conclusion = models.CharField(max_length=30, blank=True, default="")
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    # The newest green run, which is where a breakage's suspect range starts.
+    last_green_run_id = models.BigIntegerField(null=True, blank=True)
+    last_green_sha = models.CharField(max_length=64, blank=True, default="")
+    last_green_at = models.DateTimeField(null=True, blank=True)
+
+    checked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    objects: models.Manager[BranchCISeries] = models.Manager()
+
+    class Meta:
+        ordering = ["project", "branch", "workflow_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "branch", "workflow_id", "event"],
+                name="unique_branch_ci_series",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workflow_name or self.workflow_path} on {self.branch} ({self.event})"
+
+    @property
+    def tested_branch(self) -> str:
+        return self.target_branch or self.branch
+
+    @property
+    def is_red(self) -> bool:
+        return bool(self.last_conclusion) and self.last_conclusion != "success"
+
+
+class BranchCIIncident(models.Model):
+    """One breakage of a :class:`BranchCISeries`: from its first red run to green again.
+
+    Opened when a series' newest verdict is red and none is open; closed by the
+    series' next green run. ``suspects`` are the commits that landed on the
+    tested branch between the last green run and the first red one, each
+    ``{"sha", "title", "author", "url", "committed_at", "files", "score",
+    "why"}`` — ``score``/``why`` are the file-overlap layer's reading of the
+    logs. ``root_causes`` is the dig: ``{"jobs", "category", "cause",
+    "culprit", "confidence", "summary", "next_step", "evidence", "source",
+    "url"}`` with ``category`` from ``CI_FAILURE_CATEGORIES`` and ``cause``
+    from ``BRANCH_CI_CAUSES``.
+
+    ``operator_verdict`` is the operator's, never the machine's: "it's a
+    flake" / "it's real" count for or against the jobs in ``CICheckHistory``,
+    the same ledger the CI Failures queue learns from.
+    """
+
+    STATUS_CHOICES = [("open", "Open"), ("resolved", "Back to green")]
+    DIG_STATUS_CHOICES = [
+        ("pending", "Not dug into yet"),
+        ("dug", "Dug into"),
+        ("failed", "Dig failed"),
+    ]
+    VERDICT_CHOICES = [
+        ("", "No verdict"),
+        ("flake", "It's a flake"),
+        ("real", "It's a real breakage"),
+        ("wrong-culprit", "Wrong culprit"),
+    ]
+
+    #: Dig attempts after which the sweep stops retrying a failing one.
+    MAX_DIG_ATTEMPTS = 3
+
+    series = models.ForeignKey(BranchCISeries, on_delete=models.CASCADE, related_name="incidents")
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, related_name="branch_ci_incidents"
+    )
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="open", db_index=True)
+
+    first_bad_run_id = models.BigIntegerField()
+    first_bad_run_url = models.CharField(max_length=500, blank=True, default="")
+    first_bad_sha = models.CharField(max_length=64, blank=True, default="")
+    first_bad_at = models.DateTimeField(null=True, blank=True)
+    latest_bad_run_id = models.BigIntegerField(null=True, blank=True)
+    latest_bad_run_url = models.CharField(max_length=500, blank=True, default="")
+    latest_bad_sha = models.CharField(max_length=64, blank=True, default="")
+    latest_bad_at = models.DateTimeField(null=True, blank=True)
+    # Red runs of the series seen since it opened (min_failed_runs counts these).
+    red_runs = models.IntegerField(default=1)
+    last_good_run_id = models.BigIntegerField(null=True, blank=True)
+    last_good_sha = models.CharField(max_length=64, blank=True, default="")
+    last_good_at = models.DateTimeField(null=True, blank=True)
+
+    failing_jobs = models.JSONField(default=list, blank=True)
+    # Suites / test cases the failed jobs' logs name. The CI Failures queue
+    # matches a PR's red run against these as well as the job names, because a
+    # nightly's jobs are not named like a PR build's.
+    failed_tests = models.JSONField(default=list, blank=True)
+    suspects = models.JSONField(default=list, blank=True)
+    # Why the suspect list is what it is: none landed, the range was cut, no
+    # green run to start from.
+    suspects_note = models.CharField(max_length=300, blank=True, default="")
+    root_causes = models.JSONField(default=list, blank=True)
+    # One of BRANCH_CI_CAUSES, or "mixed", for the row's chip.
+    cause = models.CharField(max_length=20, blank=True, default="")
+    culprit_sha = models.CharField(max_length=64, blank=True, default="")
+    summary = models.TextField(blank=True, default="")
+    dig_status = models.CharField(max_length=20, choices=DIG_STATUS_CHOICES, default="pending")
+    dig_error = models.CharField(max_length=500, blank=True, default="")
+    dig_attempts = models.IntegerField(default=0)
+    backend_used = models.CharField(max_length=100, blank=True, default="")
+    dug_at = models.DateTimeField(null=True, blank=True)
+
+    # Whether the breakage alert was raised (an Alert row exists for it).
+    alerted = models.BooleanField(default=False)
+
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_run_id = models.BigIntegerField(null=True, blank=True)
+    resolved_run_url = models.CharField(max_length=500, blank=True, default="")
+    resolved_sha = models.CharField(max_length=64, blank=True, default="")
+
+    operator_verdict = models.CharField(
+        max_length=20, choices=VERDICT_CHOICES, blank=True, default=""
+    )
+    operator_note = models.TextField(blank=True, default="")
+
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    objects: models.Manager[BranchCIIncident] = models.Manager()
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["project", "status"])]
+
+    def __str__(self) -> str:
+        return f"Branch CI incident: {self.series} [{self.status}]"
+
+    @property
+    def gave_up(self) -> bool:
+        return self.dig_status != "dug" and self.dig_attempts >= self.MAX_DIG_ATTEMPTS
+
+
+class BranchCIBisect(models.Model):
+    """One bisect of a :class:`BranchCIIncident`: which commit in its range broke it.
+
+    ``review/branch_bisect.py``. The commits between the last green run and
+    the first red one are checked out one at a time and only the part that
+    failed is re-run on them, in the test runner's container. ``targets`` is
+    one entry per narrowed command: ``{"key", "label", "kind", "command",
+    "jobs", "needs_build", "fail_pattern", "why", "verdict", "culprit",
+    "parent", "candidates", "steps", "note"}``, with each step ``{"sha",
+    "outcome", "why", "exit_code", "seconds", "tail"}`` and ``outcome`` one
+    of pass / fail / skip. It is rewritten after every step, so a running
+    bisect shows how far it got.
+
+    ``verdict`` is the best answer any target reached. "confirmed" means
+    this container saw the culprit fail and its parent pass. It is the one
+    verdict that changes the incident: it replaces the dig's guess at the
+    culprit.
+    """
+
+    STATUS_CHOICES = [
+        ("running", "Running"),
+        ("done", "Done"),
+        ("skipped", "Not run"),
+        ("failed", "Failed"),
+    ]
+    VERDICT_CHOICES = [
+        ("", "No answer"),
+        ("confirmed", "Culprit confirmed"),
+        ("narrowed", "Narrowed down"),
+        ("not-reproduced", "Did not reproduce"),
+        ("predates-range", "Fails before the range too"),
+        ("inconclusive", "Inconclusive"),
+    ]
+    TRIGGER_CHOICES = [("auto", "After the dig"), ("operator", "Operator")]
+
+    incident = models.ForeignKey(BranchCIIncident, on_delete=models.CASCADE, related_name="bisects")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="running")
+    verdict = models.CharField(max_length=20, choices=VERDICT_CHOICES, blank=True, default="")
+    trigger = models.CharField(max_length=20, choices=TRIGGER_CHOICES, default="auto")
+
+    good_sha = models.CharField(max_length=64, blank=True, default="")
+    bad_sha = models.CharField(max_length=64, blank=True, default="")
+    range_size = models.IntegerField(default=0)
+
+    culprit_sha = models.CharField(max_length=64, blank=True, default="")
+    culprit_title = models.CharField(max_length=300, blank=True, default="")
+    culprit_author = models.CharField(max_length=200, blank=True, default="")
+
+    targets = models.JSONField(default=list, blank=True)
+    runs_used = models.IntegerField(default=0)
+    max_runs = models.IntegerField(default=0)
+    note = models.CharField(max_length=1000, blank=True, default="")
+
+    started_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    objects: models.Manager[BranchCIBisect] = models.Manager()
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"Bisect of incident #{self.incident_id} [{self.status} {self.verdict}]".strip()
+
+
 class Alert(models.Model):
     """An alert-mode notification raised by the worker.
 
-    Two kinds today: someone else's PR overlaps work the operator has in
-    flight ("working-overlap"), and a security report is sitting in the
-    queue or in triage ("security-report"). Rows double as the dedup
-    ledger — ``dedup_key`` is unique, so each PR/report alerts at most
-    once — and as the audit log of what frank emailed (or would have
-    emailed, when no recipient is configured).
+    Five kinds today: someone else's PR overlaps work the operator has in
+    flight ("working-overlap"), a security report is sitting in the queue
+    or in triage ("security-report"), CI broke ("branch-ci-failure") or
+    recovered ("branch-ci-recovered") on one of a project's own branches,
+    and a bisect of that breakage found an answer ("branch-ci-bisected").
+    Rows double as the dedup ledger — ``dedup_key`` is unique, so each
+    PR/report/incident alerts at most once per kind — and as the audit log
+    of what frank emailed (or would have emailed, when no recipient is
+    configured).
     """
 
     ALERT_TYPE_CHOICES = [
         ("working-overlap", "Working Overlap"),
         ("security-report", "Security Report"),
+        ("branch-ci-failure", "Branch CI Broken"),
+        ("branch-ci-recovered", "Branch CI Green Again"),
+        ("branch-ci-bisected", "Branch CI Bisected"),
     ]
 
     alert_type = models.CharField(max_length=30, choices=ALERT_TYPE_CHOICES)
@@ -2408,6 +2811,11 @@ class Alert(models.Model):
     security_report = models.ForeignKey(
         SecurityReport, on_delete=models.CASCADE, related_name="alerts", null=True, blank=True
     )
+    branch_ci_incident = models.ForeignKey(
+        BranchCIIncident, on_delete=models.CASCADE, related_name="alerts", null=True, blank=True
+    )
+    # Where to look, when it is not a PR's page (a workflow run, for branch CI).
+    url = models.CharField(max_length=500, blank=True, default="")
 
     title = models.CharField(max_length=500)
     # Human-readable reason strings, e.g. which files overlap which of the
@@ -2456,6 +2864,13 @@ class WorkerCommand(models.Model):
         ("classify_pr_ci", "Classify a PR's CI failure and draft the fix for its author"),
         ("diagnose_fork_setup", "Read a PR's fork and say why its CI never ran"),
         ("scan_fork_setup", "Sweep: find PRs whose CI never ran because of fork setup"),
+        ("scan_branch_ci", "Sweep: CI on the projects' own branches; dig into breakages"),
+        ("dig_branch_ci", "Dig into one branch-CI breakage again"),
+        ("bisect_branch_ci", "Bisect one branch-CI breakage on the failed part"),
+        (
+            "retract_stale_comments",
+            "Sweep: delete posted CI-failure / fork-setup comments that no longer apply",
+        ),
     ]
 
     STATUS_CHOICES = [

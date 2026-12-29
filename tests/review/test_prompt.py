@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from franktheunicorn.review.prompt import build_system_prompt, build_user_message
+from franktheunicorn.review.prompt import (
+    MATCHED_AREAS_HEADING,
+    build_system_prompt,
+    build_user_message,
+    format_matched_areas_section,
+)
 from tests.conftest import make_pr_context
 
 
@@ -115,6 +120,32 @@ class TestBuildSystemPrompt:
         prompt = build_system_prompt(ctx)
         assert "Areas of interest" not in prompt
 
+    def test_matched_areas_stay_out_of_the_system_prompt(self) -> None:
+        # The system prompt is per-project and cached across PRs; what this PR
+        # matched is per-PR and belongs in the user message.
+        listed = ["UDF transpilation — ask about ANSI parity"]
+        matched = ["UDF transpilation: ask about ANSI parity (matched: `*Transpil*`)"]
+        with_match = build_system_prompt(
+            make_pr_context(review_areas_of_interest=listed, matched_areas_of_interest=matched)
+        )
+        without = build_system_prompt(make_pr_context(review_areas_of_interest=listed))
+        assert with_match == without
+
+
+class TestFormatMatchedAreasSection:
+    def test_empty(self) -> None:
+        assert format_matched_areas_section(None) == ""
+        assert format_matched_areas_section([]) == ""
+        assert format_matched_areas_section(["", "  "]) == ""
+
+    def test_one_bullet_per_area(self) -> None:
+        section = format_matched_areas_section(["  UDF transpilation ", "AI functions"])
+        assert section.splitlines() == [
+            MATCHED_AREAS_HEADING,
+            "  - UDF transpilation",
+            "  - AI functions",
+        ]
+
 
 class TestBuildUserMessage:
     def test_includes_pr_metadata(self) -> None:
@@ -124,6 +155,27 @@ class TestBuildUserMessage:
         assert "Fix flaky test" in msg
         assert "alice" in msg
         assert "apache/spark" in msg
+
+    def test_matched_areas_are_pointed_out_ahead_of_the_fences(self) -> None:
+        transpilation = (
+            "UDF transpilation: ask about ANSI parity (matched: changed files match `*Transpil*`)"
+        )
+        ctx = make_pr_context(matched_areas_of_interest=[transpilation, "AI functions"])
+        msg = build_user_message("diff content", ctx, nonce="n0nce")
+        assert MATCHED_AREAS_HEADING in msg
+        assert "  - UDF transpilation: ask about ANSI parity" in msg
+        assert "  - AI functions" in msg
+        # Trusted header text: before anything the contributor wrote.
+        assert msg.index(MATCHED_AREAS_HEADING) < msg.index("PR description")
+        assert msg.index(MATCHED_AREAS_HEADING) < msg.index("diff content")
+
+    def test_no_matched_areas_leaves_the_message_as_it_was(self) -> None:
+        plain = build_user_message("diff content", make_pr_context(), nonce="n0nce")
+        empty = build_user_message(
+            "diff content", make_pr_context(matched_areas_of_interest=[]), nonce="n0nce"
+        )
+        assert plain == empty
+        assert "areas of interest" not in plain
 
     def test_includes_diff(self) -> None:
         ctx = make_pr_context()

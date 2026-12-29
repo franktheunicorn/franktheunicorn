@@ -29,6 +29,20 @@ src/franktheunicorn/
       commands/      # Django management commands + CLI entry points
   scoring/           # Interest scoring, moderation flags, blame analysis,
                      #   collaborator detection, custom scoring functions.
+                     #   areas.py matches a PR against the project's
+                     #   review_areas_of_interest: an entry is a sentence
+                     #   (prompt text only) or a mapping with paths /
+                     #   keywords / title_keywords / labels / weight /
+                     #   auto_review (config.models.AreaOfInterest). Pure and
+                     #   deterministic, no model: paths by signals.path_matches,
+                     #   keywords case-insensitively at the start of a word.
+                     #   One match feeds four things — the area_of_interest
+                     #   signal, PullRequest.areas_of_interest (written by the
+                     #   poller's routing step, so relabel_prs refreshes it;
+                     #   the badges, the Areas of Interest tab and the digest
+                     #   read it), the "this PR touches…" block in the review
+                     #   and agent-CLI prompts, and, only for an area that
+                     #   sets auto_review, the review gates.
                      #   merge_readiness.py is the "Almost Ready to Merge"
                      #   queue: which open PRs probably deserve an LGTM or a
                      #   merge right now. Not a PullRequest.queue value — it
@@ -96,7 +110,19 @@ src/franktheunicorn/
                      #   then the built-in Spark table keyed on build_and_test.yml's
                      #   job and step names, then a short generic one), the base
                      #   branch, and one model call per PR for what is left. A
-                     #   rule-explained PR costs no model call. The model returns a
+                     #   rule-explained PR costs no model call. What the model
+                     #   and rules read: each failed job's log excerpt cut at
+                     #   the last `##[error]` (what follows is cleanup) with
+                     #   JVM WARN/INFO chatter dropped, *and* its annotations —
+                     #   GitHub's only record of a runner that died or a job
+                     #   stopped at its time limit. A test reporter's check run
+                     #   (Spark's `Report test results`) lists among a run's
+                     #   jobs with no steps; it is `reporter`, its annotations
+                     #   are every failed test of the run, and log-less jobs of
+                     #   that run fold into its finding. A `run_wide` rule
+                     #   (no previous sha, sync conflict) does the same for
+                     #   log-less jobs at its step. Logs are spread one per
+                     #   distinct failed step before a second of any. The model returns a
                      #   category, cause and fix per root cause, never the comment:
                      #   compose_comment assembles it, so the greeting and sign-off
                      #   are the project's and a log line cannot become the text.
@@ -115,19 +141,57 @@ src/franktheunicorn/
                      #   counts for or against that job. Rule order is cause-first
                      #   (rules_for): Spark sync/infra/download/JDK-API signatures,
                      #   then compile, then the per-step lint table; `late` rules
-                     #   (hangs, aborted suites, UI tests, old client) run only
-                     #   after the test layer, which reads failed tests off the
-                     #   logs and the `Report test results` annotations
-                     #   (distributed to their shard by the GitHub client) and
-                     #   asks: is that test in the PR's diff (pr), or failing on
-                     #   other authors' PRs this week (flake)? The GitHub client
-                     #   also reads through a stale `Build` mirror to the fork run.
+                     #   (hangs, aborted suites, UI tests, old client, a plain
+                     #   cancel) run only after the test layer, which takes the
+                     #   failed tests off the log or the reporter's suites
+                     #   (failure_tests) and asks: is that test in the PR's diff
+                     #   (pr), or failing on other authors' PRs this week
+                     #   (flake)? The GitHub client also reads through a stale
+                     #   `Build` mirror to the fork run.
                      #   "Merge base in + comment" (update-branch, needs maintainer
                      #   edits on a fork) is offered only when every finding is a
                      #   flake or pre-existing; opening a row live-checks for a
                      #   push since the failed run; `classify_ci_failures
                      #   --reclassify-all` / the tab's "Re-classify all" re-queue
                      #   every pending row after a rules change.
+                     #   rounds.py is re-review rounds: what a second, third,
+                     #   tenth review of one PR may add. A ReviewRound is one
+                     #   review of a head the previous round did not see (two
+                     #   passes over one head share it; a gate-declined push is
+                     #   not a round). Every finding gets a frozen ref when first
+                     #   filed — tier letter off its severity then (B critical,
+                     #   M important, L the rest) plus a per-PR sequence — by
+                     #   apply_round_policy, which runs over whatever is
+                     #   un-numbered at the end of process_pr (and lazily from
+                     #   the PR page), so all five draft-creating paths are
+                     #   covered without knowing about rounds. The same pass
+                     #   holds what the round may not add: past max_full_rounds
+                     #   (3) only critical is filed; in a re-review round below
+                     #   it, a new finding under late_min_severity on code
+                     #   unchanged since the last round. "Unchanged" is read off
+                     #   the two rounds' diffs (hashes of their added lines on
+                     #   the ReviewRound row), not git — a rebase makes every
+                     #   line new to `git diff old..new`. Held = kept,
+                     #   is_auto_suppressed with held_reason, released by
+                     #   Approve; Force Run Agents holds nothing. run_followup
+                     #   (task review_followup, one call per re-review round
+                     #   with open earlier findings) marks each fixed / declined
+                     #   / open; "declined" only for a posted finding, "fixed"
+                     #   leaves line_finding_q and the post selection, Reopen is
+                     #   sticky, and a reviewer raising a fixed finding again
+                     #   puts it back (resurface, from both dedup gates). The
+                     #   sequence's high-water mark is PullRequest.
+                     #   finding_seq_high, since Regenerate deletes drafts. round_summary is the PR page's panel, including
+                     #   the "yours to decide" line once the cap is passed with
+                     #   a B or M still open.
+                     #   precision.py is the finding-precision report (/precision/):
+                     #   per source, category, tier and round, ruled precision
+                     #   (kept over kept + rejected in the queue) beside blind
+                     #   precision from /precision/audit/, which shows a random
+                     #   finding of any status — held and fixed included — with
+                     #   no source, severity, confidence or status, and stores
+                     #   the verdict as a FindingAudit. Measurement only: it
+                     #   flags a source, the operator edits llm_checks.
                      #   fork_setup.py is the "Fork Setup" queue: an open PR whose
                      #   CI never ran. Two sides. The author's fork: on Spark the
                      #   `Build` check is written `action_required` ("PR build
@@ -162,6 +226,83 @@ src/franktheunicorn/
                      #   button sweeps every project. Post re-reads live (open,
                      #   same head, setup check still there); Approve re-lists
                      #   live and approves only what still waits on that head.
+                     #   comment_cleanup.py takes a comment the operator posted
+                     #   from either tab back down once it no longer applies: the
+                     #   head moved past posted_sha, CI passed on that commit, or
+                     #   (fork setup) no action_required check is left. Only the
+                     #   stored forge_comment_id, only on an open PR, only after a
+                     #   live read; the retract_stale_comments sweep (bulk, every
+                     #   10 minutes while one is up) and the post buttons call it.
+                     #   branch_ci.py is "Branch CI": CI on the projects' own
+                     #   branches, for the maintainer — master plus the active
+                     #   release lines (branch_patterns, active_within_days).
+                     #   The unit is a *series* (BranchCISeries: one workflow,
+                     #   one branch, one event — push or schedule), not a
+                     #   commit: Spark's per-branch nightlies run on master and
+                     #   say in the workflow name which branch they built
+                     #   ("Build (branch-3.5, ...)", tested_branch), so a
+                     #   master commit's red checks often say nothing about
+                     #   master. A series whose newest verdict is red opens a
+                     #   BranchCIIncident; its next green run resolves it
+                     #   (cancelled/skipped are no verdict). The dig runs from
+                     #   the same sweep: the first red run's failed jobs
+                     #   (get_workflow_run_failures), the suspects (a compare
+                     #   for a push series, a time window on the tested branch
+                     #   for a scheduled one, each with its files), the CI
+                     #   Failures rules for *what* (ci_failure.rules_for, setup
+                     #   rules skipped), score_suspects' log-path / failed-suite
+                     #   overlap for *who*, CICheckHistory for flakes, "the same
+                     #   sha was green before" for nothing-landed, and one
+                     #   model call per incident for what is left — a culprit
+                     #   sha the model names must be one of the suspects. The
+                     #   alert (alerts/service.py, branch-ci-failure / -recovered)
+                     #   waits for the dig or a first failed attempt, so the
+                     #   email names the culprit. Into the CI Failures queue:
+                     #   ci_failure.classify reads open_breakages for the PR's
+                     #   base branch, and a failure the incident explains (same
+                     #   job, or a failed suite both logs name) becomes
+                     #   base-broken with rule "branch-ci:<pk>" — never naming
+                     #   the culprit, which is the maintainer's lead, not text
+                     #   for a comment on somebody else's PR; a dig re-queues
+                     #   the pending drafts it explains (requeue_affected). The
+                     #   sweep is the targetless scan_branch_ci at bulk
+                     #   priority, queued from every main-thread turn when a
+                     #   project is due (runner._schedule_branch_ci; is_due
+                     #   remembers a sweep that found nothing in memory, or it
+                     #   would be due every minute). branch_ci.enabled defaults
+                     #   on: forge reads, conditional, plus one model call per
+                     #   *new* breakage — rare, and the reason the feature
+                     #   exists. GitHub only; other forges log and skip.
+                     #   branch_bisect.py proves the culprit: check out commits
+                     #   in the incident's range and re-run *only the failed
+                     #   part* in the test runner's container (run_command: the
+                     #   offline build cache, --network=none). plan_targets
+                     #   picks, per failure, first answer wins: a project rule
+                     #   (branch_ci.bisect.commands), then on Spark the failed
+                     #   suite as `build/sbt '<project>/testOnly <Suite>'`
+                     #   (project read off the suite module's pom.xml
+                     #   artifactId), the PySpark module via run-tests
+                     #   --testnames (after build_command), the module that
+                     #   stopped compiling (<project>/Test/compile), the lint
+                     #   step's script; then pytest node ids anywhere. One
+                     #   target per failure, deduped by command, so nine jobs
+                     #   dead on one compile error are one compile. bisect_target
+                     #   reproduces at the bad end first (a pass is
+                     #   "not-reproduced", stop), tries the dig's culprit and
+                     #   its parent (2 runs when the dig was right), then
+                     #   binary-searches the first-parent chain; a build that
+                     #   fails, a timeout or an exit without the failure in the
+                     #   output is SKIP (git bisect skip), never blamed, and the
+                     #   last green commit is re-run only when the answer rests
+                     #   on it. One BranchCIBisect row per run, rewritten after
+                     #   every step. "confirmed" (culprit failed, parent passed,
+                     #   both here) is the one verdict that changes the
+                     #   incident (confidence "confirmed", kept across a
+                     #   re-dig) and raises branch-ci-bisected. The sweep
+                     #   queues one automatic bisect per project at a time
+                     #   (bisect_branch_ci, bulk); the incident page's button is
+                     #   interactive. Gated on tests.enabled and Docker, which
+                     #   are the opt-in, so bisect.enabled defaults on.
   backends/          # Forge clients (GitHub, Gitea, GitLab) + posters
   personalities/     # Reviewer voice loader (markdown personalities)
   security/          # Security-report triage pipeline (CVE lookup,
@@ -435,6 +576,8 @@ The anti-pattern list is the primary feedback mechanism — not a side feature. 
 - `pytest` + `pytest-django`. Target **90%+ coverage** — enforced in CI.
 - `factory_boy` for model fixtures. DRY test data — never duplicate factory definitions.
 - `responses` or `httpx-mock` for HTTP mocking.
+- No test reaches a git remote or the install's own clones: the root `conftest.py` sets `GIT_ALLOW_PROTOCOL=file` (git refuses `https`/`ssh` at once) and points `FRANK_REPOS_DIR` at an empty scratch directory. Build the repositories a test needs under `tmp_path`, and stub `_ensure_fresh_repo` / `ensure_repo` when the clone is not what is under test.
+- No test uses the network either: the same `conftest.py` refuses an HTTP request, a socket connection or a DNS lookup made from Python to anything but this machine, and fails the test naming the destination (also when the code under test swallowed the refusal or made the request on another thread). Give the code a recorded answer instead: `httpx_mock` or `httpx.MockTransport` for an HTTP client, a patch for anything else, payloads under `tests/**/fixtures/` with a note of where and when they were recorded. `live_llm` tests are let through. A subprocess is not seen, so a test that shells out to anything but git stubs the command.
 - Every `DataFetcher` has three test files: `test_*_api.py`, `test_*_scrape.py`, `test_*_integration.py`.
 - Contract tests: parametrize the same test across API and scrape implementations.
 - Use `review-agent record-fixtures` to generate test fixtures from live data, then redact tokens.
@@ -451,15 +594,20 @@ The anti-pattern list is the primary feedback mechanism — not a side feature. 
 - **Draft-only by default.** Posting to GitHub requires the operator clicking approve. The default `posting.mode` is `draft-only`. `review/auto_poster.py` exists for the v1.5 confidence-gated path but is *not wired* into the worker — it only fires when a project explicitly sets `posting.mode = "confidence-gated"` and the triple gate (mode + confidence threshold + tone guard) passes. New review-pipeline features should keep the default draft-only path intact.
 - **Graceful feature gates.** Every optional feature (CodeRabbit, email, tests, JIRA, community search, Sentry) must degrade gracefully when not configured. Check config before using; skip silently, don't error.
 - **A flag is not a gate if something explicit is already in front of it.** As of 2026-08-28 `security_triage.enabled` and `security_triage.verifier.enabled` default **true**. Neither does anything until a report exists (which takes a paste, an import, or a configured inbox) and, for the verifier, until somebody presses the Verify button or passes `--verify`. Those are the consent: explicit, per-report, unreachable by accident. Putting a config flag in front of them made two things in series for one action, and the flag was the invisible one — an import with the checkbox ticked queued nothing and logged why to a worker log nobody was tailing. When adding a feature, ask whether the flag guards anything the user's own action doesn't; if not, default it on and spend the effort on the message when it genuinely can't run. Two things stay off and are not up for this argument: `sandbox_enabled` executes proof-of-concept code a stranger emailed you, and `email.enabled` cannot work without IMAP credentials.
-- **SQLite is first-class.** Don't use Postgres-specific features. Test against SQLite. The `DATABASE_URL` env var switches to Postgres but SQLite must always work.
+- **SQLite is first-class.** Don't use Postgres-specific features. Test against SQLite. The `DATABASE_URL` env var switches to Postgres but SQLite must always work. A SQLite database gets WAL, a 20 s busy timeout and IMMEDIATE transactions wherever it was named — the default file or a `sqlite://` `DATABASE_URL` — from the one place that builds `DATABASES` (`config/database.py`). Without them a transaction that reads and then writes fails at once with "database is locked" when another thread is writing, and the poll, the review runners and the watcher all do exactly that.
 - **No Docker socket in web container.** Only the worker container accesses Docker for test execution and the security sandbox. The web container never spawns containers. `run_dual_tests` and `security_report_sandbox` both enqueue a `WorkerCommand` and return immediately — the worker-queue refactor that used to be described here as in flight has landed, and `views.py` no longer imports `threading` at all. Eight endpoints still do their work in-request rather than in the worker: `security_report_upload` (the whole zip import, one transaction — measured at 166ms end to end for a real 265-entry scanner archive, of which 43ms is the scan-archive expansion; bounded by the 8 MB upload cap), `security_archive_drop` (a bulk delete — 44ms for 143 rows), `security_archive_set_agent` (one bulk UPDATE relabelling an archive's reports, the drop's shape), `security_report_cve_check` (a synchronous NVD call), `security_report_export_csv` (a streaming read — `StreamingHttpResponse` over a `.iterator()`, so it never materialises the file), `security_report_import_csv` (one transaction over at most a few thousand rows, bounded by the same 8 MB upload cap), `security_report_fix` / `security_recheck_fixed` (the Cursor cloud-agent launches — one POST each; the run lives on Cursor's infra, and for the recheck the waiting is the `poll_security_rechecks` worker command), and `security_report_fix_refresh` (one API GET plus a `git ls-remote`). None spawns a container, so none needs the Docker socket, but the zip upload and the NVD call would be better as `WorkerCommand`s.
 - **Committers are read off the forge once per boot.** A project's `committer_teams` (`apache/spark-committers` — team members, needs an org member's token) and, only when no team could be read, `committer_repos` (`apache/spark` — everyone with write access via `collaborators?affiliation=all&permission=push`, which needs a write-access token and also counts org owners) are read by `worker/committers.py` at worker boot and stored on `Project.committers_cache`. Every reader goes through `core.committers.project_committers` / `committers_for_pr`, the union with the config's hand-written `committers` — never `pc.committers` directly. An unreadable repo is a WARNING naming the fix; if none can be read the stored list stays. Org membership is not committership (every ASF committer is an `apache` MEMBER): the dashboard bolds an approver whose `author_association` is MEMBER/OWNER and adds `*` only for a committer (`scoring/reviewer_standing.py`). Committer-authored PRs are never skipped from review; the CI-failure pass's `skip_committers` (default off since 2026-12) is the one place they can be left out.
+- **An area of interest matches by rule; `auto_review` is the one switch that spends.** `scoring/areas.py` decides which `review_areas_of_interest` entries a PR touches from its changed files, title, description and labels — no model, so it runs on every PR and answers the same way twice. Every match scores, badges and is pointed out to the reviewer. Only an area that sets `auto_review: true` changes *whether* a PR is reviewed: it is an `interest_reason` (the full review under `triage` and `minimize_reviews` without the cheap call) and it passes `mentioned_or_authored`. It defaults off because an area broad enough to be a useful badge is not one to hand a standing order for reviews. The model-judged path is still there and still sees every area (`ProjectConfig.area_descriptors()` — never interpolate the `AreaOfInterest` objects); the triage names the areas it found. Three things to keep when touching this: the matched block goes in the *user* message, not the system prompt (the prefix cache covers the system prompt across every PR of a project); it is built from `AreaMatch.why_trusted()` — the config's own patterns and keywords — never from the contributor's file names, which `why()` shows on the dashboard only; and it joins the sub-check input fingerprint only when non-empty, so a project with no areas keeps every stored fingerprint. There is no learning loop: disagreeing with a match is a YAML edit, applied to every open PR by `manage.py relabel_prs`.
 - **Blame: run fresh, don't cache.** Run `git blame` on the base branch for changed files each time. No blame cache.
 - **The almost-ready queue never merges or approves on its own.** `scoring/merge_readiness.py` ranks; every forge write (the LGTM review, the "please rebase" comment, the merge) is a button the operator presses, and the merge button only exists where `merge_queue.enabled` already is. The queue's job is to be wrong in a way that teaches it: "not ready" always asks why, and the answer changes the next ranking (`MergeReadinessFeedback`, `CICheckHistory`). Don't add a signal here without deciding how the operator's disagreement with it gets recorded.
-- **The CI Failures queue never comments on its own.** `review/ci_failure.py` classifies and drafts; the comment goes out when the operator presses Post, after a live re-read of the PR (still open, same head, still red) — a draft can be hours old, and "your CI is failing" on a PR whose author just fixed it is worse than silence. The automatic half (`ci_failure.enabled`, on by default since 2026-12 — nothing in front of it posts, and rule-explained failures cost no model call) only finds and classifies. It runs independently of the review gates and of merge readiness: a PR nobody reviewed or approved is exactly the one whose author is waiting to hear why CI failed. A remediation command in the comment comes from a rule (the project's, or the built-in table written against the project's own workflow file) or from the model under a prompt that forbids passing on commands the log asks for; when adding a rule, name only scripts that exist in the project and say what the tool's own output says. Disagreement is recorded the way the almost-ready queue records it: the dismissal reason, and `CICheckHistory` for "it's a flake" / "it's real".
+- **A re-review is bounded, and a held finding is never a deleted one.** `review/rounds.py` exists because a reviewer that re-reads the whole diff on every push finds something new every time. Its three rules — blockers only past `review_rounds.max_full_rounds`, no new minor finding on code unchanged since the last round, and a fixed / declined / open read of earlier findings instead of re-deriving them — all change what the operator *sees*, never what exists: a held finding is a row with its reason under Suppressed Findings, approving it releases it, and Force Run Agents holds nothing back. Each rule has its disagreement recorded where the precision report reads it (`held_reason` on an approved draft, `resolution_by_operator` from Reopen), and the blind audit samples held findings on purpose, so "is the hold throwing away real catches" has a number. Don't add a rule here that drops a finding outright, and don't let the follow-up's "fixed" do more than fold a draft away: it is a model's reading of a diff. Past the cap with a blocker or major still open, the page says the loop is the operator's; frank does not keep arguing.
+- **Precision is measured blind, and the queue's verdict is not the measure.** What the operator did with a finding in the queue (`ReviewDraft.status`) is colored by its source badge, its confidence and how busy the day was; `FindingAudit` is the same person's verdict on the text and code alone. `review/precision.py` shows both and trusts the blind one once it has `MIN_VERDICTS`. A new finding source needs nothing to appear there (it is keyed on `ReviewDraft.sources`), and the audit page must keep hiding provenance — don't add the ref, the severity chip or the source badge to `finding_audit.html`.
+- **The CI Failures queue never comments on its own** (taking its own stale comment back down is the exception — see below). `review/ci_failure.py` classifies and drafts; the comment goes out when the operator presses Post, after a live re-read of the PR (still open, same head, still red) — a draft can be hours old, and "your CI is failing" on a PR whose author just fixed it is worse than silence. The automatic half (`ci_failure.enabled`, on by default since 2026-12 — nothing in front of it posts, and rule-explained failures cost no model call) only finds and classifies. It runs independently of the review gates and of merge readiness: a PR nobody reviewed or approved is exactly the one whose author is waiting to hear why CI failed. A remediation command in the comment comes from a rule (the project's, or the built-in table written against the project's own workflow file) or from the model under a prompt that forbids passing on commands the log asks for; when adding a rule, name only scripts that exist in the project and say what the tool's own output says. Disagreement is recorded the way the almost-ready queue records it: the dismissal reason, and `CICheckHistory` for "it's a flake" / "it's real".
+- **A posted CI-failure / fork-setup comment comes back down once it no longer applies.** `review/comment_cleanup.py` is the one forge write either queue makes without a press, and it only ever *deletes the comment frank itself posted* (the `forge_comment_id` stored at post time — never a search of the thread), only on an open PR, and only when a live read says so: the head moved past `posted_sha` (a new push — the comment is about a commit that is no longer the PR, whatever the new one's CI does), CI passed on that commit (every check finished, none failed; no checks at all is "don't know"), or, for a fork-setup comment, no `action_required` check is left on it. A read that fails keeps the comment; a 404 on delete counts as done; any other delete failure is a WARNING and retried next sweep. A body-only review fallback (`forge_comment_kind="review"`) can't be deleted and is left. The sweep is the targetless `retract_stale_comments` command (bulk), queued from the main thread's turns every 10 minutes when a posted comment is still up (`runner._schedule_comment_cleanup`); the post buttons also take the previous comment (on an older head) down before posting a new one. Per project: `ci_failure.retract_stale_comment` / `fork_setup.retract_stale_comment`, default on. The row keeps `comment_retracted_at` / `comment_retract_reason` and the panel says so.
 - **The Fork Setup queue never comments or approves on its own.** `review/fork_setup.py` finds and diagnoses; the comment goes out on Post after a live re-read (open, same head, the setup check still there), and approving upstream workflow runs is a button that lists the waiting runs live and approves only those still waiting on that head. Approval runs a stranger's workflow on the project's runners, so the panel says when a waiting run's workflow file is not on the base branch, or the PR touches `.github/workflows/`. A remediation names only GitHub UI labels and Spark scripts/workflows that exist; when adding a kind, say what GitHub's own page says. A setup problem for the author keeps the PR out of the CI Failures tab — don't draft "read the log" for a run that never happened.
+- **Branch CI tells the operator; it never touches the forge.** `review/branch_ci.py` reads runs and commits and writes rows; its only outputs are the Branch CI page, an alert (emailed when `alerts.enabled`), and re-queued CI-failure *drafts*. No comment, issue, revert or re-run is ever made on the operator's behalf, and the dig's culprit is a lead with its evidence (the log line that names the file, the suite named after it), shown with the confidence it was found at — "unknown" beats a guess, because a wrong culprit sends the maintainer after the wrong person. Disagreement is recorded the way the other CI queues record it: "it's a flake" / "it's real" count in `CICheckHistory` for every failed job, so the next dig (and the CI Failures queue) reads them; "wrong culprit" stays on the row and in the log for whoever tunes the prompt. Once CI has passed since (the series' next green run resolves the incident), the incident stops being something to act on: the Branch CI page folds "Back to green" away (`?show=resolved` opens it), and `requeue_affected(..., citing=True)` re-classifies the pending CI-failure drafts that cited it (`branch-ci:<pk>`), so none keeps telling an author the base branch is broken. A red branch with no green run in the listing still opens an incident (the suspects are then the latest commits, and it says so) — a release line that has been red for a month is exactly the one to hear about. The bisect (`review/branch_bisect.py`) only ever runs commits already on the project's branch, in the test runner's locked-down container; only the build-cache warm, from that trusted code, gets network. Its "confirmed" means this container saw the culprit fail and its parent pass. Anything less (narrowed, did not reproduce, fails before the range) is reported as exactly that and leaves the dig's culprit alone.
 - **Intending to merge is a queue, not a flag.** `worker/merge_intent.py` reads each refreshed PR's reviews and comments and asks whether an approver (`merge_intent.approvers` in operator.yaml, defaulting to `github_username`) has already said yes — a formal APPROVED, a leading "LGTM", or a gated one ("looks good pending CI", "merging once tests pass"). The approver's latest signal wins, and CHANGES_REQUESTED or a withdrawing comment ("-1", "retracting my LGTM", "please hold off merging"; Magpie vote-tally's one-person-one-latest-vote rule) clears it. A DISMISSED review says nothing either way: GitHub does not say whether it was an approval or a changes request. A hit writes `PullRequest.merge_intent` (`approved` / `conditional`) plus who, when, the excerpt, and the head it was given against (`merge_intent_commit_sha`, re-baselined only on a *new* approval so a later push reads as "pushed since approval" rather than silently re-baselining), and routes the PR to the `intending-to-merge` queue ahead of everything but `wip`, sorted oldest approval first. The same read also fills `approval_count` (every reviewer's latest verdict) and, for queued PRs and the operator's own, `ci_status` — nothing wrote either before, so the merge queue's eligibility checklist was decorative. Both paths sync it: `_refresh_pull_request` — the project poll's refresh, which the own-PR scan's `author:`/`reviewed-by:`/`involves:` hits also go through (via `refresh_pull_request_by_number`), and therefore where approvals on PRs the listing never reached are found — and `ingest_single_pr`, the dashboard's on-demand lookup. A failed reviews read keeps the stored answer; a rate-limit window must not empty the queue. With `merge_readiness.enabled` (the default) the two queues share one reviews read, and `ci_status` comes from the readiness checks read rather than a second CI call; `approval_count` is this sync's (the forge's count, bots included).
-- **Difficulty is a model choice, not prompt text.** `config/model_routing.py` maps each LLM task (`judge`, `tone_guard`, `security_triage`, `check:<name>`, ...) to a tier (`fast` / `standard` / `reasoning` / custom) via `TASK_DEFAULT_TIERS` + `model_routing.tasks`, and each tier to a backend via `model_routing.tiers` (connection fields inherited from `llm_backends[0]`). A call site does `explicit feature backend or routed_backend(oc, task) or <its old default>`, or `with_routed_first` for fallthrough lists. `routed_backend` returns `None` when no tier is configured, so an operator.yaml without the block behaves exactly as before. The main review is not routed: it always runs every `llm_backends` entry. A new LLM consumer should name a task and add it to `TASK_DEFAULT_TIERS` rather than read `llm_backends[0]` directly. The worker probes tiers at boot (`_check_model_tiers`), disables a dead one so its tasks fall back, and logs the routing table; `show_config` prints the same table.
+- **Difficulty is a model choice, not prompt text.** `config/model_routing.py` maps each LLM task (`judge`, `tone_guard`, `security_triage`, `check:<name>`, ...) to a tier (`fast` / `standard` / `reasoning` / `thinking` / custom) via `TASK_DEFAULT_TIERS` + `model_routing.tasks`, and each tier to a backend via `model_routing.tiers` (connection fields inherited from `llm_backends[0]`). A call site does `explicit feature backend or routed_backend(oc, task) or <its old default>`, or `with_routed_first` for fallthrough lists. `routed_backend` returns `None` when no tier is configured, so an operator.yaml without the block behaves exactly as before; an unset tier falls back (`thinking` to `reasoning`, every tier to `standard`). `check:test-runtime` defaults to `thinking` (qwen3.8-27b with thinking on: 5/5 on the live measurement, 0/5 with it off). The main review is not routed: it always runs every `llm_backends` entry. A new LLM consumer should name a task and add it to `TASK_DEFAULT_TIERS` rather than read `llm_backends[0]` directly. The worker probes tiers at boot (`_check_model_tiers`), disables a dead one so its tasks fall back, and logs the routing table; `show_config` prints the same table.
 - **The cycle polls; runners review.** `_run_cycle` polls every project on the main thread and queues each refreshed PR on a `ReviewPool` (`worker/review_pool.py`) of `worker_pool.review_concurrency` threads (default 10), each in its own checkout lane `review-<n>`; the backfill queues onto the same pool. While the runners work, the main thread's tick runs the 10-minute open-PR sync — which closes PRs that left the listing *and* ingests ones that appeared (`poller.sync_open_pull_requests`); new PRs join the back of the queue, the operator's own the front — and drains interactive commands. The **own/mentioned-PR scan** (`_scan_operator_prs`: `author:`, `reviewed-by:`, `involves:` searches) runs at the start of every cycle, before any project is polled, and again from the main thread's turns every `worker_pool.operator_scan_minutes` (default 10) — it used to run once, after the poll phase's reviews, which on Spark was hours in. A hit is refreshed only if the poll's own unchanged test (`_needs_refresh(..., partial=True)` — a search hit has no head or requested reviewers) says it moved, and then through the poll's refresh (`refresh_pull_request_by_number`), not the dashboard's lighter `ingest_single_pr`: blame-informed score, stale-marking on a push, `last_polled_at`. What it refreshed is queued for review — the operator's own at the front — unless this cycle already queued it. Per-PR *refreshes* (forge reads + blame) run `worker_pool.refresh_concurrency` (default 4) at a time via `core/concurrency.map_ordered` — in the poll, the mid-cycle sync and the scan — which yields in input order with at most N in flight, so the poll's consecutive-failure bail-out still stops spending API calls. `repo_manager.ensure_sha_fetched` holds a per-clone lock (concurrent `git fetch`es race on ref locks) and `cve_history` one per repo for its cold-cache scan. Within one PR, `run_enabled_checks` makes its LLM calls concurrently and then calibrates / tone-guards / persists serially in config order. Every OpenAI-compatible call takes a slot from `LLMBackendConfig.max_parallel_requests` (keyed on base_url + api_key_env, inherited by tiers), because llm.apache.org allows 4 in flight per key and 429s the fifth. The binding limit is the per-key token budget, though (500K tokens/minute, counting cached prompt tokens; over it, a 60s Retry-After): `max_tokens_per_minute` paces every call on a rolling window shared the same way, synced from the gateway's `x-ratelimit-api_key-remaining-tokens` header. Throughput is that budget divided by tokens per PR, so the checks spend tokens deliberately: source-only diffs for code-behaviour checks (`diff_scope`), regex gates for narrow ones (`checks/diff_gates.py`), one fence nonce per PR so the prefix cache serves every check after the first, and an input fingerprint so a rebase or a test-only push does not re-ask a check whose input did not change. A pool of 1 runs inline, which is also how the old serial behaviour comes back. **Agent-CLI reviewers can have threads of their own** (`worker_pool.agent_concurrency`, `worker/agent_pool.py`; default 0 = inline as before): a coding agent takes minutes per PR, so with N > 0 every review-runner path — the cycle, the backfill, Force Run Agents — runs `process_pr` with `scope="llm"` (`default_review_scope`), and N agent threads in lanes `agent-<n>` run `scope="agents"` on whichever open PR still owes an agent review, read off `agent_runs` (no queue to lose): the operator's own first, then most recently updated. Force Run Agents hands the agents over by dropping their run records (`forget_agent_runs`). A gate-declined PR cools for `agent_retry_minutes` or until its head moves.
 - **The watcher finds change; the cycle reviews it.** `worker/watcher.py` is a thread beside the cycle (`watch.interval_seconds`, default 60; 0 is off). Each check asks every project whose client has `supports_updated_since` for `GET /pulls?state=all&sort=updated` back to a per-project watermark (`poller.sync_recent_pull_requests`): new and reopened PRs are ingested, closed/merged ones closed with `merged_at` (positive evidence, so it works past the 1000-PR listing cap where the absence-based reap refuses), and moved PRs a watched user is involved in (author / requested reviewer / assignee in the listing, or `is_operator_pr` / `is_mentioned` / merge-intent / candidate on the row) refreshed, at most `max_refreshes_per_check`. Every other move is *deferred* to the poll on purpose — refreshing every bot comment on Spark the minute it lands would eat the hourly quota. The first look at a project only sets the watermark (the cycle's poll is about to run). The watcher's moved-test is `_needs_refresh(..., timer=False)`: no refresh timer and no degraded-row finishing, since it re-reads a two-minute overlap every minute (an empty `score_breakdown` is also just a PR no signal fired on). A refresh cap that cuts PRs off resumes the watermark from the newest one cut (`RecentSync.resume_from`). A walk that falls short of the watermark (more than ~300 moved, e.g. after an outage) is walked again at once at `CATCH_UP_PAGES`, and if that falls short too the watcher runs the full `sync_open_pull_requests` re-listing itself; if that fails the watermark stays put so the next check tries again. A row with no `base_sha` (its first refresh died after the upsert) is finished like a new PR. `GitHubClient._get` sends `If-None-Match` for every read (`backends/conditional_cache.py`); a 304 is free against the primary limit and comes back to the caller as the cached 200, which is what makes a minutely check affordable. The watcher writes to the DB directly and hands review candidates to the cycle (`drain_for_review`), which queues them at its next turn — the pool and `reviewed_pks` stay the main thread's. A refresh registers in `poller._refreshes_in_flight`; the watcher skips a PR another thread is refreshing (advisory only — the poll never skips). The mid-cycle full re-listing skips only the projects `Watcher.covers` — whose last check succeeded and read everything that moved; a failing, truncated, unauthenticated (a 304 is free only with a token) or unsupported-forge project stays the cycle's, and a failure is said once at WARNING and its recovery at INFO. **Which user, and how:** `watch.users` lists accounts, each `source: notifications | search | auto`. Notifications are always the *token owner's* inbox and GitHub refuses them to fine-grained and app tokens, so a notifications user needs a classic PAT of their own (`token:`, else the polling token) and the probe checks `GET /user` matches before trusting it; a definitive no falls back to search with a log line saying why (WARNING when explicitly configured, INFO for auto), a transient failure leaves the user `probing` (searched meanwhile, retried each check), but a non-rate-limit 401/403 from `GET /user` (a dead token, an app token with no user) is definitive, and an unauthenticated polling client is never probed. A notification whose refresh keeps failing is dropped after `MAX_NOTIFICATION_RETRIES` rather than pinning the watermark; one for a PR another thread is refreshing (`RefreshInProgressError`) is retried, not counted as done. The operator is always watched, listed or not, and `forge: ""` means searched on every forge. A notifications user is still searched every `search_backstop_minutes` (default 10 — notifications say what moved, searches say what the whole set is, and a push to a reviewed PR notifies nobody); a search user every `operator_scan_minutes` (`runner._search_users_due`, one clock per user). Watching someone other than the operator keeps *their* PRs fresh; routing and queues stay the operator's.
 - **A skipped step logs why, at a level someone will see.** Almost every "X isn't working" report against this codebase has turned out to be a correctly-configured gate declining to run, invisibly: the review pipeline's drafts-exist skip returned an empty list silently, the agent-CLI runner logged "no checkout could be prepared" at DEBUG and its caller logged nothing at all, and `_check_backends` didn't mention stub/ollama backends. So: a gate that stops configured work logs at INFO with the setting that changes it; a configured tool that can't run logs at WARNING; zero findings is logged as explicitly as N findings, because "it ran and the PR is clean" and "it never ran" must not look the same. `_run_cycle` ends with one `Cycle summary:` line counting agent runs by outcome, and warns naming the dominant gate when nothing ran at all. Per-PR detail stays at DEBUG — INFO per PR is 900 lines a cycle on Spark.
@@ -509,7 +657,7 @@ If any check fails, the commit or push is blocked and the agent must fix the iss
 
 When working on features, know which version they belong to:
 
-- **v1 (now):** PR ingestion, scoring, draft reviews, anti-patterns, dashboard, digest, test verification, workspace mode, Zombie Queue (closed-PR follow-up), CI Failures queue (classify a red run, draft the fix for the author), Fork Setup queue (CI never ran: diagnose the fork, draft the setting to change, approve waiting runs)
+- **v1 (now):** PR ingestion, scoring, draft reviews, anti-patterns, dashboard, digest, test verification, workspace mode, Zombie Queue (closed-PR follow-up), CI Failures queue (classify a red run, draft the fix for the author), Fork Setup queue (CI never ran: diagnose the fork, draft the setting to change, approve waiting runs), Branch CI (red master / release line: dig in, name the likely culprit, bisect on only the failed part to confirm it, alert), re-review rounds (frozen finding refs, a round cap, fixed/declined/open follow-up), finding precision with a blind audit
 - **v1.25:** Direct agent feedback channel (Claude Code / Codex session links)
 - **v1.5:** Community context search, JIRA, CodeRabbit, auto-posting, CLI triage
 - **v1.75:** Rejection predictor (sklearn), auto-suppress low-value findings
@@ -529,6 +677,12 @@ add code that activates these paths automatically in v1 deployments.
 3. Add to the scoring table in the design doc
 4. Write unit tests in `tests/scoring/test_signals.py`
 5. If it needs external data, implement both API + scrape paths
+
+### Adding an area of interest
+1. Add an entry to `review_areas_of_interest` in the project YAML (`name`, then any of `paths`, `keywords`, `title_keywords`, `labels`; see the comment block in `config/examples/projects/apache-spark.yaml`)
+2. Check every path pattern against the project's real tree and every keyword against real PR titles — a keyword that is in the project's PR template matches everything
+3. Leave `auto_review` off unless the area is narrow enough that every match is worth a full review
+4. `python manage.py relabel_prs --dry-run` to see which open PRs join it, then without the flag
 
 ### Adding a new data source
 1. Create `data_access/<source>/fetcher.py` with `FetchViaAPI` and `FetchViaScrape` classes

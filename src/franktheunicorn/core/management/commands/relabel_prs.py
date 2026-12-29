@@ -6,6 +6,12 @@ so a change to the rules (a Backports tab that no longer takes PRs into the
 primary branch, say) only reaches a row the next time that PR moves. This runs
 the same routing over every open row now.
 
+The areas of interest a PR touches are written by the same routing, so this is
+also how an edit to the project's ``review_areas_of_interest`` reaches every
+open PR at once: the badges and the Areas of Interest tab follow immediately.
+The interest score is not recomputed here — an area's points reach a row at its
+next refresh — and the review gates never waited: they match live.
+
 No review is queued and nothing is posted. The inputs are what the rows already
 hold, with one exception: the Backports tab needs each PR's base branch and the
 repository's default branch, and rows ingested before those were stored may lack
@@ -44,10 +50,24 @@ logger = logging.getLogger(__name__)
 _LIST_LIMIT = 30
 
 
+def _memberships(pr: PullRequest) -> set[str]:
+    """The queues a PR is in, plus ``area: <name>`` for each area of interest it touches.
+
+    One set so the report reads the same for both: "joined area: UDF
+    transpilation (3): #1, #2, #3" next to "joined backport (1): #4".
+    """
+    areas = {
+        f"area: {area['name']}"
+        for area in (pr.areas_of_interest or [])
+        if isinstance(area, dict) and area.get("name")
+    }
+    return set(pr.queues or []) | areas
+
+
 class Command(BaseCommand):
     help = (
         "Recompute the dashboard queues (Backports, Mentioned, New Contributor, ...) "
-        "of every open PR under the current routing rules"
+        "and the areas of interest of every open PR under the current routing rules"
     )
 
     def add_arguments(self, parser: CommandParser) -> None:
@@ -133,11 +153,11 @@ class Command(BaseCommand):
         left: dict[str, list[int]] = {}
         moved = 0
         for pr in prs:
-            before = set(pr.queues or [])
+            before = _memberships(pr)
             if not reroute_pull_request(pr, operator_username, pc, save=not dry_run):
                 continue
             moved += 1
-            after = set(pr.queues or [])
+            after = _memberships(pr)
             for queue in sorted(after - before):
                 joined.setdefault(queue, []).append(pr.number)
             for queue in sorted(before - after):

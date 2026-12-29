@@ -96,16 +96,24 @@ def make_client(
     ``posting_token`` — its ``post_token`` if one is configured, otherwise the
     same ``token`` used for polling. This lets an operator poll under a
     high-rate-limit app token and comment under a personal account.
+
+    A GitHub polling client is also given the ``post_token`` as a read
+    fallback: a repo the polling token is refused (a private repo the posting
+    account can see) is read with the posting token, and git clones and
+    fetches of that repo authenticate with it too (``backends/git_auth.py``).
     """
     token = entry.posting_token if for_posting else entry.token
     if entry.type == "github":
         from franktheunicorn.backends.github import GitHubClient
 
+        # A polling client reads a repo its token can't see (a private repo the
+        # posting account owns, usually) with the posting token instead.
         return GitHubClient(
             token=token,
             base_url=entry.base_url,
             rate_limiter=_github_rate_limiter(),
             pace_requests=pace_requests,
+            fallback_token="" if for_posting else entry.post_token,
         )
     if entry.type in ("gitea", "forgejo"):
         from franktheunicorn.backends.gitea import GiteaClient

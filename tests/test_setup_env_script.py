@@ -91,6 +91,12 @@ def _run_interactive(repo: Path, answers: list[str], **extra: str) -> str:
         os.execve(str(repo / "scripts" / "setup_env.sh"), ["setup_env.sh"], _env(repo, **extra))
     shown = b""
     pending = list(answers)
+    # Where the last answer went in. A prompt is new output ending in ":" since
+    # then: the newline the pty echoes after an answer (ECHONL) and the one the
+    # script prints leave the *whole* transcript still ending in "...:", and
+    # answering that again typed the next answer while the previous `read -s`
+    # was restoring echo — so it was echoed, about half the time.
+    answered_at = 0
     while True:
         ready, _, _ = select.select([fd], [], [], 10)
         if not ready:
@@ -103,7 +109,8 @@ def _run_interactive(repo: Path, answers: list[str], **extra: str) -> str:
         if not chunk:
             break
         shown += chunk
-        if pending and re.sub(rb"\x1b\[[0-9;]*m", b"", shown).rstrip().endswith(b":"):
+        since = re.sub(rb"\x1b\[[0-9;]*m", b"", shown[answered_at:]).rstrip()
+        if pending and since.endswith(b":"):
             # Answer once `read -s` has turned echo off, or the pty echoes the secret.
             deadline = time.monotonic() + 5
             while termios.tcgetattr(fd)[3] & termios.ECHO:
@@ -112,6 +119,7 @@ def _run_interactive(repo: Path, answers: list[str], **extra: str) -> str:
                     raise AssertionError(f"prompt left echo on:\n{shown.decode()}")
                 time.sleep(0.01)
             os.write(fd, pending.pop(0).encode() + b"\n")
+            answered_at = len(shown)
     _, status = os.waitpid(pid, 0)
     assert os.waitstatus_to_exitcode(status) == 0, shown.decode()
     return shown.decode()

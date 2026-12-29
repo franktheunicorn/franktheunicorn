@@ -191,6 +191,46 @@ class TestAlmostReadyTab:
         assert "CI still running" in html
         assert "Not ready" in html
 
+    def test_never_evaluated_pr_shows_a_stub_not_a_verdict(
+        self, client: Client, project: Project
+    ) -> None:
+        """No stored detail: say so and offer the evaluation, not "Not ready · 0"."""
+        pr = _candidate(
+            project,
+            merge_readiness_verdict="",
+            merge_readiness_score=0.0,
+            merge_readiness_detail={},
+        )
+        html = client.get(f"/pr/{pr.pk}/").content.decode()
+        assert "Merge Readiness" in html
+        assert "Not evaluated yet" in html
+        assert f"/pr/{pr.pk}/refresh-readiness/" in html
+        assert "mc-pending" in html
+        for absent in ("Not ready", "readiness 0", "CI unknown", "LGTM", "/lgtm/", "/dismiss/"):
+            assert absent not in html, absent
+
+    def test_closed_pr_has_no_panel(self, client: Client, project: Project) -> None:
+        for state in ("closed", "merged"):
+            pr = _candidate(project, state=state)
+            html = client.get(f"/pr/{pr.pk}/").content.decode()
+            assert "Merge Readiness" not in html, state
+            assert "merge-candidate" not in html, state
+
+    def test_disabled_project_has_no_panel(self, client: Client, project: Project) -> None:
+        pr = _candidate(project)
+        off = ProjectConfig(owner="apache", repo="spark", merge_readiness={"enabled": False})
+        with patch("franktheunicorn.config.loader.get_project_config", return_value=off):
+            html = client.get(f"/pr/{pr.pk}/").content.decode()
+        assert "Merge Readiness" not in html
+
+    def test_readiness_enabled_reads_the_defaults(self) -> None:
+        from franktheunicorn.dashboard.views import _merge_readiness_enabled
+
+        assert _merge_readiness_enabled(None) is True
+        assert _merge_readiness_enabled(ProjectConfig(owner="a", repo="b")) is True
+        off = ProjectConfig(owner="a", repo="b", merge_readiness={"enabled": False})
+        assert _merge_readiness_enabled(off) is False
+
     def test_get_item_filter(self) -> None:
         assert get_item({"not-ready": 3}, "not-ready") == 3
         assert get_item({"a": 1}, "b") is None
@@ -447,6 +487,35 @@ class TestRefresh:
         forge.get_pull_request.side_effect = RuntimeError("down")
         with patch(f"{_VIEWS}._make_posting_client", return_value=forge):
             assert b"Refresh failed" in client.post(f"/pr/{pr.pk}/refresh-readiness/").content
+
+    def test_failed_evaluation_of_an_unscored_pr_keeps_the_stub(
+        self, client: Client, project: Project
+    ) -> None:
+        """The error lands in the stub, with the button to try again."""
+        pr = _candidate(project, merge_readiness_verdict="", merge_readiness_detail={})
+        with patch(f"{_VIEWS}._make_posting_client", return_value=None):
+            html = client.post(f"/pr/{pr.pk}/refresh-readiness/").content.decode()
+        assert "no forge client" in html
+        assert "Not evaluated yet" in html
+        assert "Evaluate now" in html
+
+    def test_evaluating_an_unscored_pr_swaps_in_the_full_panel(
+        self, client: Client, project: Project, spark_config: ProjectConfig
+    ) -> None:
+        pr = _candidate(project, merge_readiness_verdict="", merge_readiness_detail={})
+        forge = MagicMock()
+        forge.get_pull_request.return_value = {"head": {"sha": "h1"}, "mergeable": True}
+        forge.list_pull_request_reviews.return_value = []
+        forge.get_commit_checks.return_value = []
+        with (
+            patch(f"{_VIEWS}._make_posting_client", return_value=forge),
+            patch(f"{_VIEWS}._project_config_or_default", return_value=spark_config),
+        ):
+            html = client.post(f"/pr/{pr.pk}/refresh-readiness/").content.decode()
+        pr.refresh_from_db()
+        assert pr.merge_readiness_detail
+        assert "Not evaluated yet" not in html
+        assert "Not ready" in html
 
 
 @pytest.mark.django_db

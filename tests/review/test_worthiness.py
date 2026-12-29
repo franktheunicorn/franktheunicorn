@@ -21,6 +21,7 @@ from franktheunicorn.review.worthiness import (
     WORTH_REVIEWING,
     Worthiness,
     blame_touches_operator,
+    build_prompt,
     current_worthiness,
     looks_close_to_mergeable,
     parse_worthiness,
@@ -80,6 +81,27 @@ class TestLooksCloseToMergeable:
         pr = PullRequestFactory(head_sha="abc")
         record_triage(pr, Triage(LIKELY_MERGEABLE, "small", source="x"))
         assert looks_close_to_mergeable(pr)
+
+
+@pytest.mark.django_db
+class TestBuildPrompt:
+    def test_lists_every_area_as_its_descriptor(self) -> None:
+        pc = ProjectConfig(
+            owner="apache",
+            repo="spark",
+            review_areas_of_interest=[
+                "iceberg/** — Iceberg integration, flag",
+                {"name": "UDF transpilation", "description": "Ask about ANSI parity."},
+            ],
+        )
+        prompt = build_prompt(PullRequestFactory(), pc, "diff", 1000)
+        assert "- iceberg/** — Iceberg integration, flag" in prompt
+        assert "- UDF transpilation — Ask about ANSI parity." in prompt
+        assert "AreaOfInterest(" not in prompt
+
+    def test_no_areas(self) -> None:
+        prompt = build_prompt(PullRequestFactory(), ProjectConfig(owner="a", repo="b"), "d", 10)
+        assert "(none listed)" in prompt
 
 
 class TestBackendConfigs:

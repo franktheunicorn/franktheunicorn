@@ -331,6 +331,16 @@ class TestGitLabClient:
         )
         client.delete_review_comment("o", "r", 7, 123)
 
+    def test_delete_issue_comment_deletes_the_mr_note(
+        self, httpx_mock: HTTPXMock, client: GitLabClient
+    ) -> None:
+        httpx_mock.add_response(
+            url="https://gitlab.test/api/v4/projects/o%2Fr/merge_requests/7/notes/123",
+            method="DELETE",
+            status_code=204,
+        )
+        client.delete_issue_comment("o", "r", 7, 123)
+
 
 class TestGitLabIssueComment:
     def test_create_issue_comment_posts_a_note(self, httpx_mock: HTTPXMock) -> None:

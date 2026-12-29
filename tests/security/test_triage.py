@@ -1830,6 +1830,9 @@ class TestASFCVEMatchStep:
         # records. The test must give the report an apache/spark project, pass a
         # ProjectConfig(owner="apache", repo="spark") to triage_report, and put
         # the cve_id in the report text (so extract_candidate_cve_ids finds it).
+        # A report with a project also has the public half run for real, which
+        # reads the published list over HTTP: the test takes asf_public_cve_list
+        # for that, unless it patches the public matcher as well.
         # Returns an ExitStack (a single context manager) so it composes in a
         # parenthesized `with` — `*` spread is not valid syntax in with-items.
         import contextlib
@@ -2014,6 +2017,7 @@ class TestASFCVEMatchStep:
         ):
             triage_report(report, None, operator_config_with_llm)
 
+    @pytest.mark.usefixtures("asf_public_cve_list")
     def test_allocated_match_stages_valid_and_records_cve(
         self, db: Any, operator_config_with_llm: OperatorConfig
     ) -> None:
@@ -2050,7 +2054,14 @@ class TestASFCVEMatchStep:
             if isinstance(m, dict)
         )
         assert "CVE-2026-5001" in report.triage_summary
+        # The published list was read as well, and nothing on it resembles this
+        # report: the allocated match stands alone, with no dupe signal beside it.
+        assert not any(
+            m.get("source") == "asf-public" for m in report.cve_matches if isinstance(m, dict)
+        )
+        assert "duplicate of" not in report.triage_summary
 
+    @pytest.mark.usefixtures("asf_public_cve_list")
     def test_allocated_match_completes_an_inconclusive_model_run(
         self, db: Any, operator_config_with_llm: OperatorConfig
     ) -> None:
@@ -2082,6 +2093,7 @@ class TestASFCVEMatchStep:
         report.refresh_from_db()
         assert report.auto_triage_status == "valid"
 
+    @pytest.mark.usefixtures("asf_public_cve_list")
     def test_allocated_match_overrides_model_invalid(
         self, db: Any, operator_config_with_llm: OperatorConfig
     ) -> None:
@@ -2120,6 +2132,7 @@ class TestASFCVEMatchStep:
             if isinstance(m, dict)
         )
 
+    @pytest.mark.usefixtures("asf_public_cve_list")
     def test_allocated_match_respects_operator_ruling_mid_run(
         self, db: Any, operator_config_with_llm: OperatorConfig
     ) -> None:

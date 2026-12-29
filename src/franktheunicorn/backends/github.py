@@ -13,6 +13,8 @@ import json
 import logging
 import os
 import re
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +32,7 @@ from franktheunicorn.backends.base import (
     infer_username,
 )
 from franktheunicorn.backends.conditional_cache import CachedReply, ConditionalCache, cache_key
+from franktheunicorn.backends.git_auth import git_host_for_api, register_repo_token
 from franktheunicorn.data_access.base import GITHUB_API_BASE, GITHUB_WEB_BASE
 from franktheunicorn.data_access.github.diff_fetcher import DIFF_TOO_LARGE, diff_from_files
 
@@ -45,7 +48,43 @@ _MAX_JOB_LOGS = 8
 #: Failed jobs reported per linked workflow run (``_failed_run_jobs``).
 _MAX_FAILED_JOBS = 12
 
+#: Failed jobs whose annotations are read per call (one request each). The
+#: annotations are where GitHub says why a job died with no error in its log
+#: ("The hosted runner lost communication with the server"), and where a test
+#: reporter lists every failed test of the run with its message.
+_MAX_ANNOTATED_JOBS = 16
+
+#: Annotations kept per check run.
+_MAX_ANNOTATIONS = 30
+
+#: Lines of one annotation's message kept: the assertion, not the stack.
+_MAX_ANNOTATION_LINES = 8
+
+#: An annotation that says nothing the job's conclusion did not.
+_EMPTY_ANNOTATION = re.compile(r"^Process completed with exit code \d+\.?$")
+
+#: A reporter annotation's message that only names the report file it read.
+_REPORT_FILE_MESSAGE = re.compile(r"test-reports/\S+\.xml|\[took [\d.]+m?s\]$")
+
+#: A JVM or Python stack frame: never the reason a test failed.
+_STACK_FRAME = re.compile(r"^\s+(?:at \S|File \")")
+
+#: ``.../actions/runs/<run>/job/<id>`` — a job's page.
+_ACTIONS_JOB_URL = re.compile(r"github\.com/([^/\s]+)/([^/\s]+)/actions/runs/(\d+)/job/(\d+)")
+
 #: ``https://github.com/<owner>/<repo>/actions/runs/<id>`` — a workflow run's page.
+#: Owner and repo of a repo-scoped REST path (``/repos/{owner}/{repo}/...``).
+_REPO_PATH = re.compile(r"^(?:https?://[^/]+)?(?:/api/v3)?/repos/([^/?#]+)/([^/?#]+)")
+#: How long a repo neither token could read waits before it is probed again.
+_UNREADABLE_RETRY_SECONDS = 15 * 60
+
+
+def _repo_key(url: str) -> str:
+    """``"owner/repo"`` (lowercased) for a repo-scoped REST URL, else ``""``."""
+    match = _REPO_PATH.match(url)
+    return f"{match.group(1)}/{match.group(2)}".lower() if match else ""
+
+
 _ACTIONS_RUN_URL = re.compile(r"github\.com/([^/\s]+)/([^/\s]+)/actions/runs/(\d+)")
 
 
@@ -92,88 +131,6 @@ class UpdateBranchError(Exception):
         self.message = message
 
 
-#: Annotations every Actions job carries that say nothing about why it failed:
-#: runner deprecation notices, the upload steps' "nothing to upload", and the
-#: exit-code line that only repeats the conclusion.
-_ANNOTATION_NOISE = re.compile(
-    r"Node\.js \d+ (?:is|actions are) deprecated|label will migrate to|is deprecated and will no "
-    r"longer receive updates|No files were found with the provided path|"
-    r"^Process completed with exit code \d+\.?$|GITHUB_STEP_SUMMARY upload aborted",
-    re.IGNORECASE,
-)
-
-#: At most this many annotations are kept per job; a broken suite annotates
-#: every one of its tests, and the first few name it.
-_MAX_ANNOTATIONS = 20
-
-#: The check EnricoMi/publish-unit-test-result-action writes (Spark's
-#: ``test_report.yml``). It appears among the run's jobs, and its annotations
-#: are the failed tests of *every* test shard, each naming its shard's
-#: ``test-results-<modules>-<comment>-...`` artifact.
-_TEST_REPORT_JOB = "Report test results"
-
-
-def _annotation_lines(payload: object) -> list[str]:
-    """Check-run annotations as ``title: message`` lines, minus the noise."""
-    lines: list[str] = []
-    if not isinstance(payload, list):
-        return lines
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-        title = str(item.get("title") or "").strip()
-        message = str(item.get("message") or "").strip()
-        text = f"{title}: {message}" if title and message else title or message
-        text = " ".join(text.split())
-        if not text or _ANNOTATION_NOISE.search(text):
-            continue
-        lines.append(text[:600])
-        if len(lines) >= _MAX_ANNOTATIONS:
-            break
-    return lines
-
-
-def _shard_key(text: str) -> str:
-    """Letters and digits only, lower-cased: how a shard's job name and its
-    test-results artifact name are compared (``hive - other tests`` vs
-    ``test-results-hive-- other tests-21-hadoop3-hive2.3``)."""
-    return re.sub(r"[^a-z0-9]", "", text.lower())
-
-
-def _distribute_test_report(failures: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Hand each ``Report test results`` annotation to the shard job it came from.
-
-    The report check names every failed test with its message, which is what a
-    reader of a shard needs and what the shard's multi-megabyte log buries.
-    An annotation whose shard matches no failed job stays on the report entry;
-    the report entry is dropped once nothing is left on it.
-    """
-    reports = [f for f in failures if f.get("job") == _TEST_REPORT_JOB]
-    if not reports:
-        return failures
-    shards = [
-        (f, _shard_key(str(f.get("job") or "").split("Build modules:", 1)[1]))
-        for f in failures
-        if "Build modules:" in str(f.get("job") or "")
-    ]
-    out = [f for f in failures if f.get("job") != _TEST_REPORT_JOB]
-    for report in reports:
-        left: list[str] = []
-        for line in str(report.get("annotations") or "").splitlines():
-            artifact = re.search(r"test-results-(\S.*?)/", line)
-            key = _shard_key(artifact.group(1)) if artifact else ""
-            target = next((f for f, k in shards if k and key.startswith(k)), None)
-            if target is None:
-                left.append(line)
-                continue
-            existing = str(target.get("annotations") or "")
-            target["annotations"] = f"{existing}\n{line}".strip()
-        if left:
-            report["annotations"] = "\n".join(left)
-            out.append(report)
-    return out
-
-
 def _first_failed_step(steps: object) -> str:
     """The first failed step's name from an Actions job's ``steps``, or ``""``."""
     if not isinstance(steps, list):
@@ -183,6 +140,78 @@ def _first_failed_step(steps: object) -> str:
             if isinstance(step, dict) and step.get("conclusion") in wanted:
                 return str(step.get("name") or "")
     return ""
+
+
+def _is_reporter_check(job: dict[str, Any]) -> bool:
+    """Whether a "job" of a run is really a check run a test reporter created.
+
+    A reporting action (Spark's ``Report test results``, EnricoMi's
+    publish-unit-test-result-action) writes its check run with the workflow's
+    token, so GitHub files it in the run's check suite and the jobs listing
+    returns it beside the real jobs. It has no steps and no log; its page is a
+    check-run page (``/runs/<id>``), not a job page (``/actions/runs/<run>/job/<id>``).
+    What it does have is an annotation per failed test, across every job of
+    the run. A job that died with its runner also has no steps, but keeps a
+    job page.
+    """
+    url = str(job.get("html_url") or "")
+    return not job.get("steps") and "/runs/" in url and "/job/" not in url
+
+
+def _suite_of(annotation: dict[str, Any]) -> str:
+    """The test suite (or Python test class) a reporter's annotation is about.
+
+    Reporters spell the path as a class (``org.apache.spark.sql.JoinSuite``),
+    a slashed class (``org/apache/spark/sql/JoinSuite``) or a file; the suite
+    is its last part either way.
+    """
+    path = str(annotation.get("path") or "").strip("/")
+    if path and path != ".github":
+        last = path.rsplit("/", 1)[-1].removesuffix(".py").removesuffix(".scala")
+        return last.rsplit(".", 1)[-1]
+    title = str(annotation.get("title") or "")
+    return title.split(" ", 1)[0].rsplit(".", 1)[0] if title else ""
+
+
+def _render_annotations(annotations: list[dict[str, Any]], *, reporter: bool) -> str:
+    """Failure annotations as text a rule's log pattern and the model can read.
+
+    A reporter's annotation is one failed test: its title names it, and what
+    went wrong is in ``message`` or — when the message is only the report
+    file it came from (EnricoMi's, for a JUnit XML) — in ``raw_details``,
+    whose stack frames are left out.
+    """
+    lines: list[str] = []
+    for note in annotations:
+        message = str(note.get("message") or "").strip()
+        title = str(note.get("title") or "").strip()
+        if not reporter:
+            if message and not _EMPTY_ANNOTATION.match(message):
+                lines.append(f"{title}: {message}" if title else message)
+            continue
+        details: list[str] = []
+        sources = [str(note.get("raw_details") or "")]
+        if not _REPORT_FILE_MESSAGE.search(message):
+            sources.insert(0, message)
+        for source in sources:
+            for line in source.splitlines():
+                if line.strip() and not _STACK_FRAME.match(line) and line not in details:
+                    details.append(line)
+        suite = _suite_of(note)
+        name = title if not suite or suite in title else f"{suite}: {title}"
+        body = "\n".join(f"    {line}" for line in details[:_MAX_ANNOTATION_LINES])
+        lines.append(f"FAILED: {name or suite}" + (f"\n{body}" if body else ""))
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class _JobRef:
+    """A failed job's entry, and where to read its annotations and log."""
+
+    entry: dict[str, Any]
+    owner: str
+    repo: str
+    job_id: int
 
 
 class GitHubClient(ForgeClient):
@@ -206,7 +235,9 @@ class GitHubClient(ForgeClient):
         rate_limiter: GitHubRateLimiter | None = None,
         *,
         pace_requests: bool = True,
+        fallback_token: str = "",
     ) -> None:
+        self._base_url = base_url
         self._rate_limiter = rate_limiter
         # The limiter's brake is a blocking sleep — up to 30s when the quota is
         # spent, ~1s under bucket contention. That's correct for the worker and
@@ -239,6 +270,22 @@ class GitHubClient(ForgeClient):
         #: whole 60-an-hour unauthenticated quota on a single project.
         self.authenticated = bool(token)
 
+        # Read fallback: a repo the polling token can't see (a private repo,
+        # usually) is read with the posting token instead. Decided once per repo
+        # by asking GET /repos/{owner}/{repo} with each token, and only after a
+        # read came back 401/403/404 — so a repo the polling token can read costs
+        # one extra request, ever, and a public repo usually none.
+        self._fallback_token = fallback_token if fallback_token != token else ""
+        self._fallback_client: httpx.Client | None = None
+        self._fallback_conditional = ConditionalCache()
+        #: "owner/repo" (lowercased) read with the fallback token.
+        self._fallback_repos: set[str] = set()
+        #: "owner/repo" the polling token was seen to read.
+        self._primary_repos: set[str] = set()
+        #: "owner/repo" -> monotonic time neither token could read it, so a
+        #: deleted repo doesn't cost two probes on every read.
+        self._unreadable_at: dict[str, float] = {}
+
     def _get(self, url: str, **kwargs: Any) -> httpx.Response:
         """GET with rate-limit pacing, quota tracking and conditional requests.
 
@@ -249,23 +296,116 @@ class GitHubClient(ForgeClient):
         query and media type. GitHub answers ``304`` when nothing changed, and a
         304 does not count against the primary rate limit; the caller gets the
         cached body as an ordinary ``200`` and cannot tell the difference.
+
+        A repo-scoped read the polling token is refused (401/403/404, never a
+        rate limit) is retried with the fallback token when that token can read
+        the repo; see :meth:`_use_fallback_for`.
         """
+        repo_key = _repo_key(url)
+        if repo_key and repo_key in self._fallback_repos:
+            return self._fallback_get(url, **kwargs)
+        response = self._conditional_get(
+            self._client, self._conditional, url, track_quota=True, **kwargs
+        )
+        if (
+            repo_key
+            and self._fallback_token
+            and response.status_code in (401, 403, 404)
+            and not _is_rate_limit_response(response)
+            and self._use_fallback_for(repo_key)
+        ):
+            return self._fallback_get(url, **kwargs)
+        return response
+
+    def _fallback_get(self, url: str, **kwargs: Any) -> httpx.Response:
+        if self._fallback_client is None:
+            # httpx.Headers keys come out lowercased; drop the polling token's
+            # rather than sending both.
+            headers = {
+                k: v for k, v in self._client.headers.items() if k.lower() != "authorization"
+            }
+            headers["Authorization"] = f"Bearer {self._fallback_token}"
+            self._fallback_client = httpx.Client(
+                base_url=self._base_url, headers=headers, timeout=30.0
+            )
+        # Not fed to the rate limiter: its quota headers are another token's
+        # budget, and mixing them would make the polling token's numbers jump.
+        return self._conditional_get(
+            self._fallback_client, self._fallback_conditional, url, track_quota=False, **kwargs
+        )
+
+    def _use_fallback_for(self, repo_key: str) -> bool:
+        """Whether *repo_key* should be read with the fallback token from now on.
+
+        Asked only after the polling token was refused a read in that repo. The
+        refusal may be the resource's own (a 404 for a file that isn't there),
+        so the repo itself is asked about: the polling token can read it -> keep
+        it; it can't and the fallback can -> switch, and tell git too.
+        """
+        if repo_key in self._primary_repos:
+            return False
+        last = self._unreadable_at.get(repo_key)
+        if last is not None and time.monotonic() - last < _UNREADABLE_RETRY_SECONDS:
+            return False
+        repo_url = f"/repos/{repo_key}"
+        if self._rate_limiter is not None and self._pace_requests:
+            self._rate_limiter.acquire()
+        probe = self._client.get(repo_url)
+        if self._rate_limiter is not None:
+            self._rate_limiter.update_from_headers(probe.headers)
+        if probe.status_code == 200:
+            self._primary_repos.add(repo_key)
+            return False
+        if _is_rate_limit_response(probe):
+            return False
+        fallback_probe = self._fallback_get(repo_url)
+        if fallback_probe.status_code != 200:
+            self._unreadable_at[repo_key] = time.monotonic()
+            logger.warning(
+                "GitHub: neither the polling token (%d) nor the posting token (%d) can "
+                "read %s. Give one of them access to the repo (a private repo needs "
+                "the 'repo' scope, or the repo selected on a fine-grained token).",
+                probe.status_code,
+                fallback_probe.status_code,
+                repo_key,
+            )
+            return False
+        self._fallback_repos.add(repo_key)
+        owner, repo = repo_key.split("/", 1)
+        logger.info(
+            "GitHub: the polling token can't read %s (%d); reading it with the posting "
+            "token (github_post_token). Give the polling token access to stop this.",
+            repo_key,
+            probe.status_code,
+        )
+        register_repo_token(git_host_for_api(self._base_url), owner, repo, self._fallback_token)
+        return True
+
+    def _conditional_get(
+        self,
+        client: httpx.Client,
+        conditional: ConditionalCache,
+        url: str,
+        *,
+        track_quota: bool,
+        **kwargs: Any,
+    ) -> httpx.Response:
         if self._rate_limiter is not None and self._pace_requests:
             self._rate_limiter.acquire()
         headers: dict[str, str] = dict(kwargs.pop("headers", None) or {})
         key = cache_key(
             url,
             kwargs.get("params"),
-            headers.get("Accept", "") or self._client.headers.get("Accept", ""),
+            headers.get("Accept", "") or client.headers.get("Accept", ""),
         )
-        cached = self._conditional.get(key)
+        cached = conditional.get(key)
         if cached is not None:
             headers["If-None-Match"] = cached.etag
-        response = self._client.get(url, headers=headers or None, **kwargs)
-        if self._rate_limiter is not None:
+        response = client.get(url, headers=headers or None, **kwargs)
+        if self._rate_limiter is not None and track_quota:
             self._rate_limiter.update_from_headers(response.headers)
         if response.status_code == 304 and cached is not None:
-            self._conditional.record_hit()
+            conditional.record_hit()
             return httpx.Response(
                 200,
                 headers=list(cached.headers),
@@ -276,7 +416,7 @@ class GitHubClient(ForgeClient):
         etag = response.headers.get("etag")
         # isinstance, not truthiness: a test double's headers answer anything.
         if response.status_code == 200 and isinstance(etag, str) and etag:
-            self._conditional.put(
+            conditional.put(
                 key,
                 CachedReply(
                     etag=etag,
@@ -291,7 +431,7 @@ class GitHubClient(ForgeClient):
                 ),
             )
         elif cached is not None:
-            self._conditional.discard(key)
+            conditional.discard(key)
         return response
 
     def list_pull_requests(
@@ -701,18 +841,6 @@ class GitHubClient(ForgeClient):
             return None
         return "completed", str(payload.get("conclusion") or "")
 
-    def _job_annotations(self, owner: str, repo: str, job_id: int) -> str:
-        """A job's check-run annotations, one per line, noise removed; ``""`` on failure."""
-        try:
-            resp = self._get(
-                f"/repos/{owner}/{repo}/check-runs/{job_id}/annotations", params={"per_page": 50}
-            )
-        except Exception:
-            return ""
-        if resp.status_code != 200:
-            return ""
-        return "\n".join(_annotation_lines(resp.json()))
-
     def get_commit_checks(self, owner: str, repo: str, sha: str) -> list[dict[str, Any]]:
         """Check runs plus commit statuses for ``sha``, in one normalised list.
 
@@ -823,6 +951,8 @@ class GitHubClient(ForgeClient):
                     # ``Build``): its own output is a link, and its id is not a
                     # job id here. The failed jobs of that run carry the logs.
                     for job in self._failed_run_jobs(*linked):
+                        if job["reporter"]:
+                            continue  # no log: its tests are in its annotations
                         if logs_fetched >= _MAX_JOB_LOGS:
                             break
                         logs_fetched += 1
@@ -847,13 +977,17 @@ class GitHubClient(ForgeClient):
 
         ``get_commit_checks`` says a check is red; this says which job and step
         inside it, and what the log said. Each entry is ``{"check", "job",
-        "step", "conclusion", "url", "title", "summary", "log", "annotations",
-        "linked_run"}``: ``check`` is the name on the PR, ``job`` the failed job
-        when the check stands for a whole workflow run (else ``""``), ``step``
-        the first failed step when the forge reports steps, ``log`` an excerpt
+        "step", "conclusion", "url", "title", "summary", "log", "linked_run",
+        "annotations", "tests", "reporter"}``: ``check`` is the name on the PR,
+        ``job`` the failed job when the check stands for a whole workflow run
+        (else ``""``), ``step`` the first failed step when the forge reports
+        steps, ``log`` an excerpt
         (:func:`~franktheunicorn.scoring.ci_analysis.excerpt_log`) or ``""``,
-        ``annotations`` the job's check-run annotations one per line (for a
-        Spark test shard, the failed tests from ``Report test results``).
+        ``annotations`` the job's failure annotations as text (GitHub's own
+        reason for a job whose runner died, which the log never says), and
+        ``reporter`` / ``tests`` mark a test reporter's check run that the
+        run lists among its jobs (:func:`_is_reporter_check`) and the suites
+        its annotations name.
 
         The case this exists for is Apache Spark, where a PR's tests run in the
         *contributor's fork* and apache/spark carries one mirror check, ``Build``,
@@ -862,18 +996,25 @@ class GitHubClient(ForgeClient):
         update_build_status.js``). Reading that check alone says "Build failed";
         the fork run's jobs say "Linters, licenses, and dependencies failed at
         Scala linter". ``linked_run`` is ``"owner/repo#run_id"`` for those.
+        When that run is in this repository (a branch pushed to apache/spark
+        itself) its jobs are check runs here too; each job is reported once.
 
         A failing check that cannot be expanded (no linked run, the jobs call
         failed, a commit status) is still returned, by name, so the caller can
         say that it failed even when it cannot say why. At most ``_MAX_JOB_LOGS``
-        logs per call. Raises when the check runs themselves cannot be listed:
-        "nothing failed" and "could not look" must not read the same.
+        logs per call, spread across the distinct failed steps. Raises when the
+        check runs themselves cannot be listed: "nothing failed" and "could not
+        look" must not read the same.
         """
-        from franktheunicorn.scoring.ci_analysis import excerpt_log
         from franktheunicorn.scoring.merge_readiness import FAILED_CONCLUSIONS
 
         failures: list[dict[str, Any]] = []
-        logs_fetched = 0
+        details: list[_JobRef] = []
+        seen_jobs: set[int] = set()
+        # A re-run writes the mirror check again, so one run can stand behind
+        # two ``Build`` checks on a commit; it is reported once.
+        expanded: set[tuple[str, str, int]] = set()
+        direct: list[tuple[dict[str, Any], tuple[str, str, int] | None]] = []
 
         def entry(run: dict[str, Any], **extra: Any) -> dict[str, Any]:
             out = run.get("output")
@@ -887,8 +1028,10 @@ class GitHubClient(ForgeClient):
                 "title": str(out.get("title") or ""),
                 "summary": str(out.get("summary") or ""),
                 "log": "",
-                "annotations": "",
                 "linked_run": "",
+                "annotations": "",
+                "tests": [],
+                "reporter": False,
             }
             base.update(extra)
             return base
@@ -911,6 +1054,8 @@ class GitHubClient(ForgeClient):
                 if conclusion not in FAILED_CONCLUSIONS:
                     continue
                 linked = _linked_run(run, owner, repo)
+                if linked is not None and linked in expanded:
+                    continue  # another mirror check of a run already reported
                 # ``action_required`` on a mirror check is setup guidance, not a
                 # run that failed: there are no jobs behind it to read.
                 jobs = (
@@ -919,59 +1064,70 @@ class GitHubClient(ForgeClient):
                     else []
                 )
                 if linked is not None and jobs:
-                    for job in jobs:
-                        log = ""
-                        # The test report's own log is the publisher's; what it
-                        # knows is in its annotations.
-                        if logs_fetched < _MAX_JOB_LOGS and job["name"] != _TEST_REPORT_JOB:
-                            logs_fetched += 1
-                            log = self._actions_job_log(linked[0], linked[1], int(job["id"]))
-                        failures.append(
-                            entry(
-                                run,
-                                job=job["name"],
-                                step=job["step"],
-                                conclusion=job["conclusion"],
-                                url=job["url"] or str(run.get("details_url") or ""),
-                                log=excerpt_log(log) if log else "",
-                                annotations=self._job_annotations(
-                                    linked[0], linked[1], int(job["id"])
-                                ),
-                                linked_run=f"{linked[0]}/{linked[1]}#{linked[2]}",
-                            )
-                        )
+                    expanded.add(linked)
+                if linked is None or not jobs:
+                    # Read after every linked run is expanded, so a job that is
+                    # also its own check run here is recognised as the same job.
+                    direct.append((run, linked))
                     continue
-                app = run.get("app")
-                slug = app.get("slug") if isinstance(app, dict) else None
-                log = ""
-                step = ""
-                annotations = ""
-                # A job never concludes ``action_required``; a check that does
-                # was written through the Checks API (Spark's setup guidance)
-                # and its id is not a job id, so there is no log to ask for.
-                if (
-                    linked is None
-                    and slug == "github-actions"
-                    and run.get("id")
-                    and run.get("conclusion") != "action_required"
-                    and logs_fetched < _MAX_JOB_LOGS
-                ):
-                    logs_fetched += 1
-                    log = self._actions_job_log(owner, repo, int(run["id"]))
-                    step = self._actions_job_failed_step(owner, repo, int(run["id"]))
-                    annotations = self._job_annotations(owner, repo, int(run["id"]))
-                failures.append(
-                    entry(
+                for job in jobs:
+                    # A mirror check written into its own run's suite (a branch
+                    # of this repository) lists as one of that run's jobs.
+                    if job["id"] in seen_jobs or job["id"] == run.get("id"):
+                        continue
+                    seen_jobs.add(job["id"])
+                    item = entry(
                         run,
-                        step=step,
-                        log=excerpt_log(log) if log else "",
-                        annotations=annotations,
-                        linked_run=f"{linked[0]}/{linked[1]}#{linked[2]}" if linked else "",
+                        job=job["name"],
+                        step=job["step"],
+                        conclusion=job["conclusion"],
+                        url=job["url"] or str(run.get("details_url") or ""),
+                        linked_run=f"{linked[0]}/{linked[1]}#{linked[2]}",
+                        reporter=job["reporter"],
                     )
-                )
+                    failures.append(item)
+                    details.append(_JobRef(item, linked[0], linked[1], job["id"]))
             if len(runs) < 100:
                 break
-        failures = _distribute_test_report(failures)
+
+        steps_by_run: dict[int, dict[int, str]] = {}
+        for run, linked in direct:
+            run_id = int(run.get("id") or 0)
+            if run_id and run_id in seen_jobs:
+                continue
+            app = run.get("app")
+            slug = app.get("slug") if isinstance(app, dict) else None
+            # A job never concludes ``action_required``; a check that does was
+            # written through the Checks API (Spark's setup guidance) and its id
+            # is not a job id, so there is no log to ask for.
+            readable = (
+                linked is None
+                and slug == "github-actions"
+                and bool(run_id)
+                and run.get("conclusion") != "action_required"
+            )
+            own_run = _ACTIONS_JOB_URL.search(
+                str(run.get("details_url") or run.get("html_url") or "")
+            )
+            if linked is not None:
+                linked_run = f"{linked[0]}/{linked[1]}#{linked[2]}"
+            elif readable and own_run is not None:
+                # A job of a run in this repository: the run it belongs to, so
+                # it groups with that run's other jobs however each was listed.
+                linked_run = f"{owner}/{repo}#{own_run.group(3)}"
+            else:
+                linked_run = ""
+            item = entry(
+                run,
+                step=self._direct_job_step(owner, repo, run, steps_by_run) if readable else "",
+                linked_run=linked_run,
+            )
+            failures.append(item)
+            if readable:
+                seen_jobs.add(run_id)
+                details.append(_JobRef(item, owner, repo, run_id))
+
+        self._read_job_details(details)
 
         # Commit statuses (Jenkins and friends): a name, a one-line description
         # and a link. Best-effort — the check runs above are already an answer.
@@ -998,24 +1154,40 @@ class GitHubClient(ForgeClient):
                     "title": "",
                     "summary": str(item.get("description") or ""),
                     "log": "",
-                    "annotations": "",
                     "linked_run": "",
+                    "annotations": "",
+                    "tests": [],
+                    "reporter": False,
                 }
             )
         return failures
 
     def _failed_run_jobs(self, owner: str, repo: str, run_id: int) -> list[dict[str, Any]]:
-        """The failed jobs of one Actions run: ``[{"id", "name", "step", "conclusion", "url"}]``.
+        """The failed jobs of one Actions run, capped: see :meth:`_run_failed_jobs`.
 
+        Capped — a broken build fails every job in the matrix with the same
+        error, and a dozen of them say it as well as forty. A test reporter's
+        check run is kept past the cap: it names the failed tests of every job,
+        including the ones the cap cut.
+        """
+        jobs = self._run_failed_jobs(owner, repo, run_id)
+        real = [job for job in jobs if not job["reporter"]]
+        return real[:_MAX_FAILED_JOBS] + [job for job in jobs if job["reporter"]]
+
+    def _run_failed_jobs(self, owner: str, repo: str, run_id: int) -> list[dict[str, Any]]:
+        """The failed jobs of one Actions run, uncapped.
+
+        ``[{"id", "name", "step", "conclusion", "url", "reporter"}]``.
         ``filter=latest`` so a re-run's attempt replaces the one it retried.
         Failed and timed-out jobs first; a run that was only cancelled reports
         its cancelled jobs instead, so "somebody stopped it" is still an answer.
-        Best-effort: any failure is an empty list, and the caller falls back to
-        the check by name. Capped — a broken build fails every job in the matrix
-        with the same error, and a dozen of them say it as well as forty.
+        A test reporter's check run (:func:`_is_reporter_check`) is marked, and
+        kept once per name — a re-run attempt writes another. Best-effort: any
+        failure is an empty list, and the caller falls back to the check by name.
         """
         failed: list[dict[str, Any]] = []
         cancelled: list[dict[str, Any]] = []
+        reporters: dict[str, dict[str, Any]] = {}
         url = f"/repos/{owner}/{repo}/actions/runs/{run_id}/jobs"
         for page in range(1, 4):
             try:
@@ -1038,17 +1210,152 @@ class GitHubClient(ForgeClient):
                 conclusion = str(job.get("conclusion") or "")
                 if conclusion not in ("failure", "timed_out", "cancelled"):
                     continue
-                row = {
+                name = str(job.get("name") or "")
+                row: dict[str, Any] = {
                     "id": int(job["id"]),
-                    "name": str(job.get("name") or ""),
+                    "name": name,
                     "step": _first_failed_step(job.get("steps")),
                     "conclusion": conclusion,
                     "url": str(job.get("html_url") or ""),
+                    "reporter": _is_reporter_check(job),
                 }
+                if row["reporter"]:
+                    kept = reporters.get(name)
+                    if conclusion != "cancelled" and (kept is None or row["id"] > kept["id"]):
+                        reporters[name] = row
+                    continue
                 (cancelled if conclusion == "cancelled" else failed).append(row)
             if len(jobs) < 100:
                 break
-        return (failed or cancelled)[:_MAX_FAILED_JOBS]
+        return (failed or cancelled) + list(reporters.values())
+
+    def _direct_job_step(
+        self,
+        owner: str,
+        repo: str,
+        run: dict[str, Any],
+        steps_by_run: dict[int, dict[int, str]],
+    ) -> str:
+        """The failed step of a check run that is itself an Actions job here.
+
+        Its page names its workflow run, and one listing of that run's jobs
+        gives every job's steps; ``steps_by_run`` keeps it, so twenty failed
+        jobs of one run cost one call, not twenty. A job the listing does not
+        have is asked about on its own.
+        """
+        job_id = int(run.get("id") or 0)
+        for field in ("details_url", "html_url"):
+            match = _ACTIONS_JOB_URL.search(str(run.get(field) or ""))
+            if match is None or (match.group(1).lower(), match.group(2).lower()) != (
+                owner.lower(),
+                repo.lower(),
+            ):
+                continue
+            run_id = int(match.group(3))
+            if run_id not in steps_by_run:
+                steps_by_run[run_id] = {
+                    job["id"]: job["step"] for job in self._run_failed_jobs(owner, repo, run_id)
+                }
+            if job_id in steps_by_run[run_id]:
+                return steps_by_run[run_id][job_id]
+            break
+        return self._actions_job_failed_step(owner, repo, job_id)
+
+    def _read_job_details(self, refs: list[_JobRef]) -> None:
+        """Fill in annotations, tests and log excerpts on the entries *refs* point at.
+
+        Annotations for every job (one cheap request each, up to
+        ``_MAX_ANNOTATED_JOBS``): a test reporter's become its ``tests`` and
+        its text, everyone else's say why a job died when its log does not.
+        Logs, megabytes each, up to ``_MAX_JOB_LOGS``, one per distinct failed
+        step before a second of any: twenty jobs that died at *Run tests* and
+        one at *Scala linter* are two stories, and the first eight jobs alone
+        would tell only one. A reporter has no log and a cancelled job's says
+        only that it was cancelled, so neither spends one.
+        """
+        from franktheunicorn.scoring.ci_analysis import excerpt_log
+
+        for ref in refs[:_MAX_ANNOTATED_JOBS]:
+            reporter = bool(ref.entry.get("reporter"))
+            # A reporter may file a failed test as a warning (EnricoMi's
+            # default); a job's warnings are deprecation notices.
+            levels = ("failure", "warning") if reporter else ("failure",)
+            notes = self._check_run_annotations(ref.owner, ref.repo, ref.job_id, levels)
+            ref.entry["annotations"] = _render_annotations(notes, reporter=reporter)
+            if reporter and not notes:
+                # Some reports carry no annotations at all; the check's title
+                # still says what the run's tests came to ("4 errors, 1 fail").
+                ref.entry["title"] = self._check_run_title(ref.owner, ref.repo, ref.job_id)
+            if reporter:
+                suites: list[str] = []
+                for note in notes:
+                    suite = _suite_of(note)
+                    if suite and suite not in suites:
+                        suites.append(suite)
+                ref.entry["tests"] = suites
+        readable = [
+            ref
+            for ref in refs
+            if not ref.entry.get("reporter") and ref.entry.get("conclusion") != "cancelled"
+        ]
+        by_step: dict[str, list[_JobRef]] = {}
+        for ref in readable:
+            by_step.setdefault(str(ref.entry.get("step") or ""), []).append(ref)
+        ordered: list[_JobRef] = []
+        depth = 0
+        while len(ordered) < min(len(readable), _MAX_JOB_LOGS):
+            for group in by_step.values():
+                if depth < len(group):
+                    ordered.append(group[depth])
+            depth += 1
+        for ref in ordered[:_MAX_JOB_LOGS]:
+            log = self._actions_job_log(ref.owner, ref.repo, ref.job_id)
+            ref.entry["log"] = excerpt_log(log) if log else ""
+
+    def _check_run_title(self, owner: str, repo: str, check_run_id: int) -> str:
+        """A check run's ``output.title``, or ``""``."""
+        try:
+            resp = self._get(f"/repos/{owner}/{repo}/check-runs/{check_run_id}")
+        except Exception:
+            return ""
+        if resp.status_code != 200:
+            return ""
+        payload = resp.json()
+        out = payload.get("output") if isinstance(payload, dict) else None
+        return str(out.get("title") or "") if isinstance(out, dict) else ""
+
+    def _check_run_annotations(
+        self,
+        owner: str,
+        repo: str,
+        check_run_id: int,
+        levels: tuple[str, ...] = ("failure",),
+    ) -> list[dict[str, Any]]:
+        """A check run's annotations at *levels*, or ``[]`` when they can't be had."""
+        try:
+            resp = self._get(
+                f"/repos/{owner}/{repo}/check-runs/{check_run_id}/annotations",
+                params={"per_page": _MAX_ANNOTATIONS},
+            )
+        except Exception:
+            logger.debug("Could not read annotations for %s/%s check %d", owner, repo, check_run_id)
+            return []
+        if resp.status_code != 200:
+            logger.debug(
+                "No annotations for %s/%s check %d (HTTP %d)",
+                owner,
+                repo,
+                check_run_id,
+                resp.status_code,
+            )
+            return []
+        payload = resp.json()
+        notes = payload if isinstance(payload, list) else []
+        return [
+            note
+            for note in notes
+            if isinstance(note, dict) and note.get("annotation_level") in levels
+        ][:_MAX_ANNOTATIONS]
 
     def _actions_job_failed_step(self, owner: str, repo: str, job_id: int) -> str:
         """The name of the first failed step of an Actions job, or ``""``."""
@@ -1222,6 +1529,183 @@ class GitHubClient(ForgeClient):
         payload = response.json() if response.content else {}
         return str(payload.get("message") or "Updating pull request branch.")
 
+    # -- Branch CI ------------------------------------------------------------
+
+    def list_branches(self, owner: str, repo: str) -> list[dict[str, Any]]:
+        """Up to 1000 branches (10 pages). Spark keeps every release line it ever cut."""
+        branches: list[dict[str, Any]] = []
+        for page in range(1, 11):
+            response = self._get(
+                f"/repos/{owner}/{repo}/branches", params={"per_page": 100, "page": page}
+            )
+            response.raise_for_status()
+            items = response.json()
+            if not isinstance(items, list):
+                break
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                    continue
+                commit = item.get("commit")
+                sha = commit.get("sha") if isinstance(commit, dict) else ""
+                branches.append({"name": item["name"], "sha": str(sha or "")})
+            if len(items) < 100:
+                break
+        return branches
+
+    def list_branch_workflow_runs(
+        self, owner: str, repo: str, branch: str, *, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """One page of completed, non-PR runs on *branch* (``status=completed``).
+
+        One page is the point: the sweep wants each series' latest verdict and
+        the green run before it, and on a busy master a page of 100 is a day or
+        more of runs. ``exclude_pull_requests`` keeps the response small — the
+        runs are filtered by ``head_branch`` already, and the PR list on each
+        run is the expensive part of the payload.
+        """
+        response = self._get(
+            f"/repos/{owner}/{repo}/actions/runs",
+            params={
+                "branch": branch,
+                "status": "completed",
+                "exclude_pull_requests": "true",
+                "per_page": max(1, min(limit, 100)),
+            },
+        )
+        response.raise_for_status()
+        payload = response.json()
+        runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+        out: list[dict[str, Any]] = []
+        for run in runs:
+            if not isinstance(run, dict) or not isinstance(run.get("id"), int):
+                continue
+            if str(run.get("head_branch") or "") != branch:
+                continue
+            out.append(
+                {
+                    "id": run["id"],
+                    "workflow_id": int(run.get("workflow_id") or 0),
+                    "name": str(run.get("name") or ""),
+                    "path": str(run.get("path") or "").split("@", 1)[0],
+                    "event": str(run.get("event") or ""),
+                    "conclusion": str(run.get("conclusion") or ""),
+                    "head_sha": str(run.get("head_sha") or ""),
+                    "head_branch": branch,
+                    "url": str(run.get("html_url") or ""),
+                    "created_at": str(run.get("created_at") or ""),
+                    "run_attempt": int(run.get("run_attempt") or 1),
+                }
+            )
+        return out
+
+    def get_workflow_run_failures(self, owner: str, repo: str, run_id: int) -> list[dict[str, Any]]:
+        """The run's failed jobs (``_failed_run_jobs``), in ``get_commit_check_failures``' shape.
+
+        Annotations, a test reporter's tests and log excerpts are read the same
+        way (:meth:`_read_job_details`).
+        """
+        response = self._get(f"/repos/{owner}/{repo}/actions/runs/{run_id}")
+        response.raise_for_status()
+        run = response.json()
+        name = str(run.get("name") or "") if isinstance(run, dict) else ""
+        run_url = str(run.get("html_url") or "") if isinstance(run, dict) else ""
+        failures: list[dict[str, Any]] = []
+        refs: list[_JobRef] = []
+        for job in self._failed_run_jobs(owner, repo, run_id):
+            item: dict[str, Any] = {
+                "check": name or f"run {run_id}",
+                "job": job["name"],
+                "step": job["step"],
+                "conclusion": job["conclusion"],
+                "url": job["url"] or run_url,
+                "title": "",
+                "summary": "",
+                "log": "",
+                "linked_run": f"{owner}/{repo}#{run_id}",
+                "annotations": "",
+                "tests": [],
+                "reporter": job["reporter"],
+            }
+            failures.append(item)
+            refs.append(_JobRef(item, owner, repo, int(job["id"])))
+        self._read_job_details(refs)
+        return failures
+
+    @staticmethod
+    def _commit_entry(item: dict[str, Any]) -> dict[str, Any] | None:
+        sha = item.get("sha")
+        if not isinstance(sha, str) or not sha:
+            return None
+
+        def obj(value: object) -> dict[str, Any]:
+            return value if isinstance(value, dict) else {}
+
+        commit = obj(item.get("commit"))
+        message = str(commit.get("message") or "")
+        login = obj(item.get("author")).get("login")
+        commit_author = obj(commit.get("author"))
+        committer = obj(commit.get("committer"))
+        return {
+            "sha": sha,
+            "title": message.split("\n", 1)[0][:300],
+            "author": str(login or commit_author.get("name") or ""),
+            "url": str(item.get("html_url") or ""),
+            "committed_at": str(committer.get("date") or commit_author.get("date") or ""),
+        }
+
+    def compare_commits(self, owner: str, repo: str, base: str, head: str) -> list[dict[str, Any]]:
+        """``GET /compare/{base}...{head}``: up to 250 commits, oldest first."""
+        response = self._get(
+            f"/repos/{owner}/{repo}/compare/{base}...{head}", params={"per_page": 100}
+        )
+        response.raise_for_status()
+        payload = response.json()
+        items = payload.get("commits", []) if isinstance(payload, dict) else []
+        return [
+            entry
+            for entry in (self._commit_entry(i) for i in items if isinstance(i, dict))
+            if entry is not None
+        ]
+
+    def list_branch_commits(
+        self,
+        owner: str,
+        repo: str,
+        branch: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """``GET /commits?sha=<branch>`` with GitHub's own ``since``/``until`` filter."""
+        params: dict[str, Any] = {"sha": branch, "per_page": max(1, min(limit, 100))}
+        if since is not None:
+            params["since"] = since.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if until is not None:
+            params["until"] = until.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        response = self._get(f"/repos/{owner}/{repo}/commits", params=params)
+        response.raise_for_status()
+        items = response.json()
+        if not isinstance(items, list):
+            return []
+        return [
+            entry
+            for entry in (self._commit_entry(i) for i in items if isinstance(i, dict))
+            if entry is not None
+        ]
+
+    def get_commit_files(self, owner: str, repo: str, sha: str) -> list[str]:
+        """The first page of a commit's files (GitHub's own cap is 300)."""
+        response = self._get(f"/repos/{owner}/{repo}/commits/{sha}")
+        response.raise_for_status()
+        payload = response.json()
+        files = payload.get("files", []) if isinstance(payload, dict) else []
+        return [
+            str(f["filename"])
+            for f in files
+            if isinstance(f, dict) and isinstance(f.get("filename"), str)
+        ]
+
     def create_issue_comment(
         self, owner: str, repo: str, issue_number: int, body: str
     ) -> dict[str, Any]:
@@ -1231,6 +1715,14 @@ class GitHubClient(ForgeClient):
         response.raise_for_status()
         result: dict[str, Any] = response.json()
         return result
+
+    def delete_issue_comment(
+        self, owner: str, repo: str, issue_number: int, comment_id: int
+    ) -> None:
+        """Delete a conversation comment. ``issue_number`` is unused on GitHub."""
+        del issue_number
+        response = self._client.delete(f"/repos/{owner}/{repo}/issues/comments/{comment_id}")
+        response.raise_for_status()
 
     def delete_review_comment(self, owner: str, repo: str, pr_number: int, comment_id: int) -> None:
         """Delete a review comment (for recall). ``pr_number`` is unused on GitHub."""
@@ -1395,6 +1887,8 @@ class GitHubClient(ForgeClient):
 
     def close(self) -> None:
         self._client.close()
+        if self._fallback_client is not None:
+            self._fallback_client.close()
 
 
 _REQUIRED_SCOPES = {"repo", "public_repo"}

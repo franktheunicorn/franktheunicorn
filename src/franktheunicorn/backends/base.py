@@ -385,6 +385,69 @@ class ForgeClient(ABC):
             f"{type(self).__name__} does not support update_pull_request_branch()"
         )
 
+    # -- Branch CI (review/branch_ci.py) -----------------------------------
+    # Reads that say whether CI on a project's own branches (master, the
+    # release lines) is green, and if not, which commits landed since it was.
+    # All default to NotImplementedError; the branch-CI sweep then says once
+    # that the forge can't answer and skips the project.
+
+    def list_branches(self, owner: str, repo: str) -> list[dict[str, Any]]:
+        """``owner/repo``'s branches as ``{"name", "sha"}``. Raises when unlistable."""
+        raise NotImplementedError(f"{type(self).__name__} does not support list_branches()")
+
+    def list_branch_workflow_runs(
+        self, owner: str, repo: str, branch: str, *, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """Completed workflow runs whose ``head_branch`` is *branch*, newest first.
+
+        Pull-request runs are left out. Each is ``{"id", "workflow_id", "name",
+        "path", "event", "conclusion", "head_sha", "head_branch", "url",
+        "created_at", "run_attempt"}`` with ``created_at`` an ISO-8601 string.
+        Raises when the runs cannot be listed.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support list_branch_workflow_runs()"
+        )
+
+    def get_workflow_run_failures(self, owner: str, repo: str, run_id: int) -> list[dict[str, Any]]:
+        """The failed jobs of one workflow run, with log excerpts.
+
+        The same entry shape as :meth:`get_commit_check_failures` (``check`` is
+        the workflow's name, ``job`` the job's, ``linked_run``
+        ``"owner/repo#run_id"``), so ``review.ci_failure.CIFailure`` reads both.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support get_workflow_run_failures()"
+        )
+
+    def compare_commits(self, owner: str, repo: str, base: str, head: str) -> list[dict[str, Any]]:
+        """Commits in *head* and not in *base*, oldest first.
+
+        Each is ``{"sha", "title", "author", "url", "committed_at"}``. Raises
+        when the comparison cannot be read.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support compare_commits()")
+
+    def list_branch_commits(
+        self,
+        owner: str,
+        repo: str,
+        branch: str,
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Commits on *branch* committed between *since* and *until*, newest first.
+
+        The :meth:`compare_commits` shape. Raises when they cannot be listed.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support list_branch_commits()")
+
+    def get_commit_files(self, owner: str, repo: str, sha: str) -> list[str]:
+        """The paths one commit changed. Raises when the commit cannot be read."""
+        raise NotImplementedError(f"{type(self).__name__} does not support get_commit_files()")
+
     def create_issue_comment(
         self, owner: str, repo: str, issue_number: int, body: str
     ) -> dict[str, Any]:
@@ -395,6 +458,18 @@ class ForgeClient(ABC):
         ``create_review`` with ``event="COMMENT"``, which every forge supports.
         """
         raise NotImplementedError(f"{type(self).__name__} does not support create_issue_comment()")
+
+    def delete_issue_comment(
+        self, owner: str, repo: str, issue_number: int, comment_id: int
+    ) -> None:
+        """Delete a conversation comment posted with :meth:`create_issue_comment`.
+
+        Used to take back a CI-failure or fork-setup comment once it no longer
+        applies (review/comment_cleanup.py). ``issue_number`` is required by
+        GitLab (notes are scoped to the MR); GitHub and Gitea ignore it. The
+        default raises ``NotImplementedError``; the caller leaves the comment.
+        """
+        raise NotImplementedError(f"{type(self).__name__} does not support delete_issue_comment()")
 
     def search_prs_involving(self, username: str, max_results: int = 100) -> list[dict[str, Any]]:
         """Search for open PRs where ``username`` is involved (mention/assign/review-request).

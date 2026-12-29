@@ -105,6 +105,14 @@ class TestTierFor:
         cfg = _asf_config(tasks={"llm_check": "reasoning", "check:design": "fast"})
         assert tier_for(cfg, "check:design") == "fast"
 
+    def test_test_runtime_defaults_to_thinking(self) -> None:
+        assert tier_for(OperatorConfig(), "check:test-runtime") == "thinking"
+        # A built-in default of its own, so llm_check does not move it.
+        moved = _asf_config(tasks={"llm_check": "fast"})
+        assert tier_for(moved, "check:test-runtime") == "thinking"
+        pinned = _asf_config(tasks={"check:test-runtime": "standard"})
+        assert tier_for(pinned, "check:test-runtime") == "standard"
+
 
 class TestRoutedBackend:
     def test_no_tiers_routes_nothing(self) -> None:
@@ -145,6 +153,36 @@ class TestRoutedBackend:
         mark_tier_disabled("standard")
         assert routed_backend(cfg, "security_triage") is None
 
+    def test_thinking_tier_takes_test_runtime_alone(self) -> None:
+        cfg = _asf_config(tiers={"thinking": {"model": "qwen3.8-27b"}})
+        routed = routed_backend(cfg, "check:test-runtime")
+        assert routed is not None and routed.model == "qwen3.8-27b"
+        assert routed.base_url == ASF["base_url"] and routed.api_key_env == "LLMAO_KEY"
+        assert routed_backend(cfg, "check:concurrency") is None
+        # Only thinking looks at reasoning; reasoning never borrows thinking.
+        assert routed_backend(cfg, "security_triage") is None
+
+    def test_thinking_falls_back_to_reasoning_then_standard(self) -> None:
+        cfg = _asf_config(
+            tiers={
+                "thinking": {"model": "qwen3.8-27b"},
+                "reasoning": {"model": "27b"},
+                "standard": {"model": "std"},
+            }
+        )
+
+        def model() -> str | None:
+            routed = routed_backend(cfg, "check:test-runtime")
+            return routed.model if routed else None
+
+        assert model() == "qwen3.8-27b"
+        mark_tier_disabled("thinking")  # e.g. LLMAO_KEY unset at boot
+        assert model() == "27b"
+        mark_tier_disabled("reasoning")
+        assert model() == "std"
+        mark_tier_disabled("standard")
+        assert model() is None
+
     def test_with_routed_first(self) -> None:
         cfg = _asf_config(tiers={"fast": {"model": "q"}})
         fallbacks = list(cfg.llm_backends)
@@ -176,6 +214,10 @@ class TestDiagnostics:
         assert "unknown task 'jugde'" in warnings
         assert "tier 'turbo'" in warnings
         assert "check:design" not in warnings
+
+    def test_thinking_is_a_known_tier(self) -> None:
+        cfg = _asf_config(tasks={"check:design": "thinking"})
+        assert routing_warnings(cfg) == []
 
     def test_warns_stub_tier_without_base(self) -> None:
         cfg = OperatorConfig.model_validate({"model_routing": {"tiers": {"fast": {"model": "q"}}}})
@@ -323,6 +365,25 @@ class TestBootPreflight:
         assert not is_tier_disabled("fast")
         assert "Model tier reasoning (openai/gone): DISABLED" in caplog.text
         assert "security_triage -> reasoning: default openai/gemma4-26b" in caplog.text
+
+    def test_no_llmao_key_disables_thinking_without_a_call(
+        self, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The real probe, no mock: with the key unset it answers without the
+        network, the tier is disabled, and test-runtime falls back."""
+        from franktheunicorn.config.model_routing import is_tier_disabled
+        from franktheunicorn.worker.runner import _check_model_tiers
+
+        monkeypatch.delenv("LLMAO_KEY", raising=False)
+        cfg = _asf_config(tiers={"thinking": {"model": "qwen3.8-27b"}})
+        with (
+            patch("openai.OpenAI", side_effect=AssertionError("no call without a key")),
+            caplog.at_level("INFO"),
+        ):
+            _check_model_tiers(cfg)
+        assert is_tier_disabled("thinking")
+        assert "no API key in env var 'LLMAO_KEY'" in caplog.text
+        assert routed_backend(cfg, "check:test-runtime") is None
 
 
 @pytest.mark.django_db

@@ -927,6 +927,14 @@ class TestMergeReadinessEndpoints:
         sent = _json.loads(httpx_mock.get_requests()[-1].content)
         assert sent == {"body": "please rebase"}
 
+    def test_delete_issue_comment(self, httpx_mock: HTTPXMock, client: GitHubClient) -> None:
+        httpx_mock.add_response(
+            url="https://api.github.test/repos/org/repo/issues/comments/55",
+            method="DELETE",
+            status_code=204,
+        )
+        client.delete_issue_comment("org", "repo", 7, 55)
+
 
 class TestCommitCheckFailures:
     """``get_commit_check_failures``: which job and step failed, and what its log said.
@@ -955,6 +963,9 @@ class TestCommitCheckFailures:
         c = GitHubClient(token="test-token", base_url=self.API)
         yield c
         c.close()
+
+    def _annotations(self, owner: str, job_id: int) -> str:
+        return f"{self.API}/repos/{owner}/spark/check-runs/{job_id}/annotations?per_page=30"
 
     def _build_check(self, conclusion: str = "failure", **output: str) -> dict[str, object]:
         return {
@@ -1000,6 +1011,7 @@ class TestCommitCheckFailures:
             url=f"{self.API}/repos/newbie/spark/actions/jobs/2/logs",
             text="2026-11-01T00:00:00.0000000Z [error] Foo.scala:9: line is too long",
         )
+        httpx_mock.add_response(url=self._annotations("newbie", 2), json=[])
         httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
 
         failures = client.get_commit_check_failures("apache", "spark", "abc")
@@ -1013,8 +1025,10 @@ class TestCommitCheckFailures:
                 "title": "Test results",
                 "summary": "[See test results](https://github.com/newbie/spark/actions/runs/4242)",
                 "log": "[error] Foo.scala:9: line is too long",
-                "annotations": "",
                 "linked_run": "newbie/spark#4242",
+                "annotations": "",
+                "tests": [],
+                "reporter": False,
             }
         ]
         # The check run's own id is not a job id in apache/spark: no log is
@@ -1062,9 +1076,8 @@ class TestCommitCheckFailures:
                 "jobs": [{"id": 3, "name": "Run / Build modules: sql", "conclusion": "cancelled"}]
             },
         )
-        httpx_mock.add_response(
-            url=f"{self.API}/repos/newbie/spark/actions/jobs/3/logs", status_code=404
-        )
+        # A cancelled job's log only says it was cancelled: no request for it.
+        httpx_mock.add_response(url=self._annotations("newbie", 3), json=[])
         httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
         failures = client.get_commit_check_failures("apache", "spark", "abc")
         assert [(f["job"], f["conclusion"], f["log"]) for f in failures] == [
@@ -1103,8 +1116,21 @@ class TestCommitCheckFailures:
             url=f"{self.API}/repos/org/repo/actions/jobs/11/logs", text="E501 line too long"
         )
         httpx_mock.add_response(
-            url=f"{self.API}/repos/org/repo/actions/jobs/11",
-            json={"steps": [{"name": "Run ruff", "conclusion": "failure"}]},
+            url=f"{self.API}/repos/org/repo/actions/runs/5/jobs?filter=latest&per_page=100&page=1",
+            json={
+                "jobs": [
+                    {
+                        "id": 11,
+                        "name": "lint",
+                        "conclusion": "failure",
+                        "html_url": "https://github.com/org/repo/actions/runs/5/job/11",
+                        "steps": [{"name": "Run ruff", "conclusion": "failure"}],
+                    }
+                ]
+            },
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/org/repo/check-runs/11/annotations?per_page=30", json=[]
         )
         httpx_mock.add_response(
             url=f"{self.API}/repos/org/repo/commits/abc/status",
@@ -1122,7 +1148,7 @@ class TestCommitCheckFailures:
         )
         failures = client.get_commit_check_failures("org", "repo", "abc")
         assert [(f["check"], f["step"], f["log"], f["linked_run"]) for f in failures] == [
-            ("lint", "Run ruff", "E501 line too long", ""),
+            ("lint", "Run ruff", "E501 line too long", "org/repo#5"),
             ("coverage-bot", "", "", ""),
             ("jenkins/pr", "", "", ""),
         ]
@@ -1147,6 +1173,209 @@ class TestCommitCheckFailures:
         failures = client.get_commit_check_failures("apache", "spark", "abc")
         assert [(f["check"], f["conclusion"]) for f in failures] == [("app-check", "timed_out")]
 
+    def _fork_job(self, job_id: int, name: str, step: str = "Run tests") -> dict[str, object]:
+        return {
+            "id": job_id,
+            "name": name,
+            "conclusion": "failure",
+            "html_url": f"https://github.com/newbie/spark/actions/runs/4242/job/{job_id}",
+            "steps": [{"name": step, "conclusion": "failure"}] if step else [],
+        }
+
+    def test_a_test_reporters_check_run_gives_the_failed_tests_and_costs_no_log(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        """Spark's ``Report test results`` lists among the run's jobs with no
+        steps and no log; its annotations name every failed test of the run."""
+        reporter = {
+            "id": 77,
+            "name": "Report test results",
+            "conclusion": "failure",
+            "html_url": "https://github.com/newbie/spark/runs/77",
+            "steps": [],
+        }
+        older_attempt = {
+            **reporter,
+            "id": 70,
+            "html_url": "https://github.com/newbie/spark/runs/70",
+        }
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [self._build_check()]})
+        httpx_mock.add_response(
+            url=self.FORK_JOBS,
+            json={
+                "jobs": [older_attempt, self._fork_job(5, "Run / Build modules: core"), reporter]
+            },
+        )
+        httpx_mock.add_response(url=f"{self.API}/repos/newbie/spark/actions/jobs/5/logs", text="")
+        httpx_mock.add_response(url=self._annotations("newbie", 5), json=[])
+        httpx_mock.add_response(
+            url=self._annotations("newbie", 77),
+            json=[
+                {
+                    "annotation_level": "failure",
+                    "path": "org/apache/spark/storage/BlockManagerDecommissionUnitSuite",
+                    "title": "BlockManagerDecommissionUnitSuite.SPARK-44126: handles it",
+                    "message": "ArgumentsAreDifferent:\nArgument(s) are different! Wanted:\n...",
+                },
+                {
+                    "annotation_level": "failure",
+                    "path": "pyspark/ml/tests/connect/test_connect_tuning/CrossValidatorTestsOnConnect",
+                    "title": "python/pyspark/ml/tests/connect/test_connect_tuning.py.test_copy",
+                    "message": "module 'torch.jit' has no attribute 'script'",
+                },
+                {
+                    # EnricoMi's shape: a warning, a dotted class path, and the
+                    # message only names the report file; the reason is raw_details.
+                    "annotation_level": "warning",
+                    "path": "org.apache.spark.sql.RocksDBStateStoreIntegrationSuite",
+                    "title": "bounded memory (org.apache.spark.sql.RocksDBStateStoreIntegrationSuite) failed",
+                    "message": "test-results-sql/target/test-reports/TEST-x.xml [took 10s]",
+                    "raw_details": "TestFailedDueToTimeoutException: 1 did not equal 0.\n"
+                    "\tat org.scalatest.Retrying.retry(Retrying.scala:226)",
+                },
+                {"annotation_level": "notice", "path": ".github", "message": "6 tests failed"},
+            ],
+        )
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
+
+        failures = client.get_commit_check_failures("apache", "spark", "abc")
+        assert [(f["job"], f["reporter"]) for f in failures] == [
+            ("Run / Build modules: core", False),
+            ("Report test results", True),
+        ]
+        report = failures[1]
+        assert report["tests"] == [
+            "BlockManagerDecommissionUnitSuite",
+            "CrossValidatorTestsOnConnect",
+            "RocksDBStateStoreIntegrationSuite",
+        ]
+        assert "1 did not equal 0" in report["annotations"]
+        assert "test-reports" not in report["annotations"]
+        assert "Retrying.scala" not in report["annotations"]  # stack frames left out
+        assert "FAILED: BlockManagerDecommissionUnitSuite.SPARK-44126" in report["annotations"]
+        assert "torch.jit" in report["annotations"]
+        assert "6 tests failed" not in report["annotations"]  # a notice, not a failure
+        assert report["log"] == ""  # never asked for: httpx_mock fails unmocked URLs
+
+    def test_a_report_with_no_annotations_still_says_what_it_counted(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        reporter = {
+            "id": 78,
+            "name": "Report test results",
+            "conclusion": "failure",
+            "html_url": "https://github.com/newbie/spark/runs/78",
+            "steps": [],
+        }
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [self._build_check()]})
+        httpx_mock.add_response(url=self.FORK_JOBS, json={"jobs": [reporter]})
+        httpx_mock.add_response(url=self._annotations("newbie", 78), json=[])
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/newbie/spark/check-runs/78",
+            json={"output": {"title": "4 errors, 1 fail, 80 328 pass in 14h"}},
+        )
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
+        (report,) = client.get_commit_check_failures("apache", "spark", "abc")
+        assert report["reporter"] is True
+        assert report["title"] == "4 errors, 1 fail, 80 328 pass in 14h"
+
+    def test_a_dead_runners_reason_comes_from_the_jobs_annotations(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [self._build_check()]})
+        httpx_mock.add_response(
+            url=self.FORK_JOBS, json={"jobs": [self._fork_job(6, "Run / Build modules: sql", "")]}
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/newbie/spark/actions/jobs/6/logs",
+            text="[info] - some test (12 milliseconds)",
+        )
+        httpx_mock.add_response(
+            url=self._annotations("newbie", 6),
+            json=[
+                {"annotation_level": "failure", "message": "Process completed with exit code 1."},
+                {
+                    "annotation_level": "failure",
+                    "message": "The hosted runner lost communication with the server.",
+                },
+            ],
+        )
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
+        (failure,) = client.get_commit_check_failures("apache", "spark", "abc")
+        assert failure["annotations"] == "The hosted runner lost communication with the server."
+
+    def test_a_job_that_is_also_its_own_check_run_is_reported_once(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        """A branch pushed to apache/spark itself: ``Build`` links to a run in
+        apache/spark, and every job of that run is a check run on the commit too."""
+        build = self._build_check(text='{"owner":"apache","repo":"spark","run_id":9}')
+        job_check = {
+            "id": 31,
+            "name": "Run / Build modules: yarn",
+            "conclusion": "failure",
+            "app": {"slug": "github-actions"},
+            "html_url": "https://github.com/apache/spark/actions/runs/9/job/31",
+            "details_url": "https://github.com/apache/spark/actions/runs/9/job/31",
+        }
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [job_check, build]})
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/actions/runs/9/jobs?filter=latest&per_page=100&page=1",
+            json={
+                "jobs": [
+                    {
+                        "id": 31,
+                        "name": "Run / Build modules: yarn",
+                        "conclusion": "failure",
+                        "html_url": "https://github.com/apache/spark/actions/runs/9/job/31",
+                        "steps": [{"name": "Run tests", "conclusion": "failure"}],
+                    },
+                    # The mirror check itself, filed in its own run's suite.
+                    {
+                        "id": 900,
+                        "name": "Build",
+                        "conclusion": "failure",
+                        "html_url": "https://github.com/apache/spark/runs/900",
+                        "steps": [],
+                    },
+                ]
+            },
+        )
+        httpx_mock.add_response(url=f"{self.API}/repos/apache/spark/actions/jobs/31/logs", text="")
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/check-runs/31/annotations?per_page=30", json=[]
+        )
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
+        failures = client.get_commit_check_failures("apache", "spark", "abc")
+        assert [(f["job"], f["step"]) for f in failures] == [
+            ("Run / Build modules: yarn", "Run tests")
+        ]
+
+    def test_the_log_budget_reaches_every_distinct_failed_step(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        """Eleven jobs dead at *Run tests* and one at *Scala linter*: the linter
+        is a different story, and the first eight jobs alone would not tell it."""
+        lint = "Run / Linters, licenses, and dependencies"
+        jobs = [self._fork_job(100 + i, f"Run / Build modules: m{i}") for i in range(11)]
+        jobs.append(self._fork_job(200, lint, "Scala linter"))
+        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [self._build_check()]})
+        httpx_mock.add_response(url=self.FORK_JOBS, json={"jobs": jobs})
+        for job in jobs:
+            httpx_mock.add_response(url=self._annotations("newbie", int(job["id"])), json=[])
+        logged = [100, 101, 102, 103, 104, 105, 106, 200]
+        for job_id in logged:
+            httpx_mock.add_response(
+                url=f"{self.API}/repos/newbie/spark/actions/jobs/{job_id}/logs",
+                text=f"[error] job {job_id}",
+            )
+        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
+        failures = client.get_commit_check_failures("apache", "spark", "abc")
+        assert len(failures) == 12
+        by_job = {f["job"]: f["log"] for f in failures}
+        assert by_job[lint] == "[error] job 200"
+        assert sum(1 for log in by_job.values() if log) == 8
+
     def test_check_outputs_follow_the_fork_run_too(
         self, httpx_mock: HTTPXMock, client: GitHubClient
     ) -> None:
@@ -1165,51 +1394,6 @@ class TestCommitCheckFailures:
         assert "Log excerpt (Run / Build modules: sql):" in outputs["Build"]
         assert "- join *** FAILED ***" in outputs["Build"]
 
-    def test_test_report_annotations_go_to_the_shard_that_failed(
-        self, httpx_mock: HTTPXMock, client: GitHubClient
-    ) -> None:
-        httpx_mock.add_response(url=self.RUNS, json={"check_runs": [self._build_check()]})
-        httpx_mock.add_response(
-            url=self.FORK_JOBS,
-            json={
-                "jobs": [
-                    {
-                        "id": 2,
-                        "name": "Run / Build modules: hive - other tests",
-                        "conclusion": "failure",
-                    },
-                    {"id": 3, "name": "Report test results", "conclusion": "failure"},
-                ]
-            },
-        )
-        httpx_mock.add_response(
-            url=f"{self.API}/repos/newbie/spark/actions/jobs/2/logs", text="[error] x"
-        )
-        httpx_mock.add_response(
-            url=f"{self.API}/repos/newbie/spark/check-runs/3/annotations?per_page=50",
-            json=[
-                {
-                    "title": "bindingPolicy (o.a.s.SparkConfigBindingPolicySuite) failed",
-                    "message": "test-results-hive-- other tests-21-hadoop3-hive2.3/sql/x.xml",
-                },
-                {"title": "", "message": "Node.js 20 is deprecated. Please update."},
-                {"title": "OrphanSuite.case", "message": "java.lang.IllegalStateException"},
-            ],
-        )
-        httpx_mock.add_response(url=self.STATUS, json={"statuses": []})
-        failures = client.get_commit_check_failures("apache", "spark", "abc")
-        by_job = {f["job"]: f for f in failures}
-        assert (
-            "SparkConfigBindingPolicySuite"
-            in by_job["Run / Build modules: hive - other tests"]["annotations"]
-        )
-        # Unmatched lines stay on the report entry; the noise is gone.
-        assert by_job["Report test results"]["annotations"] == (
-            "OrphanSuite.case: java.lang.IllegalStateException"
-        )
-        # The report job's own log is not fetched.
-        assert not any("/jobs/3/logs" in str(r.url) for r in httpx_mock.get_requests())
-
     def test_a_stale_pending_mirror_reads_the_run_it_stands_for(
         self, httpx_mock: HTTPXMock, client: GitHubClient
     ) -> None:
@@ -1225,6 +1409,9 @@ class TestCommitCheckFailures:
             json={"jobs": [{"id": 2, "name": "Run / Build modules: sql", "conclusion": "failure"}]},
         )
         httpx_mock.add_response(url=f"{self.API}/repos/newbie/spark/actions/jobs/2/logs", text="")
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/newbie/spark/check-runs/2/annotations?per_page=30", json=[]
+        )
         httpx_mock.add_response(url=self.STATUS, json={"statuses": []}, is_reusable=True)
         checks = client.get_commit_checks("apache", "spark", "abc")
         assert (checks[0]["status"], checks[0]["conclusion"]) == ("completed", "failure")
@@ -1484,6 +1671,197 @@ class TestForkSetupReads:
             lambda: forge.list_repo_workflows("a", "b"),
             lambda: forge.list_workflow_runs_for_commit("a", "b", "s"),
             lambda: forge.file_exists("a", "b", "p", "r"),
+            lambda: forge.list_branches("a", "b"),
+            lambda: forge.list_branch_workflow_runs("a", "b", "master"),
+            lambda: forge.get_workflow_run_failures("a", "b", 1),
+            lambda: forge.compare_commits("a", "b", "x", "y"),
+            lambda: forge.list_branch_commits("a", "b", "master"),
+            lambda: forge.get_commit_files("a", "b", "s"),
         ):
             with pytest.raises(NotImplementedError):
                 call()
+
+
+class TestBranchCIReads:
+    """The reads behind review/branch_ci.py: branches, their runs, a run's jobs, commits."""
+
+    API = "https://api.github.test"
+
+    @pytest.fixture
+    def client(self) -> GitHubClient:
+        c = GitHubClient(token="test-token", base_url=self.API)
+        yield c
+        c.close()
+
+    def test_list_branches_pages_until_a_short_page(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        url = f"{self.API}/repos/apache/spark/branches?per_page=100"
+        httpx_mock.add_response(
+            url=f"{url}&page=1",
+            json=[{"name": f"b{i}", "commit": {"sha": f"s{i}"}} for i in range(100)],
+        )
+        httpx_mock.add_response(
+            url=f"{url}&page=2",
+            json=[{"name": "branch-3.5", "commit": {"sha": "abc"}}, {"bogus": True}, "x"],
+        )
+        branches = client.list_branches("apache", "spark")
+        assert len(branches) == 101
+        assert branches[-1] == {"name": "branch-3.5", "sha": "abc"}
+
+    def test_list_branch_workflow_runs_keeps_only_that_branch(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(
+            url=(
+                f"{self.API}/repos/apache/spark/actions/runs?branch=master&status=completed"
+                "&exclude_pull_requests=true&per_page=50"
+            ),
+            json={
+                "workflow_runs": [
+                    {
+                        "id": 7,
+                        "workflow_id": 11,
+                        "name": "Build (branch-3.5, Scala 2.13, Hadoop 3, JDK 8)",
+                        "path": ".github/workflows/build_branch35.yml@refs/heads/master",
+                        "event": "schedule",
+                        "conclusion": "failure",
+                        "head_sha": "abc",
+                        "head_branch": "master",
+                        "html_url": "https://github.com/apache/spark/actions/runs/7",
+                        "created_at": "2026-12-01T00:00:00Z",
+                        "run_attempt": 2,
+                    },
+                    {"id": 8, "head_branch": "SPARK-1-fix"},
+                    {"id": "not-an-int", "head_branch": "master"},
+                ]
+            },
+        )
+        runs = client.list_branch_workflow_runs("apache", "spark", "master", limit=50)
+        assert runs == [
+            {
+                "id": 7,
+                "workflow_id": 11,
+                "name": "Build (branch-3.5, Scala 2.13, Hadoop 3, JDK 8)",
+                "path": ".github/workflows/build_branch35.yml",
+                "event": "schedule",
+                "conclusion": "failure",
+                "head_sha": "abc",
+                "head_branch": "master",
+                "url": "https://github.com/apache/spark/actions/runs/7",
+                "created_at": "2026-12-01T00:00:00Z",
+                "run_attempt": 2,
+            }
+        ]
+
+    def test_get_workflow_run_failures_reads_jobs_and_logs_in_the_repo_itself(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/actions/runs/7",
+            json={"name": "Build", "html_url": "https://github.com/apache/spark/actions/runs/7"},
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/actions/runs/7/jobs?filter=latest&per_page=100&page=1",
+            json={
+                "jobs": [
+                    {"id": 1, "name": "Run / Check changes", "conclusion": "success"},
+                    {
+                        "id": 2,
+                        "name": "Run / Build modules: sql - slow tests",
+                        "conclusion": "failure",
+                        "html_url": "https://github.com/apache/spark/actions/runs/7/job/2",
+                        "steps": [{"name": "Run tests", "conclusion": "failure"}],
+                    },
+                ]
+            },
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/actions/jobs/2/logs",
+            text="2026-12-01T00:00:00.0000000Z [info] - FooSuite *** FAILED ***",
+        )
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/check-runs/2/annotations?per_page=30", json=[]
+        )
+        failures = client.get_workflow_run_failures("apache", "spark", 7)
+        assert len(failures) == 1
+        failure = failures[0]
+        assert failure["check"] == "Build"
+        assert failure["job"] == "Run / Build modules: sql - slow tests"
+        assert failure["step"] == "Run tests"
+        assert failure["url"] == "https://github.com/apache/spark/actions/runs/7/job/2"
+        assert failure["linked_run"] == "apache/spark#7"
+        assert "FooSuite" in failure["log"]
+
+    def _commit(self, sha: str, message: str, **extra: object) -> dict[str, object]:
+        return {
+            "sha": sha,
+            "html_url": f"https://github.com/apache/spark/commit/{sha}",
+            "commit": {
+                "message": message,
+                "author": {"name": "Committer Name", "date": "2026-12-01T00:00:00Z"},
+                "committer": {"date": "2026-12-01T01:00:00Z"},
+            },
+            **extra,
+        }
+
+    def test_compare_commits_oldest_first_with_login_or_name(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/compare/good...bad?per_page=100",
+            json={
+                "commits": [
+                    self._commit("c1", "[SPARK-1] One\n\nbody", author={"login": "alice"}),
+                    self._commit("c2", "[SPARK-2] Two", author=None),
+                    {"sha": ""},
+                ]
+            },
+        )
+        commits = client.compare_commits("apache", "spark", "good", "bad")
+        assert commits == [
+            {
+                "sha": "c1",
+                "title": "[SPARK-1] One",
+                "author": "alice",
+                "url": "https://github.com/apache/spark/commit/c1",
+                "committed_at": "2026-12-01T01:00:00Z",
+            },
+            {
+                "sha": "c2",
+                "title": "[SPARK-2] Two",
+                "author": "Committer Name",
+                "url": "https://github.com/apache/spark/commit/c2",
+                "committed_at": "2026-12-01T01:00:00Z",
+            },
+        ]
+
+    def test_list_branch_commits_sends_the_window_in_utc(
+        self, httpx_mock: HTTPXMock, client: GitHubClient
+    ) -> None:
+        from datetime import UTC, datetime, timedelta, timezone
+
+        httpx_mock.add_response(
+            url=(
+                f"{self.API}/repos/apache/spark/commits?sha=branch-3.5&per_page=5"
+                "&since=2026-12-01T00%3A00%3A00Z&until=2026-12-02T00%3A00%3A00Z"
+            ),
+            json=[self._commit("c1", "One")],
+        )
+        pacific = timezone(timedelta(hours=-8))
+        commits = client.list_branch_commits(
+            "apache",
+            "spark",
+            "branch-3.5",
+            since=datetime(2026, 12, 1, tzinfo=UTC),
+            until=datetime(2026, 12, 1, 16, tzinfo=pacific),
+            limit=5,
+        )
+        assert [c["sha"] for c in commits] == ["c1"]
+
+    def test_get_commit_files(self, httpx_mock: HTTPXMock, client: GitHubClient) -> None:
+        httpx_mock.add_response(
+            url=f"{self.API}/repos/apache/spark/commits/c1",
+            json={"files": [{"filename": "sql/core/Foo.scala"}, {"status": "removed"}]},
+        )
+        assert client.get_commit_files("apache", "spark", "c1") == ["sql/core/Foo.scala"]

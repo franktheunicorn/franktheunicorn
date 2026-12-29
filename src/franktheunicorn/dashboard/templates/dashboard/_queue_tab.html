@@ -1,0 +1,6 @@
+{% load static %}{# One inbox queue tab. Shared by the grouped tabs and the "N empty" fold in pr_list.html. #}
+<a href="?queue={{ tab.key }}{% if active_project_type %}&amp;project_type={{ active_project_type }}{% endif %}{% if active_project %}&amp;project={{ active_project }}{% endif %}"
+   {% if active_queue == tab.key %}class="active" aria-current="page"{% endif %}>
+    {% if tab.icon %}<img class="tab-icon" src="{% static tab.icon %}" alt="" width="20" height="16">{% endif %}{{ tab.label }}
+    <span class="tab-count">{{ tab.count }}</span>
+</a>

@@ -34,6 +34,7 @@ from franktheunicorn.review.dedup import (
 )
 from franktheunicorn.review.prior_comments import seen_keys_from_drafts
 from franktheunicorn.review.tone_guard import apply_tone_guard_batch
+from franktheunicorn.scoring.areas import format_matches_for_prompt, match_pr_areas
 from franktheunicorn.scoring.rejection_predictor import (
     SUPPRESS_THRESHOLD,
     load_predictor_for_project,
@@ -245,7 +246,8 @@ def build_pr_context(
         test_expectations=project_config.test_expectations,
         governance=project_config.governance,
         review_guidance=project_config.review_guidance,
-        review_areas_of_interest=project_config.review_areas_of_interest,
+        review_areas_of_interest=project_config.area_descriptors(),
+        matched_areas_of_interest=format_matches_for_prompt(match_pr_areas(pr, project_config)),
         security_model=_security_model_for(project_config),
         anti_patterns=anti_patterns,
         personality_identity=personality.identity if personality else "",
@@ -290,6 +292,7 @@ def _derive_category(title: str) -> str:
         "security",
         "test-coverage",
         "test-pinning",
+        "test-runtime",
         "parity",
         "config-docs",
         "error-framework",
@@ -497,6 +500,10 @@ def create_drafts_from_findings(
             if duplicate is None:
                 duplicate = _find_paraphrased_draft(existing_drafts, finding)
             if duplicate is not None:
+                # Filed before, called fixed since, and here it is again.
+                from franktheunicorn.review.rounds import resurface
+
+                resurface(duplicate, primary_source)
                 logger.debug(
                     "Skipping %s finding '%s' — already filed as draft #%d",
                     primary_source,

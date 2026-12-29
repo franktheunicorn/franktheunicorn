@@ -45,7 +45,7 @@ if TYPE_CHECKING:
         SnowflakeReviewConfig,
         WatchedUserConfig,
     )
-    from franktheunicorn.core.models import PullRequest, ReviewDraft
+    from franktheunicorn.core.models import PullRequest, ReviewDraft, ReviewRound
     from franktheunicorn.data_access.github.diff_fetcher import DiffFetcher
     from franktheunicorn.review.agent_cli import AgentCLIFinding
     from franktheunicorn.review.coderabbit import CodeRabbitFinding
@@ -381,6 +381,8 @@ def run_worker(argv: Sequence[str] | None = None) -> None:
             elapsed = 0.0
             while elapsed < poll_interval:
                 window_start = time.monotonic()
+                _schedule_branch_ci(project_configs)
+                _schedule_comment_cleanup(project_configs)
                 _drain_worker_commands(
                     operator_config,
                     # Interactive-only: the bulk pool (separate threads) handles
@@ -1577,12 +1579,20 @@ def review_skip_reason(
                 f"Mergeability triage ({triage.source}) said {triage.verdict}: {triage.summary}",
             )
     if policy == "mentioned_or_authored" and not _should_auto_review(pr, operator_username):
-        return ReviewSkip(
-            "not-involved",
-            f"auto_review_policy is 'mentioned_or_authored' and {operator_username or '(you)'} "
-            f"is not the author, a requested reviewer, an assignee, or @-mentioned. "
-            f"Set auto_review_policy: all to review every PR.",
-        )
+        from franktheunicorn.scoring.areas import earning_review, match_pr_areas
+
+        # An area of interest earns the review only where its entry says so
+        # (auto_review: true): this policy exists to bound spend, and a broad
+        # area would otherwise widen it without anyone having asked.
+        if not earning_review(match_pr_areas(pr, pc)):
+            return ReviewSkip(
+                "not-involved",
+                f"auto_review_policy is 'mentioned_or_authored' and "
+                f"{operator_username or '(you)'} is not the author, a requested reviewer, "
+                f"an assignee, or @-mentioned, and it matches no review_areas_of_interest "
+                f"entry that sets auto_review: true. "
+                f"Set auto_review_policy: all to review every PR.",
+            )
     # policy == "all" falls through to the full pipeline.
     return None
 
@@ -1714,6 +1724,24 @@ def process_pr(
             log_lines.append(msg)
 
     live_skip: ReviewSkip | None = None
+    review_round: ReviewRound | None = None
+
+    def _close_round() -> None:
+        """Number this pass's findings and hold what the round may not add.
+
+        Idempotent, so it runs both before the post-review rescoring (which
+        should not count a held finding) and on every way out of the run.
+        """
+        if review_round is None:
+            return
+        try:
+            from franktheunicorn.review.rounds import apply_round_policy
+
+            outcome = apply_round_policy(pr, pc)
+            if outcome.held:
+                _log(f"Round {review_round.number}: {outcome.describe()}")
+        except Exception:
+            logger.exception("Round policy failed for PR #%d", pr.number)
 
     def _still_open() -> bool:
         """Recheck before each reviewer, including any fallback invocation."""
@@ -1847,6 +1875,8 @@ def process_pr(
                     ] += 1
                 logger.debug("PR #%d: no full review; triage %s", pr.number, triage)
                 return []
+            if why:
+                logger.debug("PR #%d: full review whatever the triage said; %s", pr.number, why)
 
         # Minimize mode: the policy let it through, but the PR still has to earn
         # a full review. Deterministic interest first (no model call); whatever
@@ -1894,6 +1924,23 @@ def process_pr(
                     )
                     return []
                 _log(f"Worthiness screen ({screen.source}): {screen.verdict}: {screen.reason}")
+            else:
+                logger.debug("PR #%d: full review without the screen; %s", pr.number, why)
+
+        # The review is going ahead: open (or join) the round for this head.
+        # After the gates on purpose — a PR the triage turned away was not
+        # reviewed, so that push is not a round.
+        try:
+            from franktheunicorn.review.rounds import begin_round
+
+            review_round = begin_round(pr, pc, pr_diff, force=force)
+            if review_round is not None and review_round.number > 1:
+                _log(
+                    f"Review round {review_round.number} ({review_round.mode}"
+                    f"{', forced: nothing held back' if review_round.forced else ''})"
+                )
+        except Exception:
+            logger.exception("Could not open the review round for PR #%d", pr.number)
 
         community_ctx = ""
         jira_ctx = ""
@@ -1961,6 +2008,27 @@ def process_pr(
         prior_comments = fetch_prior_comments(forge_client, pc.owner, pc.repo, pr.number)
         if prior_comments:
             _log(f"PR #{pr.number}: {len(prior_comments)} existing comment(s) to avoid restating")
+
+        # Before the reviewers: what became of the earlier rounds' findings.
+        # One model call, and only when a re-review round has open ones.
+        if (
+            run_llm_side
+            and review_round is not None
+            and review_round.number > 1
+            and review_round.followup_at is None
+            and effective_config is not None
+            and not stub_only(effective_config)
+        ):
+            try:
+                from franktheunicorn.review.rounds import run_followup
+
+                note = run_followup(
+                    pr, pc, effective_config, review_round, pr_diff, prior_comments or []
+                )
+                if note:
+                    _log(f"Follow-up on earlier rounds: {note}")
+            except Exception:
+                logger.exception("Review follow-up failed for PR #%d", pr.number)
 
         # Skipped when the LLM has already had its turn and we are only here for a
         # reviewer that hasn't. The gate above lets a PR through if *any* expected
@@ -2136,6 +2204,7 @@ def process_pr(
             except Exception:
                 logger.exception("Error in LLM checks for PR #%d", pr.number)
 
+        _close_round()
         _log("Agent run complete.")
         # Approved-but-critical is recomputed from current state after every
         # run that leaves (or clears) drafts, like the readiness re-score below.
@@ -2148,6 +2217,7 @@ def process_pr(
         _refresh_merge_readiness_after_review(pr, pc, operator_config)
         return drafts
     finally:
+        _close_round()
         if close_forge and forge_client is not None:
             forge_client.close()
         if close_http:
@@ -2760,12 +2830,19 @@ def _run_cycle_in(
             reviewed_pks=reviewed_pks,
             pool=pool,
         )
+        _schedule_branch_ci(project_configs)
+        _schedule_comment_cleanup(project_configs)
         _drain_worker_commands(operator_config, min_priority=PRIORITY_INTERACTIVE)
 
     pool.work = review
     pool.start()
     if not pool.inline:
         logger.info("Reviewing with %d concurrent runner(s) this cycle", pool.size)
+
+    # Branch CI rides on a bulk thread; queue it first so a broken master is
+    # read while the poll works through the listings.
+    _schedule_branch_ci(project_configs)
+    _schedule_comment_cleanup(project_configs)
 
     # The operator's PRs first: the runners start on them while the main thread
     # works through the project listings, and a PR refreshed here is "unchanged"
@@ -2867,6 +2944,8 @@ def _run_cycle_in(
         # takes the same turn when due — polling Spark alone can take a while.
         _drain_worker_commands(operator_config, min_priority=PRIORITY_INTERACTIVE)
         operator_scan()
+        _schedule_branch_ci(project_configs)
+        _schedule_comment_cleanup(project_configs)
 
     # Every project is polled; now wait for the runners, taking the mid-cycle
     # sync's and the button presses' turns while they work.
@@ -2991,7 +3070,8 @@ _SKIP_ADVICE = {
     "triage-unavailable": "No mergeability triage answered (no diff, or every "
     "mergeability_triage.backends entry failed); those PRs are retried next cycle.",
     "not-involved": "auto_review_policy is 'mentioned_or_authored' and none of these PRs "
-    "involve you; set auto_review_policy: all in the project YAML to review every PR.",
+    "involve you or match a review_areas_of_interest entry with auto_review: true; set "
+    "auto_review_policy: all in the project YAML to review every PR.",
     "conflicted": "The conflicted PRs were filed a rebase-needed draft and skipped; "
     "they are reviewed after the rebase, or on demand via Force Run Agents.",
     "screen-no": "minimize_reviews is on and the cheap worthiness screen said these PRs "
@@ -3477,6 +3557,88 @@ def _run_fork_setup_pass(project_configs: Sequence[object]) -> None:
         queue_fork_setup_scan()
     except Exception:
         logger.exception("Could not queue the fork setup sweep")
+
+
+#: How often the main thread asks whether a project's branch CI is due. The
+#: per-project cadence is ``branch_ci.interval_minutes``; this is only how
+#: often that question is asked (one indexed query per enabled project).
+_BRANCH_CI_CHECK_SECONDS = 60.0
+_last_branch_ci_check = float("-inf")
+
+
+def _schedule_branch_ci(project_configs: Sequence[object]) -> None:
+    """Queue the branch-CI sweep when a project with ``branch_ci.enabled`` is due.
+
+    Called from the main thread's turns — the start of a cycle, between
+    projects, the mid-cycle tick, the sleep between cycles — rather than once
+    per cycle, because a cycle on Spark runs for hours and a broken master
+    should be in the operator's inbox within ``interval_minutes``. The sweep
+    itself is a bulk command, so the poll never waits on it. Never raises.
+    """
+    global _last_branch_ci_check
+    now = time.monotonic()
+    if now - _last_branch_ci_check < _BRANCH_CI_CHECK_SECONDS:
+        return
+    _last_branch_ci_check = now
+    try:
+        from franktheunicorn.config.models import ProjectConfig
+        from franktheunicorn.core.models import Project
+        from franktheunicorn.review.branch_ci import is_due
+        from franktheunicorn.security.queue import queue_branch_ci_sweep
+
+        due: list[str] = []
+        for pc in project_configs:
+            if not (isinstance(pc, ProjectConfig) and pc.enabled and pc.branch_ci.enabled):
+                continue
+            project = Project.objects.filter(owner=pc.owner, repo=pc.repo).first()
+            if project is None or is_due(project, pc.branch_ci):
+                due.append(pc.full_name)
+        if not due:
+            return
+        if queue_branch_ci_sweep():
+            logger.info("Branch CI due for %s; sweep queued", ", ".join(due))
+    except Exception:
+        logger.exception("Could not schedule the branch-CI sweep")
+
+
+#: How often the main thread asks whether a posted CI-failure / fork-setup
+#: comment should come back down (review/comment_cleanup.py). The sweep is a
+#: bulk command; this is how often it is queued, and only when there is a
+#: posted comment still up on an open PR.
+_COMMENT_CLEANUP_SECONDS = 600.0
+_last_comment_cleanup = float("-inf")
+
+
+def _schedule_comment_cleanup(project_configs: Sequence[object]) -> None:
+    """Queue the stale-comment sweep every few minutes when there is anything to sweep.
+
+    From the same main-thread turns as :func:`_schedule_branch_ci`: "CI passed,
+    the comment saying it failed comes down" should not wait for a cycle on
+    Spark to end. Projects opt out with ``retract_stale_comment: false``; the
+    sweep reads that per row. Never raises.
+    """
+    global _last_comment_cleanup
+    now = time.monotonic()
+    if now - _last_comment_cleanup < _COMMENT_CLEANUP_SECONDS:
+        return
+    _last_comment_cleanup = now
+    try:
+        from franktheunicorn.config.models import ProjectConfig
+
+        if not any(
+            isinstance(pc, ProjectConfig)
+            and pc.enabled
+            and (pc.ci_failure.retract_stale_comment or pc.fork_setup.retract_stale_comment)
+            for pc in project_configs
+        ):
+            return
+        from franktheunicorn.review.comment_cleanup import has_candidates
+        from franktheunicorn.security.queue import queue_comment_cleanup
+
+        if has_candidates():
+            queue_comment_cleanup()
+    except Exception:
+        logger.exception("Could not schedule the stale-comment sweep")
 
 
 def _run_shepherding_pass(
@@ -4229,13 +4391,14 @@ def _run_agent_cli_for_pr(
     # so a general cursor-agent review of Spark never saw the release-branch
     # guidance the prompt says is authoritative.
     from franktheunicorn.review.prior_comments import format_prior_comments
+    from franktheunicorn.scoring.areas import format_matches_for_prompt, match_pr_areas
 
     magpie_enabled = project_config.magpie_skills_enabled if project_config else True
     review_kwargs: dict[str, Any] = {
         "review_guidance": project_config.review_guidance if project_config else "",
-        "review_areas_of_interest": (
-            list(project_config.review_areas_of_interest) if project_config else []
-        ),
+        "review_areas_of_interest": (project_config.area_descriptors() if project_config else []),
+        # Which of those this PR is known to touch, so the agent starts there.
+        "matched_areas": format_matches_for_prompt(match_pr_areas(pr, project_config)),
         "prior_comments": format_prior_comments(prior_comments or []),
         "magpie_skills": skills_block(
             inject_into="security" if reviewer.review_focus == "security" else "review",

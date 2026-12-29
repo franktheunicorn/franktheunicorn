@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from franktheunicorn.scoring.areas import match_areas
 from franktheunicorn.scoring.blame import score_touches_operator_code
 from franktheunicorn.scoring.collaborators import compute_collaborator_score
 from franktheunicorn.scoring.sandbox import evaluate_custom_score
@@ -12,6 +13,7 @@ from franktheunicorn.scoring.signals import (
     MAX_SCORE,
     WEIGHTS,
     score_ai_generated,
+    score_area_of_interest,
     score_author_awaiting_maintainer,
     score_committer_is_on_it,
     score_cve_file_history,
@@ -126,6 +128,18 @@ def score_pull_request(
         ),
     )
     _add("keyword_match", score_keyword_match(title, body, keywords))
+    # The operator's areas of interest that carry matchers (scoring/areas.py).
+    # The same match the poller stores on the row and the review gates read.
+    areas = project_config_dict.get("areas_of_interest")
+    if isinstance(areas, (list, tuple)) and areas:
+        area_matches = match_areas(
+            areas,
+            changed_files=changed_files,
+            title=title,
+            body=body,
+            labels=_get_list(pr_dict, "labels"),
+        )
+        _add("area_of_interest", score_area_of_interest(area_matches))
     _add("ai_generated", score_ai_generated(author, ai_agents or None))
     _add("llm_interest", score_llm_interest(pr_dict.get("llm_interest")))  # type: ignore[arg-type]
 
@@ -306,6 +320,10 @@ def score_pull_request_from_model(
         "watched_paths": project_config.watched_paths,
         "frequent_contributors": project_config.frequent_contributors,
         "watch_keywords": project_config.watch_keywords,
+        # Plain dicts: custom scoring expressions read this mapping too.
+        "areas_of_interest": [
+            area.model_dump() for area in project_config.review_areas_of_interest
+        ],
         "ai_agents": project_config.ai_agents,
         "scoring_weights": project_config.scoring_weights,
         "custom_scoring_max_boost": project_config.custom_scoring_max_boost,

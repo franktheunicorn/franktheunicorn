@@ -86,6 +86,7 @@ addopts = "--strict-markers -v --tb=short"
 markers = [
     "integration: marks tests as integration tests",
     "respect_yaml_projects: do not treat every DB Project row as configured",
+    "live_llm: calls a real model at llm.apache.org; skipped unless LLMAO_KEY is set and accepted",
 ]
 
 [tool.ruff]

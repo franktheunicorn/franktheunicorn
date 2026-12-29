@@ -25,7 +25,11 @@ Three layers, cheapest first, and the first that answers wins:
    ``update_build_status.js``); a project adds its own under
    ``ci_failure.rules``. No model call, so a rule-explained PR costs nothing.
 2. **The base branch.** A job that is also red on the base branch is not this
-   PR's (``ci_analysis.base_failing_checks``).
+   PR's (``ci_analysis.base_failing_checks``). The branch-CI sweep
+   (``review/branch_ci.py``) knows more: an open incident on the PR's base
+   branch whose failed jobs, or failed suites, match this run's says so with a
+   link to the base branch's red run — and when such an incident opens, the
+   drafts it explains are re-queued so none of them blames the author.
 3. **A model**, once per PR, for what is left — a test failure, where the
    question is whether the test exercises what the diff touched. It is handed
    the log excerpts and the diff as fenced, untrusted data and answers with a
@@ -61,6 +65,7 @@ from django.utils import timezone
 
 from franktheunicorn.config.models import CI_FAILURE_CATEGORIES, CI_FAILURE_CAUSES
 from franktheunicorn.core.models import (
+    BranchCIIncident,
     CIFailureAssessment,
     ForkSetupAssessment,
     PullRequest,
@@ -127,16 +132,22 @@ class CIFailure:
     summary: str = ""
     log: str = ""
     linked_run: str = ""
-    #: The job's check-run annotations, one per line. For a Spark test shard
-    #: these are the failed tests and their messages (from the run's
-    #: ``Report test results`` check), which the shard's log buries.
+    #: The job's failure annotations as text: GitHub's reason for a job whose
+    #: runner died (the log just stops), or a test reporter's failed tests.
     annotations: str = ""
+    #: The suites a test reporter's annotations name (empty for a real job).
+    tests: tuple[str, ...] = ()
+    #: A test reporter's check run that the run lists among its jobs (Spark's
+    #: ``Report test results``): no log of its own, but the failed tests of
+    #: every job in the run.
+    reporter: bool = False
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> CIFailure | None:
         check = raw.get("check")
         if not isinstance(check, str) or not check:
             return None
+        tests = raw.get("tests")
         return cls(
             check=check,
             job=str(raw.get("job") or ""),
@@ -148,6 +159,8 @@ class CIFailure:
             log=str(raw.get("log") or ""),
             linked_run=str(raw.get("linked_run") or ""),
             annotations=str(raw.get("annotations") or ""),
+            tests=tuple(str(t) for t in tests) if isinstance(tests, list | tuple) else (),
+            reporter=bool(raw.get("reporter")),
         )
 
     @property
@@ -230,6 +243,14 @@ class Finding:
     def label(self) -> str:
         return CI_FAILURE_CATEGORIES.get(self.category, CI_FAILURE_CATEGORIES["unknown"])
 
+    @property
+    def branch_incident_id(self) -> int | None:
+        """The branch-CI incident this base-broken finding cites, for the panel's link."""
+        prefix = "branch-ci:"
+        if self.rule.startswith(prefix) and self.rule[len(prefix) :].isdigit():
+            return int(self.rule[len(prefix) :])
+        return None
+
 
 def findings_from(raw: object) -> list[Finding]:
     """``CIFailureAssessment.failures`` back into :class:`Finding` objects."""
@@ -262,6 +283,10 @@ class Rule:
     #: that names a *kind* of test failure (a hang, an aborted suite) should
     #: not outrank "that test is in your diff" or "it fails on other PRs too".
     late: bool = False
+    #: The cause is the run's, not the job's: every job of the run that failed
+    #: at the same step failed on it, so a job whose log could not be read is
+    #: told the same thing (:func:`absorb_silent_jobs`).
+    run_wide: bool = False
 
     def matches(self, failure: CIFailure) -> bool:
         if self.conclusions and failure.conclusion not in self.conclusions:
@@ -328,6 +353,7 @@ _SPARK_EARLY_RULES: tuple[Rule, ...] = (
         name="spark-sync-conflict",
         category="merge-conflict",
         cause="pr",
+        run_wide=True,
         step=_SPARK_SYNC_STEP,
         log=re.compile(r"CONFLICT \(|Automatic merge failed|merge conflict", re.IGNORECASE),
         summary=(
@@ -655,6 +681,48 @@ _SPARK_RULES: tuple[Rule, ...] = (
         ),
     ),
     Rule(
+        # dev/run-tests.py diffs GITHUB_SHA against GITHUB_PREV_SHA, which
+        # build_and_test.yml sets from github.event.before — all zeros on the
+        # first push of a new branch. Seen on Dependabot branches pushed to
+        # apache/spark itself, where every test job dies on it at once.
+        name="spark-zero-prev-sha",
+        category="infra",
+        cause="setup",
+        run_wide=True,
+        log=re.compile(r"'git', 'diff', '--name-only', '--no-renames', '[0-9a-f]{40}', '0{40}'"),
+        summary=(
+            "CI could not work out which files changed: this was the first push of the "
+            "branch, so the build had no previous commit to compare against "
+            "(`dev/run-tests.py` ran `git diff` against `0000000`), and every test job "
+            "stopped there before running any tests."
+        ),
+        remediation=(
+            "Push to the branch again — any new commit, or a rebase onto the latest "
+            "`{base_branch}` — so the build has a previous commit to compare against. "
+            "Re-running this run will not help: a re-run replays the same push. For a "
+            "Dependabot PR, comment `@dependabot rebase`."
+        ),
+    ),
+    Rule(
+        name="spark-sparktestsupport",
+        category="test",
+        cause="pr",
+        job="*Check changes*",
+        step="Test sparktestsupport",
+        summary=(
+            "The tests of Spark's test-selection tooling (`dev/sparktestsupport`) failed. "
+            "They run before any other job and check the tree itself — for example that "
+            "every ignore pattern in `dev/sparktestsupport/modules.py` still matches a "
+            "tracked file — so adding, moving or removing files can trip them."
+        ),
+        remediation=(
+            "Run `python3 -m unittest discover -s dev/sparktestsupport/tests -t dev` "
+            "locally; the assertion below says what is out of step. If this PR does not "
+            "touch `dev/` or the files the failing test names, rebase onto the latest "
+            "`{base_branch}` first: it may already be fixed there."
+        ),
+    ),
+    Rule(
         name="spark-setup-step",
         category="infra",
         cause="flake",
@@ -751,6 +819,37 @@ _GENERIC_EARLY_RULES: tuple[Rule, ...] = (
         remediation=_RERUN,
     ),
     Rule(
+        # A package repository rate-limiting or failing the runner. Anchored to
+        # a repository host so a test that asserts on an HTTP status is not it.
+        name="dependency-download",
+        category="infra",
+        cause="flake",
+        log=re.compile(
+            r"(?:HTTP response code|status code|Status code|Return code is): (?:429|50[234])\b"
+            r"[^\n]*(?:maven|repo1|scala-sbt|ivy|pypi|pythonhosted|npmjs|crates\.io|gradle)",
+        ),
+        summary=(
+            "`{name}` could not download its dependencies: a package repository refused "
+            "or failed the request (rate limiting or an outage), before this PR's code "
+            "was tested."
+        ),
+        remediation=_RERUN,
+    ),
+    Rule(
+        # GitHub cancels a job that runs past its timeout-minutes and says so
+        # only in an annotation; read as "cancelled" it would be called a
+        # re-run, and a hang that a re-run hits again is the likelier story.
+        name="job-timeout",
+        category="infra",
+        cause="unknown",
+        log=re.compile(r"has exceeded the maximum execution time", re.IGNORECASE),
+        summary="`{name}` ran past its time limit and was stopped.",
+        remediation=(
+            "If the change could make a test hang or run much longer, look there first. "
+            "Otherwise re-run the failed jobs ({run_url})."
+        ),
+    ),
+    Rule(
         name="compile",
         category="compile",
         cause="pr",
@@ -804,31 +903,37 @@ _SPARK_GOLDEN_SUITES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bSparkThrowableSuite\b"), "core"),
 )
 
-_SBT_FAILED_HEADER = re.compile(r"\[error\]\s+Failed tests:")
+#: sbt's list of failed suites. "Error during tests:" is the same list for a
+#: suite that aborted (``*** 1 SUITE ABORTED ***``) rather than failed a case.
+_SBT_FAILED_HEADER = re.compile(r"\[error\]\s+(?:Failed tests|Error during tests):")
 _SBT_FAILED_SUITE = re.compile(r"\[error\]\s+([\w.$]+Suite\w*)\s*$")
 _SCALATEST_FAILED = re.compile(r"^\s*(?:\[info\]\s+)?- (.+?) \*\*\* FAILED \*\*\*")
+_SCALATEST_ABORTED = re.compile(r"^\s*(?:\[info\]\s+)?([\w.$]+Suite\w*) \*\*\* ABORTED \*\*\*")
+_SCALATEST_SUITE_HEADER = re.compile(r"^\s*(?:\[info\]\s+)?([\w.$]*Suite\w*):\s*$")
 _PYSPARK_FAILED_MODULE = re.compile(r"Had test failures in ([\w.]+) with ")
 _PYTHON_FAILED_TEST = re.compile(r"^(?:FAIL|ERROR): (\S+) \(([^)]+)\)")
-#: ``Report test results`` annotation titles, as ``_annotation_lines`` joins
-#: them: ``<case> (<package>.<Suite>) failed: ...`` and ``<Suite>.<case>: ...``.
+#: A test class by its name: what a failed test's source file would be called.
 _SUITE_NAME = re.compile(r"[A-Z][\w]*(?:Suite|Tests?|IT)\w*")
-_ANNOTATION_CASE_IN_SUITE = re.compile(r"^.+? \((?:[\w$]+\.)*([\w$]+)\) failed\b")
-_ANNOTATION_SUITE_DOT_CASE = re.compile(r"^([A-Z][\w$]*(?:Suite|Tests?|IT)[\w$]*)\.")
-_EVIDENCE_LINE = re.compile(
-    r"\[error\]|\berror[:\]]|\*\*\* FAILED \*\*\*|^(?:FAIL|FAILED|ERROR)\b|Had test failures"
-    r"|Exception\b|Traceback|AssertionError|Unformatted files|scalastyle|checkstyle"
-    r"|does not have a valid license|out of sync|BUILD FAILURE|Compilation failed"
-    r"|CONFLICT \(|is longer than|violation|incompatible|Problem",
+#: Lines that say what failed. Quoted first.
+_EVIDENCE_STRONG = re.compile(
+    r"\[error\]|\*\*\* (?:\d+ )?(?:TESTS? |SUITES? )?(?:FAILED|ABORTED) \*\*\*"
+    r"|^(?:FAIL|FAILED|ERROR)\b|Had test failures|AssertionError|CalledProcessError"
+    r"|Unformatted files|scalastyle|checkstyle|does not have a valid license|out of sync"
+    r"|BUILD FAILURE|Compilation failed|CONFLICT \(|is longer than|violation|incompatible"
+    r"|lost communication with the server|shutdown signal|No space left on device",
     re.IGNORECASE,
 )
-_TEST_EVIDENCE_LINE = re.compile(
-    r"\*\*\* (?:FAILED|ABORTED) \*\*\*|^(?:FAIL|ERROR): |Had test failures|Failed tests:"
-    r"|\[error\]\s+[\w.$]+Suite\w*\s*$|timed out after|Tests: succeeded \d+, failed [1-9]",
+#: Lines that look like an error. Quoted when there is room after the above.
+_EVIDENCE_WEAK = re.compile(r"error[:\]]|Exception\b|Traceback|Problem", re.IGNORECASE)
+_NOISE_LINE = re.compile(
+    r"Process completed with exit code|^##\[(?:group|endgroup)\]|^\[\.\.\.\]$"
+    # A JVM logger's line (a Spark suite logs every exception it provokes on
+    # purpose), a stack frame, a passing unittest case.
+    r"|^\d\d:\d\d:\d\d\.\d{3} (?:WARN|INFO|DEBUG|TRACE|ERROR) |^\s+at \S|\.\.\. (?:ok|skipped)\b"
 )
-_NOISE_LINE = re.compile(r"Process completed with exit code|^##\[(?:group|endgroup)\]")
 
 
-def failed_tests(log: str, annotations: str = "") -> list[str]:
+def failed_tests(log: str) -> list[str]:
     """Names of what the log says failed, in log order: suites if it names any.
 
     sbt's ``Failed tests:`` block and PySpark's ``Had test failures in
@@ -838,17 +943,9 @@ def failed_tests(log: str, annotations: str = "") -> list[str]:
     its test" is one thing that failed, not two — and the cases are what is
     left when the run died before the summary. Best-effort and capped; an
     empty list means "could not tell", not "none".
-
-    *annotations* are the job's check-run annotations; the test report's
-    lines name the suite of every failed case, which is often the only place
-    a suite is named when the log excerpt was cut before sbt's summary.
     """
     suites: list[str] = []
     cases: list[str] = []
-    for line in annotations.splitlines():
-        hit = _ANNOTATION_CASE_IN_SUITE.search(line) or _ANNOTATION_SUITE_DOT_CASE.search(line)
-        if hit:
-            suites.append(hit.group(1))
     in_block = False
     for raw in log.splitlines():
         line = _ANSI.sub("", raw)
@@ -879,33 +976,96 @@ def failed_tests(log: str, annotations: str = "") -> list[str]:
     return unique[:8]
 
 
+def failure_tests(failure: CIFailure) -> list[str]:
+    """What *failure* says failed: a test reporter's suites, else :func:`failed_tests` of its log."""
+    if failure.tests:
+        return list(dict.fromkeys(failure.tests))[:8]
+    return failed_tests(failure.log)
+
+
+def failed_jvm_suites(log: str) -> list[str]:
+    """The JVM suites the log says failed, fully qualified where it says so, in log order.
+
+    sbt's ``Failed tests:`` block names the class in full, and ScalaTest's
+    ``*** ABORTED ***`` names the suite. A ``*** FAILED ***`` case belongs to
+    the ``Suite:`` header printed above it, which is all there is when the run
+    died before the summary. :func:`failed_tests` drops the package; a bisect
+    re-running exactly that suite wants it.
+    """
+    suites: list[str] = []
+    header = ""
+    in_block = False
+    for raw in log.splitlines():
+        line = _ANSI.sub("", raw)
+        if _SBT_FAILED_HEADER.search(line):
+            in_block = True
+            continue
+        if in_block:
+            suite = _SBT_FAILED_SUITE.search(line)
+            if suite:
+                suites.append(suite.group(1))
+                continue
+            in_block = False
+        aborted = _SCALATEST_ABORTED.search(line)
+        if aborted:
+            suites.append(aborted.group(1))
+            continue
+        heading = _SCALATEST_SUITE_HEADER.search(line)
+        if heading:
+            header = heading.group(1)
+            continue
+        if header and _SCALATEST_FAILED.search(line):
+            suites.append(header)
+    qualified = {s.rsplit(".", 1)[-1] for s in suites if "." in s}
+    unique: list[str] = []
+    for name in suites:
+        if "." not in name and name in qualified:
+            continue
+        if name not in unique:
+            unique.append(name)
+    return unique[:8]
+
+
+def failed_python_modules(log: str) -> list[str]:
+    """The PySpark test modules the log says had failures (``Had test failures in ...``)."""
+    modules: list[str] = []
+    for raw in log.splitlines():
+        found = _PYSPARK_FAILED_MODULE.search(_ANSI.sub("", raw))
+        if found and found.group(1) not in modules:
+            modules.append(found.group(1))
+    return modules[:8]
+
+
 def evidence_lines(failure: CIFailure) -> str:
     """The few log lines that show the failure, for quoting in the comment.
 
-    The lines that look like an error, in order, de-duplicated and bounded;
-    failing that the last few lines of the excerpt, which is where a job says
-    how it ended. Empty when there is no log to quote.
+    The lines that say what failed, then — if there is room — lines that only
+    look like an error, in log order, de-duplicated and bounded; failing both,
+    the last few lines of the excerpt, which is where a job says how it ended.
+    A test reporter has no log: its annotations are the evidence. A job's
+    annotations are read with its log, because for a job whose runner died
+    mid-test they are the only place that says so. Empty when there is
+    nothing to quote.
     """
-    lines = [_ANSI.sub("", line).rstrip() for line in failure.log.splitlines()]
+    source = (
+        failure.annotations
+        if failure.reporter
+        else "\n".join(part for part in (failure.annotations, failure.log) if part)
+    )
+    lines = [_ANSI.sub("", line).rstrip() for line in source.splitlines()]
     lines = [line for line in lines if line.strip() and not _NOISE_LINE.search(line)]
-    annotations = [line for line in failure.annotations.splitlines() if line.strip()]
-    if failed_tests(failure.log, failure.annotations):
-        # A test job: the generic error pattern matches every logged exception
-        # of every passing test. Quote what says which test failed and how —
-        # the annotations first, since they are the test report's own words.
-        picked = annotations + [line for line in lines if _TEST_EVIDENCE_LINE.search(line)]
-        if picked:
-            return _bounded(picked)
     if not lines:
-        return _bounded(annotations) if annotations else ""
-    picked = [line for line in lines if _EVIDENCE_LINE.search(line)]
-    if not picked:
-        picked = annotations + lines[-8:]
-    return _bounded(picked)
-
-
-def _bounded(picked: Sequence[str]) -> str:
-    """De-duplicated, clipped and capped evidence lines."""
+        return ""
+    if failure.reporter:
+        picked = lines
+    else:
+        strong = {i for i, line in enumerate(lines) if _EVIDENCE_STRONG.search(line)}
+        weak = [
+            i for i, line in enumerate(lines) if i not in strong and _EVIDENCE_WEAK.search(line)
+        ]
+        chosen = sorted(strong)[:_MAX_EVIDENCE_LINES]
+        chosen = sorted(chosen + weak[: max(0, _MAX_EVIDENCE_LINES - len(chosen))])
+        picked = [lines[i] for i in chosen] or lines[-8:]
     out: list[str] = []
     for line in picked:
         clipped = line[:_MAX_EVIDENCE_LINE]
@@ -1020,7 +1180,9 @@ def _rule_finding(rule: Rule, failure: CIFailure, base_branch: str, tests: list[
         summary=_fill(rule.summary, failure, base_branch),
         remediation=_fill(rule.remediation, failure, base_branch),
         step=failure.step,
-        evidence=evidence_lines(failure) if rule.cause != "setup" else "",
+        # CI that never ran has no log to quote; a setup problem that broke a
+        # run that did (a first push) does.
+        evidence=evidence_lines(failure) if rule.category != "ci-setup" else "",
         source="rule",
         url=failure.url,
         rule=rule.name,
@@ -1069,11 +1231,13 @@ def classify_by_rules(
     diff" outranks "it fails on other PRs too", which outranks the ``late``
     rules that only say what kind of failure it was.
     """
-    tests = failed_tests(failure.log, failure.annotations)
+    tests = failure_tests(failure)
     for rule in rules:
         if not rule.late and rule.matches(failure):
             return _rule_finding(rule, failure, base_branch, tests)
-    if failure.name in base_failing or failure.check in base_failing:
+    # A test reporter is red whenever any test is, here or on the base branch:
+    # its name being red there says nothing about these tests.
+    if not failure.reporter and (failure.name in base_failing or failure.check in base_failing):
         return Finding(
             jobs=[failure.name],
             category="base-broken",
@@ -1222,7 +1386,7 @@ def fallback_finding(
     still call it a flake; otherwise the cause stays ``unknown`` and the
     comment says so rather than guessing at the author's expense.
     """
-    tests = failed_tests(failure.log, failure.annotations)
+    tests = failure_tests(failure)
     flaky, real = (history or {}).get(failure.name, (0, 0))
     observations = flaky + real
     if observations >= _HISTORY_MIN_OBSERVATIONS and flaky / observations >= _HISTORY_FLAKE_RATE:
@@ -1250,13 +1414,12 @@ def fallback_finding(
             if spark
             else ""
         )
+        where = "this run's test report" if failure.reporter else f"`{failure.name}`"
         return Finding(
             jobs=[failure.name],
             category="test",
             cause="unknown",
-            summary=(
-                f"Tests failed in `{failure.name}`: {', '.join(f'`{t}`' for t in tests[:6])}."
-            ),
+            summary=f"Tests failed in {where}: {', '.join(f'`{t}`' for t in tests[:6])}.",
             remediation=(
                 "If these exercise the code this PR changes, they need a fix. "
                 + how
@@ -1285,6 +1448,20 @@ def fallback_finding(
             url=failure.url,
         )
     where = f" at *{failure.step}*" if failure.step else ""
+    if failure.reporter and failure.title:
+        return Finding(
+            jobs=[failure.name],
+            category="test",
+            cause="unknown",
+            summary=f"This run's test report says: {failure.title.rstrip('.')}.",
+            remediation=(
+                "It does not say which tests; their names are in the failed jobs' logs"
+                + (f" ({failure.run_url})" if failure.run_url else "")
+                + "."
+            ),
+            source="none",
+            url=failure.url,
+        )
     return Finding(
         jobs=[failure.name],
         category="unknown",
@@ -1300,6 +1477,93 @@ def fallback_finding(
         source="none",
         url=failure.url,
     )
+
+
+def _information(failure: CIFailure) -> int:
+    return 4 * bool(failure.log) + 2 * bool(failure.annotations) + bool(failure.step)
+
+
+def dedupe_failures(failures: Sequence[CIFailure]) -> list[CIFailure]:
+    """One entry per job, keeping the copy that says the most.
+
+    The forge client reports each job once, but a job can still reach here
+    twice — a run in the project's own repository, mirrored by ``Build`` and
+    listed as its own check run — and two copies of one job are two findings
+    that the merge cannot fold, because one has a failed step and the other
+    does not.
+    """
+    best: dict[tuple[str, str], CIFailure] = {}
+    for failure in failures:
+        key = (failure.name, failure.url)
+        kept = best.get(key)
+        if kept is None or _information(failure) > _information(kept):
+            best[key] = failure
+    return list(best.values())
+
+
+def prompt_order(failures: Sequence[CIFailure]) -> list[CIFailure]:
+    """The jobs to show the model, most telling first: only the first few fit.
+
+    A test report first (it names the failed tests of every job), then jobs
+    whose log names failed tests, then any with a log or annotations, then the
+    ones with nothing to read, which are only named.
+    """
+
+    def rank(failure: CIFailure) -> int:
+        if failure.reporter:
+            return 0
+        if failure_tests(failure):
+            return 1
+        return 2 if failure.log or failure.annotations else 3
+
+    return sorted(failures, key=rank)
+
+
+def absorb_silent_jobs(
+    findings: Sequence[Finding],
+    failures: Sequence[CIFailure],
+    run_wide_rules: Collection[str] = (),
+) -> list[Finding]:
+    """Fold jobs nothing could say anything about into the finding that covers them.
+
+    A job whose log could not be read (past the log budget, or empty) and that
+    no rule or model explained says only "it failed". Two findings can speak
+    for it. One from a ``run_wide`` rule (*run_wide_rules*) about the same run
+    and the same failed step: a run that had no previous commit to diff
+    against stopped every test job at *Run tests*, whether or not its log was
+    read. Otherwise the run's test report, which names the failed tests of
+    every job in it. The job joins that finding rather than standing as one
+    more "`X` failed" entry under it.
+    """
+    by_name = {failure.name: failure for failure in failures}
+    by_step: dict[tuple[str, str], Finding] = {}
+    by_run: dict[str, Finding] = {}
+    for finding in findings:
+        for job in finding.jobs:
+            failure = by_name.get(job)
+            if failure is None:
+                continue
+            if failure.reporter:
+                by_run.setdefault(failure.linked_run, finding)
+            elif finding.rule in run_wide_rules and failure.step:
+                by_step.setdefault((failure.linked_run, failure.step), finding)
+    if not by_run and not by_step:
+        return list(findings)
+    kept: list[Finding] = []
+    for finding in findings:
+        silent = finding.source == "none" and finding.category == "unknown" and not finding.evidence
+        jobs = [by_name[job] for job in finding.jobs if job in by_name]
+        host: Finding | None = None
+        if silent and len(jobs) == 1:
+            only = jobs[0]
+            host = by_step.get((only.linked_run, only.step)) or by_run.get(only.linked_run)
+        if host is None or host is finding:
+            kept.append(finding)
+            continue
+        for job_name in finding.jobs:
+            if job_name not in host.jobs:
+                host.jobs.append(job_name)
+    return kept
 
 
 def merge_findings(findings: Sequence[Finding]) -> list[Finding]:
@@ -1547,6 +1811,14 @@ def build_prompt(
             f"Check on the PR: {failure.check}",
             f"Failed step: {failure.step or 'unknown'}",
             f"Conclusion: {failure.conclusion}",
+            *(
+                [
+                    "This is the run's test report, not a job: it lists the failed tests of "
+                    "every job in the run."
+                ]
+                if failure.reporter
+                else []
+            ),
             f"Also failing on the base branch: {'yes' if base else 'no'}",
             f"Past history of this job here: flaked {flaky}x, judged real {real}x",
             fence(
@@ -1982,6 +2254,57 @@ def _fetch_failures(client: ForgeClient | None, pr: PullRequest) -> tuple[list[C
     return by_name, note
 
 
+def _base_breakages(pr: PullRequest, failures: Sequence[CIFailure]) -> dict[str, BranchCIIncident]:
+    """``failed job name -> open branch-CI incident`` on *pr*'s base branch that explains it."""
+    from franktheunicorn.review import branch_ci
+
+    try:
+        incidents = branch_ci.open_breakages(pr.project, pr.base_branch)
+    except Exception:
+        logger.debug("CI-failure classification: no branch-CI incidents read", exc_info=True)
+        return {}
+    found: dict[str, BranchCIIncident] = {}
+    for failure in failures:
+        incident = branch_ci.breakage_for(failure, incidents)
+        if incident is not None:
+            found[failure.name] = incident
+    return found
+
+
+def branch_breakage_finding(
+    failure: CIFailure, incident: BranchCIIncident, base_branch: str
+) -> Finding:
+    """The base-broken finding when the branch-CI sweep has an incident for it.
+
+    Says since when and links the base branch's red run, so the author can see
+    for themselves that it is not their change. Never names the incident's
+    suspected culprit: that is the maintainer's lead to follow, not something
+    to put in a public comment on somebody else's PR.
+    """
+    base = base_branch or incident.series.tested_branch or "the base branch"
+    workflow = incident.series.workflow_name or "CI"
+    run_url = incident.latest_bad_run_url or incident.first_bad_run_url
+    where = f"[{workflow}]({run_url})" if run_url else f"`{workflow}`"
+    since = f" since `{incident.first_bad_sha[:7]}`" if incident.first_bad_sha else ""
+    return Finding(
+        jobs=[failure.name],
+        category="base-broken",
+        cause="pre-existing",
+        summary=(
+            f"`{failure.name}` is failing on `{base}` itself right now ({where} there has "
+            f"been red{since}), so it is probably not this change."
+        ),
+        remediation=(
+            f"Nothing to change in the PR for this one. Once `{base}` is green again, "
+            "rebase (or re-run the job) to pick the fix up."
+        ),
+        step=failure.step,
+        source="base",
+        url=failure.url,
+        rule=f"branch-ci:{incident.pk}",
+    )
+
+
 def _base_failing(client: ForgeClient | None, pr: PullRequest) -> set[str]:
     from franktheunicorn.scoring.ci_analysis import base_failing_checks
     from franktheunicorn.scoring.merge_readiness import current_ci_analysis
@@ -2068,12 +2391,19 @@ def classify(
     row.failing_checks = [c.name for c in failing]
 
     failures, fetch_note = _fetch_failures(client, pr)
+    failures = dedupe_failures(failures)
     base_failing = _base_failing(client, pr)
     history = check_history_for(pr.project)
     spark = uses_spark_profile(project_config)
     rules = rules_for(project_config)
     changed_files = [str(p) for p in (pr.changed_files or []) if isinstance(p, str)]
     elsewhere = failing_elsewhere(pr)
+    # What the branch-CI sweep knows about the base branch (review/branch_ci.py):
+    # a job, or a failed suite, that is red on the base branch's own builds
+    # right now. Better evidence than the base sha's checks, which on Spark
+    # are one push build that may not have finished, and it names the run.
+    breakages = _base_breakages(pr, failures)
+    base_failing = set(base_failing) | set(breakages)
 
     findings: list[Finding] = []
     unexplained: list[CIFailure] = []
@@ -2088,6 +2418,8 @@ def classify(
             changed_files=changed_files,
             failing_elsewhere=elsewhere,
         )
+        if finding is not None and finding.source == "base" and failure.name in breakages:
+            finding = branch_breakage_finding(failure, breakages[failure.name], pr.base_branch)
         if finding is None:
             unexplained.append(failure)
         else:
@@ -2104,18 +2436,23 @@ def classify(
             model_note = "no LLM backend configured"
         else:
             answered, model_note = _ask_model(
-                pr, unexplained, client, backend, base_failing, history, spark
+                pr, prompt_order(unexplained), client, backend, base_failing, history, spark
             )
             row.backend_used = backend.label
-        covered = {job for f in answered or [] for job in f.jobs}
-        findings.extend(answered or [])
+        # "I can't tell from this log" is what the fallback says too, but the
+        # fallback names the failed tests when the log or the run's test report
+        # has them, and says so the same way every time.
+        answered = [f for f in answered or [] if not (f.category == f.cause == "unknown")]
+        covered = {job for f in answered for job in f.jobs}
+        findings.extend(answered)
         findings.extend(
             fallback_finding(f, history=history, spark=spark)
             for f in unexplained
             if f.name not in covered
         )
 
-    findings = merge_findings(findings)
+    run_wide = {rule.name for rule in rules if rule.run_wide}
+    findings = merge_findings(absorb_silent_jobs(findings, failures, run_wide))
     urls = {f.name: f.url for f in failures if f.url}
     body = compose_comment(
         findings,
@@ -2271,7 +2608,12 @@ def _learn(row: CIFailureAssessment, *, flaky: bool, causes: Collection[str] | N
             history.save(update_fields=["real_count", "last_failed_at", "updated_at"])
 
 
-def record_posted(row: CIFailureAssessment, body: str, comment_id: int | None = None) -> None:
+def record_posted(
+    row: CIFailureAssessment,
+    body: str,
+    comment_id: int | None = None,
+    kind: str = "issue-comment",
+) -> None:
     """The comment went out: remember it, and take it as the operator agreeing.
 
     A posted "this looks like a flake, re-run it" is the operator calling the
@@ -2286,6 +2628,9 @@ def record_posted(row: CIFailureAssessment, body: str, comment_id: int | None = 
     row.posted_at = timezone.now()
     row.posted_sha = row.head_sha
     row.forge_comment_id = comment_id
+    row.forge_comment_kind = kind
+    row.comment_retracted_at = None
+    row.comment_retract_reason = ""
     row.post_count += 1
     row.save()
     _learn(row, flaky=True, causes=("flake",))

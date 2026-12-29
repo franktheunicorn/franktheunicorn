@@ -136,8 +136,9 @@ class TestListScope:
 
         # The bulk buttons (including Mine Hardening Ideas), Confirm / Re-verify,
         # the project filter form (preserves the scope when narrowing to one
-        # repo), and the two forms on each archive row (none here) all post it.
-        assert body.count('<input type="hidden" name="agent" value="xbow">') == 15
+        # repo), the phone status picker (likewise, when picking a status), and
+        # the two forms on each archive row (none here) all post it.
+        assert body.count('<input type="hidden" name="agent" value="xbow">') == 16
         assert "Acting on: reports from agent xbow." in body
 
     def test_no_source_row_until_some_report_has_an_agent(self, client: Client) -> None:
