@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from franktheunicorn.config.models import CIFailureConfig, ProjectConfig
 from franktheunicorn.core.models import (
+    BranchCIIncident,
     CICheckHistory,
     CIFailureAssessment,
     OperatorAction,
@@ -21,6 +22,8 @@ from franktheunicorn.core.models import (
 )
 from franktheunicorn.security.queue import PRIORITY_BULK, PRIORITY_INTERACTIVE
 from tests.factories import (
+    BranchCIIncidentFactory,
+    BranchCISeriesFactory,
     CIFailureAssessmentFactory,
     ProjectFactory,
     PullRequestFactory,
@@ -29,6 +32,8 @@ from tests.factories import (
 
 _VIEWS = "franktheunicorn.dashboard.views"
 TAB = "/?queue=ci-failures"
+FLAKES_TAB = "/?queue=ci-flakes"
+BASE_TAB = "/?queue=ci-bad-base"
 LINT_JOB = "Run / Linters, licenses, and dependencies"
 
 RED = [{"name": "Build", "status": "completed", "conclusion": "failure"}]
@@ -44,6 +49,7 @@ def _red_pr(project: Project, **kwargs: Any) -> PullRequest:
     defaults: dict[str, Any] = {
         "project": project,
         "author": "newbie",
+        "base_branch": "master",
         "head_sha": "head1",
         "ci_checks_sha": "head1",
         "ci_status": "fail",
@@ -107,7 +113,7 @@ def _post(client: Client, pr: PullRequest, forge: Any, **data: str) -> str:
 @pytest.mark.django_db
 class TestCIFailuresTab:
     def test_tab_is_in_the_bar(self, client: Client) -> None:
-        assert "CI Failures" in client.get("/").content.decode()
+        assert "CI: Real Failures" in client.get("/").content.decode()
 
     def test_lists_what_is_red_and_unanswered_with_its_draft(
         self, client: Client, project: Project
@@ -167,6 +173,80 @@ class TestCIFailuresTab:
         assert response.context["queue_counts"]["ci-failures"] == 2
         assert len(response.context["pull_requests"]) == 2
 
+    def test_flakes_and_bad_base_failures_each_have_their_own_tab(
+        self, client: Client, project: Project
+    ) -> None:
+        real = _classified(project)
+        flaky = _flaky(project, pull_request=_red_pr(project, title="Flaky PR"))
+        base = _base_broken(project, pull_request=_red_pr(project, title="Base broken PR"))
+        waiting = CIFailureAssessmentFactory(pull_request=_red_pr(project, title="Waiting PR"))
+
+        response = client.get(TAB)
+        assert {pr.pk for pr in response.context["pull_requests"]} == {
+            real.pull_request_id,
+            waiting.pull_request_id,
+        }
+        counts = response.context["queue_counts"]
+        assert (counts["ci-failures"], counts["ci-bad-base"], counts["ci-flakes"]) == (2, 1, 1)
+        html = response.content.decode()
+        assert "Real failures." in html
+        assert "Flaky PR" not in html and "Base broken PR" not in html
+
+        response = client.get(FLAKES_TAB)
+        assert [pr.pk for pr in response.context["pull_requests"]] == [flaky.pull_request_id]
+        html = response.content.decode()
+        assert "Likely flakes." in html
+        assert "Probably a flake" in html and "Base broken PR" not in html
+        # The same toolbar, returning to this tab.
+        assert "Find failing PRs" in html
+        assert '<input type="hidden" name="queue" value="ci-flakes">' in html
+
+        response = client.get(BASE_TAB)
+        assert [pr.pk for pr in response.context["pull_requests"]] == [base.pull_request_id]
+        html = response.content.decode()
+        assert "Failed on a bad base." in html
+        assert "Not this PR" in html and "Flaky PR" not in html
+        assert '<input type="hidden" name="queue" value="ci-bad-base">' in html
+
+    def test_a_flake_beside_a_real_failure_stays_with_the_real_ones(
+        self, client: Client, project: Project
+    ) -> None:
+        mixed = _classified(
+            project,
+            cause="mixed",
+            failures=[_FLAKE_FINDING, {**_FLAKE_FINDING, "cause": "pr", "category": "compile"}],
+        )
+        unclear = _classified(
+            project,
+            pull_request=_red_pr(project),
+            cause="unknown",
+            failures=[{**_FLAKE_FINDING, "cause": "unknown", "category": "unknown"}],
+        )
+        assert {pr.pk for pr in client.get(TAB).context["pull_requests"]} == {
+            mixed.pull_request_id,
+            unclear.pull_request_id,
+        }
+        assert client.get(FLAKES_TAB).context["pull_requests"] == []
+
+    def test_both_tabs_sit_under_to_review(self, client: Client, project: Project) -> None:
+        _classified(project)
+        _flaky(project, pull_request=_red_pr(project))
+        _base_broken(project, pull_request=_red_pr(project))
+        groups = client.get("/").context["queue_tab_groups"]
+        to_review = next(g for g in groups if g["label"] == "To review")
+        keys = [tab["key"] for tab in to_review["tabs"]]
+        at = keys.index("ci-failures")
+        assert keys[at : at + 3] == ["ci-failures", "ci-bad-base", "ci-flakes"]
+
+    def test_the_empty_bad_base_tab_says_what_lands_there(self, client: Client) -> None:
+        html = client.get(BASE_TAB).content.decode()
+        assert "No PR is waiting on a broken base branch." in html
+
+    def test_the_empty_flakes_tab_says_where_the_rest_are(self, client: Client) -> None:
+        html = client.get(FLAKES_TAB).content.decode()
+        assert "No likely flakes waiting for you." in html
+        assert "Find failing PRs" in html
+
     def test_classified_rows_come_first(self, client: Client, project: Project) -> None:
         waiting = CIFailureAssessmentFactory(pull_request=_red_pr(project))
         done = _classified(project)
@@ -182,7 +262,7 @@ class TestCIFailuresTab:
             html = client.get(TAB).content.decode()
         assert "Find failing PRs" in html
         assert "ci_failure.enabled: true" in html
-        assert "No CI failures waiting for you." in html
+        assert "No real CI failures waiting for you." in html
 
     def test_header_names_the_projects_that_opted_in_and_what_is_in_flight(
         self, client: Client, project: Project
@@ -285,6 +365,13 @@ class TestScan:
         assert (command.pull_request_id, command.priority) == (pr.pk, PRIORITY_BULK)
         flashed = [str(m) for m in get_messages(response.wsgi_request)]
         assert any("Queued 1 CI-failure classification" in m for m in flashed)
+
+    def test_returns_to_the_tab_it_was_pressed_on(self, client: Client) -> None:
+        with patch(f"{_VIEWS}._project_configs_by_name", return_value={}):
+            flakes = client.post("/ci-failures/scan/", {"queue": "ci-flakes"})
+            other = client.post("/ci-failures/requeue-all/", {"queue": "https://evil.example"})
+        assert flakes["Location"].endswith("?queue=ci-flakes")
+        assert other["Location"].endswith("?queue=ci-failures")
 
     def test_nothing_red_says_where_the_ci_state_comes_from(
         self, client: Client, project: Project
@@ -575,8 +662,22 @@ _FORK = {
 }
 
 
-def _flaky(project: Project) -> CIFailureAssessment:
-    return _classified(project, cause="flake", failures=[_FLAKE_FINDING])
+def _flaky(project: Project, **kwargs: Any) -> CIFailureAssessment:
+    return _classified(project, cause="flake", failures=[_FLAKE_FINDING], **kwargs)
+
+
+def _base_broken(
+    project: Project, incident: BranchCIIncident | None = None, **kwargs: Any
+) -> CIFailureAssessment:
+    finding = {
+        **_FLAKE_FINDING,
+        "category": "base-broken",
+        "cause": "pre-existing",
+        "summary": "It is failing on `master` itself.",
+        "source": "base",
+        "rule": f"branch-ci:{incident.pk}" if incident is not None else "",
+    }
+    return _classified(project, cause="pre-existing", failures=[finding], **kwargs)
 
 
 def _update(client: Client, pr: PullRequest, forge: Any, **data: str) -> str:
@@ -596,7 +697,7 @@ class TestUpdateBranch:
     ) -> None:
         flaky = _flaky(project)
         theirs = _classified(project, pull_request=_red_pr(project, number=2))
-        html = client.get(TAB).content.decode()
+        html = client.get(FLAKES_TAB).content.decode() + client.get(TAB).content.decode()
         assert f"/pr/{flaky.pull_request_id}/ci-failure/update-branch/" in html
         assert f"/pr/{theirs.pull_request_id}/ci-failure/update-branch/" not in html
 
@@ -763,3 +864,92 @@ class TestRequeueAll:
         with patch(f"{_VIEWS}._project_configs_by_name", return_value={}):
             html = client.get(TAB).content.decode()
         assert "Re-classify all" in html
+
+
+@pytest.mark.django_db
+class TestBadBase:
+    """The bad-base panel: is the base fixed yet, and the three ways to get the fix in."""
+
+    @staticmethod
+    def _incident(project: Project, **kwargs: Any) -> BranchCIIncident:
+        made: BranchCIIncident = BranchCIIncidentFactory(
+            series=BranchCISeriesFactory(project=project), **kwargs
+        )
+        return made
+
+    def test_a_still_red_base_says_a_rebase_picks_up_nothing(
+        self, client: Client, project: Project
+    ) -> None:
+        incident = self._incident(project)
+        row = _base_broken(project, incident)
+        html = client.get(BASE_TAB).content.decode()
+        assert "is still red" in html
+        assert f"/branch-ci/{incident.pk}/" in html
+        # Asking anyway is allowed, and says what it is asking.
+        assert "is still red. Ask for a rebase on" in html
+        assert "Once `master` is fixed" in html
+        assert f"/pr/{row.pull_request_id}/ci-failure/update-branch/" in html
+
+    def test_a_fixed_base_offers_the_rebase_request_and_the_commands(
+        self, client: Client, project: Project
+    ) -> None:
+        incident = self._incident(
+            project, status="resolved", resolved_sha="f1xed0123", resolved_at=timezone.now()
+        )
+        row = _base_broken(project, incident, pull_request=_red_pr(project, number=77))
+        html = client.get(BASE_TAB).content.decode()
+        assert "is green again" in html and "f1xed01" in html
+        assert "Ask for a rebase" in html
+        assert "`master` is green again (as of `f1xed01`)" in html
+        assert 'data-command="gh pr update-branch 77 --repo apache/spark"' in html
+        assert 'data-command="gh pr update-branch 77 --repo apache/spark --rebase"' in html
+        assert f'id="cif-rebase-{row.pull_request_id}"' in html
+
+    def test_an_untracked_breakage_does_not_claim_to_know(
+        self, client: Client, project: Project
+    ) -> None:
+        _base_broken(project)
+        html = client.get(BASE_TAB).content.decode()
+        assert "No branch-CI incident tracks this breakage" in html
+        assert "</code> is green again" not in html and "</code> is still red" not in html
+
+    def test_posting_the_rebase_request_goes_through_the_live_check(
+        self, client: Client, project: Project
+    ) -> None:
+        row = _base_broken(project)
+        pr = row.pull_request
+        forge = _forge()
+        html = _post(client, pr, forge, body="Hi @newbie, please rebase onto `master`.")
+        forge.create_issue_comment.assert_called_once()
+        assert "please rebase onto `master`" in forge.create_issue_comment.call_args[0][3]
+        row.refresh_from_db()
+        assert row.disposition == "posted"
+        assert "posted" in html
+        assert client.get(BASE_TAB).context["pull_requests"] == []
+
+        again = _base_broken(project, pull_request=_red_pr(project, number=9))
+        moved = _forge(detail={"state": "open", "head": {"sha": "head2"}})
+        refused = _post(client, again.pull_request, moved, body="please rebase")
+        moved.create_issue_comment.assert_not_called()
+        assert "Not posted" in refused
+
+    def test_a_real_failure_beside_the_broken_base_gets_no_rebase_shortcut(
+        self, client: Client, project: Project
+    ) -> None:
+        base = {**_FLAKE_FINDING, "category": "base-broken", "cause": "pre-existing"}
+        row = _classified(
+            project,
+            cause="mixed",
+            failures=[base, {**_FLAKE_FINDING, "category": "compile", "cause": "pr"}],
+        )
+        html = client.get(TAB).content.decode()
+        assert f'id="ci-failure-{row.pull_request_id}"' in html
+        assert "cif-rebase-" not in html and "gh pr update-branch" not in html
+
+    def test_your_own_pr_gets_the_state_but_no_request_to_yourself(
+        self, client: Client, project: Project
+    ) -> None:
+        _base_broken(project, pull_request=_red_pr(project, is_operator_pr=True))
+        html = client.get(BASE_TAB).content.decode()
+        assert "No branch-CI incident tracks this breakage" in html
+        assert "cif-rebase-" not in html and "gh pr update-branch" not in html

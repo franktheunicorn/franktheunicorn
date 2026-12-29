@@ -260,7 +260,7 @@ class TestCIFailuresBanner:
         body = response.content.decode()
         assert "Red base branch" in body
         assert f"/branch-ci/{incident.pk}/" in body
-        assert "<strong>1</strong> PR below red on the same jobs" in body
+        assert "<strong>1</strong> PR red on the same jobs" in body
         assert "resolved, not shown" not in body
 
     def test_no_banner_when_every_branch_is_green(self, client: Client, project: Project) -> None:

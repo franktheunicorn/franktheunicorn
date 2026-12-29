@@ -801,7 +801,9 @@ merge_readiness:
   ci_analysis_llm: false        # Layer 2: LLM reads each unexplained failure (flake vs real); opt-in
   # rebase_request_template: "Hi @{author}, ... {checks} ... `{base_branch}` ..."
 
-# CI Failures — the dashboard tab of PRs whose CI is red on their latest commit,
+# CI Failures — the dashboard tabs ("CI: Real Failures", "CI: Bad Base" and
+# "CI: Likely Flakes", all under "To review") of PRs whose CI is red on their
+# latest commit,
 # each with what failed, whose problem it looks like, and a drafted comment
 # telling the author what to do (review/ci_failure.py). Nothing is posted until
 # you press Post. Separate from merge_readiness: it needs no approval and no
