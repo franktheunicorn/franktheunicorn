@@ -88,6 +88,45 @@
       {% endif %}
     </form>
   </details>
+  {% if cif.base %}
+  {# The run failed because the base branch was broken: is it fixed yet, and the ways to get the fix into the PR. #}
+  <div class="cif-note cif-base">
+    {% if cif.base.is_fixed %}<span class="ok-note">&#10003; <code>{{ pr.base_branch|default:"base" }}</code> is green again{% if cif.base.fixed_sha %} as of <code>{{ cif.base.fixed_sha|slice:":7" }}</code>{% endif %}{% if cif.base.fixed_at %} ({{ cif.base.fixed_at|timesince }} ago){% endif %}</span> &mdash; a rebase or a merge of it now picks the fix up.
+    {% elif cif.base.is_red %}<span class="warn-note"><code>{{ pr.base_branch|default:"base" }}</code> is still red</span> &mdash; a rebase now picks up nothing. This row says so when it goes green.
+    {% else %}<span class="muted">No branch-CI incident tracks this breakage, so frank cannot say whether <code>{{ pr.base_branch|default:"the base branch" }}</code> has been fixed: check it before asking for a rebase.</span>
+    {% endif %}
+    {% for incident in cif.base.incidents %}<a href="{% url 'dashboard:branch_ci_detail' incident.pk %}">incident #{{ incident.pk }}</a> {% endfor %}
+  </div>
+  {% if cif.is_current and not cif.is_own %}
+  <details class="cif-draft cif-rebase" id="cif-rebase-{{ pr.pk }}">
+    <summary class="action-btn" title="Post a comment asking the author to rebase onto (or merge in) the latest {{ pr.base_branch|default:'base branch' }}">Ask for a rebase&hellip;</summary>
+    <form class="cif-draft-form"
+          hx-post="{% url 'dashboard:ci_failure_post' pr.pk %}"
+          hx-target="#ci-failure-{{ pr.pk }}" hx-swap="outerHTML"
+          hx-confirm="{% if cif.base.is_red %}{{ pr.base_branch|default:'The base branch' }} is still red. Ask for a rebase on {{ pr.project }} #{{ pr.number }} anyway?{% else %}Post this rebase request on {{ pr.project }} #{{ pr.number }}?{% endif %}">
+      {% csrf_token %}
+      <textarea name="body" rows="8" aria-label="Rebase request for the PR author">{{ cif.rebase_body }}</textarea>
+      <button type="submit" class="action-btn post">Post rebase request</button>
+      <span class="mc-hint">Goes out as a conversation comment, in place of the draft above. Refused if the author pushed since or CI went green.</span>
+    </form>
+  </details>
+  {% endif %}
+  {% if cif.rebase_commands and not cif.is_own %}
+  <div class="cif-note cif-commands">
+    <span class="muted">Or do it yourself:</span>
+    {% for label, command in cif.rebase_commands %}
+    <button type="button" class="action-btn copy-cmd-btn" data-command="{{ command }}"
+            onclick="copyMergeCommand(this)" title="{{ command }}">Copy {{ label }} command</button>
+    {% endfor %}
+    <details class="cif-evidence">
+      <summary>show commands</summary>
+      <pre>{% for label, command in cif.rebase_commands %}{{ command }}
+{% endfor %}</pre>
+      <span class="mc-hint">Needs the <code>gh</code> CLI and, on a fork PR, "Allow edits by maintainers". Tell the author to pull before they push again.</span>
+    </details>
+  </div>
+  {% endif %}
+  {% endif %}
   {% if cif.update_helps and cif.is_current and not cif.is_own %}
   <details class="cif-draft cif-update" id="cif-update-{{ pr.pk }}">
     <summary class="action-btn" title="Nothing in this failure is the author's to fix: merge the latest {{ pr.base_branch|default:'base branch' }} into the PR (GitHub's Update branch) to pick up fixes and re-run CI, and tell the author">Merge {{ pr.base_branch|default:"base" }} in + comment&hellip;</summary>

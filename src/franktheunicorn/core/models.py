@@ -90,10 +90,16 @@ CI_FAILURES_QUEUE = "ci-failures"
 
 #: The "CI: Likely Flakes" tab key: the other half of the same rows. A
 #: classified failure where nothing is the author's to change (every finding a
-#: flake, or already failing on the base branch) is listed here instead of
+#: flake) is listed here instead of
 #: under ``CI_FAILURES_QUEUE``, which keeps what is real, unclear or not read
 #: yet. Split on ``CIFailureAssessment.lane``.
 CI_FLAKES_QUEUE = "ci-flakes"
+
+#: The "CI: Bad Base" tab key: the third slice of those rows. Nothing is the
+#: author's to change, and at least one failure is the base branch's own (red
+#: there too when the PR's CI ran), so the answer is a rebase or a merge of the
+#: base once it is fixed — which a re-run alone, the flakes' answer, is not.
+CI_BAD_BASE_QUEUE = "ci-bad-base"
 
 #: The "Fork Setup" tab key: open PRs whose CI never ran because of how the
 #: author's fork is set up, or whose upstream workflow runs wait for a
@@ -1081,9 +1087,11 @@ class CIFailureAssessment(models.Model):
 
     LANE_REAL = "real"
     LANE_FLAKE = "flake"
+    LANE_BASE = "base"
     LANE_CHOICES = [
         (LANE_REAL, "Real failure"),
         (LANE_FLAKE, "Likely flake"),
+        (LANE_BASE, "Failed on a bad base"),
     ]
 
     #: Attempts after which the automatic pass stops retrying a failing one.
@@ -1102,9 +1110,10 @@ class CIFailureAssessment(models.Model):
     # CI_FAILURE_CAUSES, or "mixed"), denormalised for the row's chips.
     categories = models.JSONField(default=list, blank=True)
     cause = models.CharField(max_length=20, blank=True, default="")
-    # Which of the two CI tabs lists the row, written with ``failures``
-    # (review.ci_failure.lane_for): ``flake`` when no finding is the author's
-    # to change, ``real`` for anything else classified, "" until classified —
+    # Which of the three CI tabs lists the row, written with ``failures``
+    # (review.ci_failure.lane_for). When no finding is the author's to change:
+    # ``base`` if one of them is the base branch's own breakage, else
+    # ``flake``. ``real`` for anything else classified, "" until classified —
     # and "" is listed with the real ones, so a row nobody has read yet is not
     # filed under "probably nothing".
     lane = models.CharField(
@@ -1170,10 +1179,11 @@ class CIFailureAssessment(models.Model):
         trusting the row) is what makes a green re-run or a push drop a PR out
         of the queue with nothing having to notice and clean up.
 
-        ``lane`` picks one tab: ``LANE_FLAKE`` is the rows classified as
-        nothing for the author to change, ``LANE_REAL`` every other row —
-        including the unclassified ones, which have no lane yet. ``None`` is
-        both, for the callers that mean "has a pending CI-failure row".
+        ``lane`` picks one tab: ``LANE_FLAKE`` and ``LANE_BASE`` are the rows
+        classified as nothing for the author to change (a flake; the base
+        branch's own breakage), ``LANE_REAL`` every other row — including the
+        unclassified ones, which have no lane yet. ``None`` is all of them,
+        for the callers that mean "has a pending CI-failure row".
         """
         # A PR whose red check is fork-setup guidance (nothing ran, so there is
         # no log to explain) lives in the Fork Setup tab instead.
@@ -1184,8 +1194,8 @@ class CIFailureAssessment(models.Model):
             ci_failure__status__in=("unclassified", "classified"),
             ci_failure__head_sha=F("head_sha"),
         )
-        if lane == CIFailureAssessment.LANE_FLAKE:
-            q &= Q(ci_failure__lane=CIFailureAssessment.LANE_FLAKE)
+        if lane in (CIFailureAssessment.LANE_FLAKE, CIFailureAssessment.LANE_BASE):
+            q &= Q(ci_failure__lane=lane)
         elif lane == CIFailureAssessment.LANE_REAL:
             q &= Q(ci_failure__lane__in=("", CIFailureAssessment.LANE_REAL))
         return q & ~ForkSetupAssessment.covers_q()

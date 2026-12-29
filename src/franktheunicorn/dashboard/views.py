@@ -40,6 +40,7 @@ from django.views.decorators.http import require_POST
 
 from franktheunicorn.core.committers import committers_for_pr
 from franktheunicorn.core.models import (
+    CI_BAD_BASE_QUEUE,
     CI_FAILURES_QUEUE,
     CI_FLAKES_QUEUE,
     FORK_SETUP_QUEUE,
@@ -112,12 +113,14 @@ AREAS_OF_INTEREST_QUEUE = "areas-of-interest"
 #: teammate's PR shows here as well as wherever it was routed.
 MY_TEAM_QUEUE = "my-team"
 
-#: The two CI-failure tabs and the ``CIFailureAssessment.lane`` each lists. One
-#: set of rows (review/ci_failure.py) split on whether anything is the author's
-#: to change: ``ci-failures`` keeps the real, the unclear and the not-yet-read,
-#: ``ci-flakes`` the ones classified as a flake or as the base branch's.
+#: The three CI-failure tabs and the ``CIFailureAssessment.lane`` each lists.
+#: One set of rows (review/ci_failure.py) split on whether anything is the
+#: author's to change: ``ci-failures`` keeps the real, the unclear and the
+#: not-yet-read; of the rest, ``ci-bad-base`` the ones red because the base
+#: branch was (rebase once it is fixed) and ``ci-flakes`` the plain flakes.
 CI_FAILURE_LANES: dict[str, str] = {
     CI_FAILURES_QUEUE: CIFailureAssessment.LANE_REAL,
+    CI_BAD_BASE_QUEUE: CIFailureAssessment.LANE_BASE,
     CI_FLAKES_QUEUE: CIFailureAssessment.LANE_FLAKE,
 }
 
@@ -153,12 +156,13 @@ QUEUE_TABS: list[dict[str, str]] = [
     {"key": "new-contributor", "label": "New Contributors", "group": "review"},
     {"key": "ai-generated", "label": "AI-Generated", "group": "review"},
     # Open PRs whose CI is red on their current head, each with a drafted
-    # comment for the author (review/ci_failure.py), in two tabs: failures that
-    # look real (or that nobody has read yet), and ones classified as nothing
-    # for the author to change. Both cut across the routing queues like
+    # comment for the author (review/ci_failure.py), in three tabs: failures
+    # that look real (or that nobody has read yet), ones that failed because
+    # the base branch was broken, and likely flakes. All cut across the routing queues like
     # almost-ready does; index() attaches the per-PR panel. Under "To review"
     # because each row is a draft waiting on the operator, like a review is.
     {"key": CI_FAILURES_QUEUE, "label": "CI: Real Failures", "group": "review"},
+    {"key": CI_BAD_BASE_QUEUE, "label": "CI: Bad Base", "group": "review"},
     {"key": CI_FLAKES_QUEUE, "label": "CI: Likely Flakes", "group": "review"},
     {"key": ALMOST_READY_QUEUE, "label": "Almost Ready to Merge", "group": "merge"},
     {"key": "intending-to-merge", "label": "Intending to Merge", "group": "merge"},
@@ -612,6 +616,7 @@ def index(request: HttpRequest) -> HttpResponse:
             "areas_of_interest_queue": AREAS_OF_INTEREST_QUEUE,
             "ci_failures_queue": CI_FAILURES_QUEUE,
             "ci_flakes_queue": CI_FLAKES_QUEUE,
+            "ci_bad_base_queue": CI_BAD_BASE_QUEUE,
             "is_ci_failure_tab": queue in CI_FAILURE_LANES,
             "ci_failure_tab": ci_failure_tab,
             "fork_setup_queue": FORK_SETUP_QUEUE,
@@ -1215,8 +1220,11 @@ def _ci_failure_context(
     edit away.
     """
     from franktheunicorn.review.ci_failure import (
+        base_state,
+        compose_rebase_request,
         compose_update_comment,
         findings_from,
+        rebase_commands,
         update_branch_helps,
     )
 
@@ -1237,7 +1245,25 @@ def _ci_failure_context(
     op = operator_username.lower()
     findings = findings_from(row.failures) if row is not None else []
     update_helps = row is not None and row.is_classified and update_branch_helps(findings)
+    # A run that failed because the base branch was broken: whether the base
+    # has been fixed since (read live off the branch-CI incidents), the
+    # "please rebase" comment, and the commands to do it by hand. Only while
+    # nothing else on the row is the author's, or the rebase is not the answer.
+    base = base_state(findings, pr.base_branch) if update_helps else None
     return {
+        "base": base,
+        "rebase_body": (
+            compose_rebase_request(
+                findings,
+                author=pr.author,
+                head_sha=row.head_sha,
+                base_branch=pr.base_branch,
+                state=base,
+            )
+            if base is not None and row is not None
+            else ""
+        ),
+        "rebase_commands": rebase_commands(pr) if base is not None else [],
         "row": row,
         "findings": findings,
         # Merging the base in answers every finding: offer to do it for the

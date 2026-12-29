@@ -464,6 +464,13 @@ class ZombieAssessmentFactory(factory.django.DjangoModelFactory):  # type: ignor
     attempts = 0
 
 
+def _lane_of(causes: list[str]) -> str:
+    """review.ci_failure.lane_for, over the causes of a factory row's findings."""
+    if not causes or any(c not in ("flake", "pre-existing") for c in causes):
+        return "real"
+    return "base" if "pre-existing" in causes else "flake"
+
+
 class CIFailureAssessmentFactory(factory.django.DjangoModelFactory):  # type: ignore[misc]
     """Factory for CIFailureAssessment: an open PR whose CI is red on its head.
 
@@ -491,11 +498,7 @@ class CIFailureAssessmentFactory(factory.django.DjangoModelFactory):  # type: ig
     # is classified, then the tab its causes put it in.
     lane = factory.LazyAttribute(
         lambda o: (
-            ""
-            if o.status != "classified"
-            else "flake"
-            if o.failures and all(f.get("cause") in ("flake", "pre-existing") for f in o.failures)
-            else "real"
+            "" if o.status != "classified" else _lane_of([str(f.get("cause")) for f in o.failures])
         )
     )
     categories = factory.LazyFunction(list)

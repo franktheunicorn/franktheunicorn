@@ -104,8 +104,9 @@
    toolbar says what is in flight and whether anything classifies on its own. {% endcomment %}
 <div class="zombie-toolbar cif-toolbar">
     <p class="muted" style="margin: 0 0 0.4rem; font-size: 0.85rem;">
-    {% if active_queue == ci_flakes_queue %}<strong>Likely flakes.</strong> PRs whose CI is red on their latest commit where nothing looks like the author's to change: every failure was read as a flake, or as already failing on the base branch. A re-run or a fresh merge of the base is usually the whole answer. A PR with even one failure that looks real or unclear is under <a href="{% url 'dashboard:index' %}?queue={{ ci_failures_queue }}">CI: Real Failures</a> instead.
-    {% else %}<strong>Real failures.</strong> PRs whose CI is red on their latest commit with something for the author to do, or that frank could not explain or has not read yet. A PR moves to <a href="{% url 'dashboard:index' %}?queue={{ ci_flakes_queue }}">CI: Likely Flakes</a> only once every failure on it is classified as a flake or as the base branch's.
+    {% if active_queue == ci_flakes_queue %}<strong>Likely flakes.</strong> PRs whose CI is red on their latest commit where every failure was read as a flake. A re-run is usually the whole answer. A PR with even one failure that looks real or unclear is under <a href="{% url 'dashboard:index' %}?queue={{ ci_failures_queue }}">CI: Real Failures</a>; one that failed on a broken base branch is under <a href="{% url 'dashboard:index' %}?queue={{ ci_bad_base_queue }}">CI: Bad Base</a>.
+    {% elif active_queue == ci_bad_base_queue %}<strong>Failed on a bad base.</strong> PRs whose CI is red on their latest commit because the base branch itself was broken when it ran, and nothing else looks like the author's to change. Each row says whether the base is green again. Once it is, <em>Ask for a rebase</em> posts the request, <em>Merge base in + comment</em> does it for the author, and the copy buttons give you the command to run yourself.
+    {% else %}<strong>Real failures.</strong> PRs whose CI is red on their latest commit with something for the author to do, or that frank could not explain or has not read yet. Once every failure on a PR is classified as not the author's, it moves to <a href="{% url 'dashboard:index' %}?queue={{ ci_bad_base_queue }}">CI: Bad Base</a> (the base branch was broken) or <a href="{% url 'dashboard:index' %}?queue={{ ci_flakes_queue }}">CI: Likely Flakes</a>.
     {% endif %}
     Each row says what failed, whose problem it looks like, and drafts a comment for the author. Known failures (lint, license headers, the dependency manifest, CI that never ran on the fork) are read by rule; a model is asked only about the rest. Nothing is posted until you press Post &mdash; and "it's a flake" / "it's real" on a dismissal is remembered against that job.</p>
     <form method="post" action="{% url 'dashboard:ci_failure_scan' %}" style="display: inline;">
@@ -114,7 +115,7 @@
         <button type="submit" class="action-btn" title="List the open PRs with failing CI and queue their classification for the worker (bulk priority)">Find failing PRs</button>
     </form>
     <form method="post" action="{% url 'dashboard:ci_failure_requeue_all' %}" style="display: inline;"
-          hx-boost="true" hx-confirm="Forget every current CI-failure draft (posted and dismissed ones are kept) and re-classify them all? This covers both CI tabs.">
+          hx-boost="true" hx-confirm="Forget every current CI-failure draft (posted and dismissed ones are kept) and re-classify them all? This covers all three CI tabs.">
         {% csrf_token %}
         <input type="hidden" name="queue" value="{{ active_queue }}">
         <button type="submit" class="action-btn" title="Forget the current drafts and queue every failing PR again, e.g. after the rules change. Posted and dismissed rows are kept.">Re-classify all</button>
@@ -127,7 +128,7 @@
     </p>
     {% if ci_failure_tab.branch_incidents %}
     <div class="warn-note bci-banner" style="margin-top: 0.5rem; font-size: 0.85rem;">
-        <strong>Red base branch{{ ci_failure_tab.branch_incidents|length|pluralize:"es" }}:</strong> a PR failing on the same jobs is diagnosed "already failing on the base branch", not blamed on its author{% if active_queue != ci_flakes_queue %}, and listed under <a href="{% url 'dashboard:index' %}?queue={{ ci_flakes_queue }}">CI: Likely Flakes</a> when that is all that failed{% endif %}.
+        <strong>Red base branch{{ ci_failure_tab.branch_incidents|length|pluralize:"es" }}:</strong> a PR failing on the same jobs is diagnosed "already failing on the base branch", not blamed on its author{% if active_queue != ci_bad_base_queue %}, and listed under <a href="{% url 'dashboard:index' %}?queue={{ ci_bad_base_queue }}">CI: Bad Base</a> when nothing on it is the author's{% endif %}.
         <ul style="margin: 0.3rem 0 0 1.1rem; padding: 0;">
         {% for row in ci_failure_tab.branch_incidents %}
             <li><a href="{% url 'dashboard:branch_ci_detail' row.incident.pk %}">{{ row.incident.project.full_name }} <code>{{ row.incident.series.tested_branch }}</code> &mdash; {{ row.incident.series.workflow_name|default:row.incident.series.workflow_path }}</a>
@@ -274,14 +275,18 @@
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No open PR touches an area of interest.</p>
     <p>Areas are matched when they carry <code>paths</code>, <code>keywords</code>, <code>title_keywords</code> or <code>labels</code> under <code>review_areas_of_interest</code> in the project YAML. A plain descriptor string is only shown to the reviewer. <code>manage.py relabel_prs</code> re-matches every open PR after an edit.</p>
+    {% elif active_queue == ci_bad_base_queue %}
+    <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
+    <p>No PR is waiting on a broken base branch.</p>
+    <p>A failing PR is listed here when its failure is also red on the base branch and nothing else on it is the author's to change. Until it is classified it is under <a href="{% url 'dashboard:index' %}?queue={{ ci_failures_queue }}">CI: Real Failures</a>.</p>
     {% elif active_queue == ci_flakes_queue %}
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No likely flakes waiting for you.</p>
-    <p>A failing PR is listed here once every failure on it is classified as a flake or as already failing on the base branch. Until then it is under <a href="{% url 'dashboard:index' %}?queue={{ ci_failures_queue }}">CI: Real Failures</a>.</p>
+    <p>A failing PR is listed here once every failure on it is classified as a flake. Until then it is under <a href="{% url 'dashboard:index' %}?queue={{ ci_failures_queue }}">CI: Real Failures</a>.</p>
     {% elif active_queue == ci_failures_queue %}
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No real CI failures waiting for you.</p>
-    <p>Press <strong>Find failing PRs</strong> to list the open PRs whose CI is red and draft what to tell their authors. Ones that turn out to be flakes go to <a href="{% url 'dashboard:index' %}?queue={{ ci_flakes_queue }}">CI: Likely Flakes</a>.</p>
+    <p>Press <strong>Find failing PRs</strong> to list the open PRs whose CI is red and draft what to tell their authors. Ones that turn out not to be the author's go to <a href="{% url 'dashboard:index' %}?queue={{ ci_bad_base_queue }}">CI: Bad Base</a> or <a href="{% url 'dashboard:index' %}?queue={{ ci_flakes_queue }}">CI: Likely Flakes</a>.</p>
     {% else %}
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <img src="{% static 'dashboard/img/rubber-duck.svg' %}" alt="" width="60" height="48" style="margin-top: -2rem; opacity: 0.8;">
