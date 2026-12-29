@@ -1,0 +1,812 @@
+[
+ {
+  "pr": 61379,
+  "run": 48628314826,
+  "job": "Run / Java 25 build with Maven",
+  "step": "Build with Maven",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Java 25 build with Maven` failed at *Build with Maven*."
+ },
+ {
+  "pr": 61379,
+  "run": 48628314826,
+  "job": "Run / Precompile Spark",
+  "step": "Build Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Precompile Spark` failed at *Build Spark*."
+ },
+ {
+  "pr": 61379,
+  "run": 48628314826,
+  "job": "Run / Java 17 build with Maven",
+  "step": "Build with Maven",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Java 17 build with Maven` failed at *Build with Maven*."
+ },
+ {
+  "pr": 61374,
+  "run": 48607839017,
+  "job": "Run / Documentation generation",
+  "step": "Run documentation build",
+  "rule": "spark-docs",
+  "category": "docs",
+  "cause": "pr",
+  "summary": "The documentation build failed."
+ },
+ {
+  "pr": 61374,
+  "run": 48607839017,
+  "job": "Run / Run Spark on Kubernetes Integration test",
+  "step": "Run Spark on K8S integration test",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Run Spark on Kubernetes Integration test`: `VolcanoSuite`, `KubernetesSuite`."
+ },
+ {
+  "pr": 61370,
+  "run": 48602723053,
+  "job": "Run / Precompile Spark",
+  "step": "Build Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Precompile Spark` failed at *Build Spark*."
+ },
+ {
+  "pr": 61366,
+  "run": 48375561978,
+  "job": "Run / Build modules: hive - other tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: hive - other tests`: `SparkConfigBindingPolicySuite`."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: sparkr",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: sparkr` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Linters, licenses, and dependencies` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Documentation generation",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Documentation generation` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-streaming, pyspark-structured-streaming, pyspark-structured-streaming-connect",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-streaming, pyspark-structured-streaming, pyspark-structured-streaming-connect` failed at *Sync the current bra"
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-pandas-connect",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas-connect` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines` failed at *Sync the current branch with the latest i"
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-connect-old-client",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-connect-old-client` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-pandas-slow-connect",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas-slow-connect` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger` failed at *Sync the curr"
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-pandas",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-connect",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-connect` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61358,
+  "run": 48490985520,
+  "job": "Run / Build modules: pyspark-pandas-slow",
+  "step": "Sync the current branch with the latest in Apache Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas-slow` failed at *Sync the current branch with the latest in Apache Spark*."
+ },
+ {
+  "pr": 61355,
+  "run": 48481982940,
+  "job": "Run / Build modules: streaming, sql-kafka-0-10, streaming-kafka-0-10, streaming-kinesis-asl, credential-aws, kubernetes, hadoop-cloud, spark-ganglia-lgpl, protobuf, connect, avro",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: streaming, sql-kafka-0-10, streaming-kafka-0-10, streaming-kinesis-asl, credential-aws, kubernetes, ha"
+ },
+ {
+  "pr": 61350,
+  "run": 48442105943,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Scala linter",
+  "rule": "spark-scala-lint",
+  "category": "lint",
+  "cause": "pr",
+  "summary": "The Scala style check failed (scalastyle, plus scalafmt for `sql/api` and the Spark Connect modules)."
+ },
+ {
+  "pr": 61348,
+  "run": 48429317639,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Scala linter",
+  "rule": "spark-scala-lint",
+  "category": "lint",
+  "cause": "pr",
+  "summary": "The Scala style check failed (scalastyle, plus scalafmt for `sql/api` and the Spark Connect modules)."
+ },
+ {
+  "pr": 61344,
+  "run": 48461968257,
+  "job": "Run / Build modules: pyspark-connect-old-client",
+  "step": "Run tests for old client",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-connect-old-client`: `pyspark.pandas.tests.connect.data_type_ops.test_parity_binary_ops`."
+ },
+ {
+  "pr": 61344,
+  "run": 48412678769,
+  "job": "Run / Build modules: hive - other tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: hive - other tests`: `SparkConfigBindingPolicySuite`."
+ },
+ {
+  "pr": 61344,
+  "run": 48412678769,
+  "job": "Run / Build modules: pyspark-connect-old-client",
+  "step": "Run tests for old client",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-connect-old-client`: `pyspark.pandas.tests.connect.data_type_ops.test_parity_binary_ops`."
+ },
+ {
+  "pr": 61344,
+  "run": 48412678769,
+  "job": "Run / Build modules: sql - DSv2 tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: sql - DSv2 tests`: `ColumnDomainsSuite`."
+ },
+ {
+  "pr": 61343,
+  "run": 48572610292,
+  "job": "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger`: `pyspar"
+ },
+ {
+  "pr": 61341,
+  "run": 47265982007,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "MIMA test",
+  "rule": "spark-mima",
+  "category": "binary-compat",
+  "cause": "pr",
+  "summary": "MiMa found a binary-incompatible change to a public API."
+ },
+ {
+  "pr": 61330,
+  "run": 48504732278,
+  "job": "Run / Java 25 build with Maven",
+  "step": "Test native data sources",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Java 25 build with Maven` failed at *Test native data sources*."
+ },
+ {
+  "pr": 61330,
+  "run": 48447317531,
+  "job": "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, la"
+ },
+ {
+  "pr": 61330,
+  "run": 48301266925,
+  "job": "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, la"
+ },
+ {
+  "pr": 61330,
+  "run": 48301266925,
+  "job": "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger",
+  "step": "Download precompiled artifact",
+  "rule": "spark-setup-step",
+  "category": "infra",
+  "cause": "flake",
+  "summary": "`Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger` failed at *Download prec"
+ },
+ {
+  "pr": 61328,
+  "run": 48364978067,
+  "job": "Run / Run OIDC E2E integration tests (Minikube + moto)",
+  "step": "Install Python and moto",
+  "rule": "spark-setup-step",
+  "category": "infra",
+  "cause": "flake",
+  "summary": "`Run / Run OIDC E2E integration tests (Minikube + moto)` failed at *Install Python and moto*, while setting up the build environment and bef"
+ },
+ {
+  "pr": 61328,
+  "run": 48364978067,
+  "job": "Run / Build modules: pyspark-connect",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-connect`: `pyspark.sql.tests.connect.test_connect_session`."
+ },
+ {
+  "pr": 61328,
+  "run": 48342166615,
+  "job": "Run / Check changes",
+  "step": "Checkout and sync Spark repository",
+  "rule": "spark-sync-conflict",
+  "category": "merge-conflict",
+  "cause": "pr",
+  "summary": "CI could not merge this branch onto the latest apache/spark `master`: the two conflict, so no tests ran."
+ },
+ {
+  "pr": 61322,
+  "run": 48638150792,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Checkout and sync Spark repository",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Linters, licenses, and dependencies` failed at *Checkout and sync Spark repository*."
+ },
+ {
+  "pr": 61314,
+  "run": 48477526367,
+  "job": "Run / Precompile Spark",
+  "step": "Build Spark",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Precompile Spark` failed at *Build Spark*."
+ },
+ {
+  "pr": 61314,
+  "run": 48477526367,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "MIMA test",
+  "rule": "spark-mima",
+  "category": "binary-compat",
+  "cause": "pr",
+  "summary": "MiMa found a binary-incompatible change to a public API."
+ },
+ {
+  "pr": 61314,
+  "run": 48477526367,
+  "job": "Run / Documentation generation",
+  "step": "Run documentation build",
+  "rule": "spark-docs",
+  "category": "docs",
+  "cause": "pr",
+  "summary": "The documentation build failed."
+ },
+ {
+  "pr": 61314,
+  "run": 48208967017,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Scala linter",
+  "rule": "spark-scala-lint",
+  "category": "lint",
+  "cause": "pr",
+  "summary": "The Scala style check failed (scalastyle, plus scalafmt for `sql/api` and the Spark Connect modules)."
+ },
+ {
+  "pr": 61311,
+  "run": 48612849193,
+  "job": "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, la"
+ },
+ {
+  "pr": 61311,
+  "run": 48612849193,
+  "job": "Run / Build modules: hive - slow tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: hive - slow tests`: `HiveQuerySuite`, `SQLMetricsSuite`."
+ },
+ {
+  "pr": 61311,
+  "run": 48488548547,
+  "job": "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines`: `pyspark.ml.tests.connect.test_conn"
+ },
+ {
+  "pr": 61306,
+  "run": 48155184454,
+  "job": "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, la"
+ },
+ {
+  "pr": 61302,
+  "run": 48340293737,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Scala linter",
+  "rule": "spark-scala-lint",
+  "category": "lint",
+  "cause": "pr",
+  "summary": "The Scala style check failed (scalastyle, plus scalafmt for `sql/api` and the Spark Connect modules)."
+ },
+ {
+  "pr": 61302,
+  "run": 48340293737,
+  "job": "Run / Run OIDC E2E integration tests (Minikube + moto)",
+  "step": "Build and load Spark image into Minikube",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Run OIDC E2E integration tests (Minikube + moto)` failed at *Build and load Spark image into Minikube*."
+ },
+ {
+  "pr": 61302,
+  "run": 48340293737,
+  "job": "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, la"
+ },
+ {
+  "pr": 61296,
+  "run": 48116170862,
+  "job": "Run / Build modules: pyspark-core, pyspark-streaming, pyspark-ml",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-core, pyspark-streaming, pyspark-ml`: `pyspark.tests.test_accumulators`."
+ },
+ {
+  "pr": 61294,
+  "run": 48114929896,
+  "job": "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines`: `pyspark.ml.tests.test_classificati"
+ },
+ {
+  "pr": 61294,
+  "run": 48114929896,
+  "job": "Run / Build modules: pyspark-core, pyspark-errors, pyspark-streaming, pyspark-logger",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: pyspark-core, pyspark-errors, pyspark-streaming, pyspark-logger`: `pyspark.tests.test_accumulators`."
+ },
+ {
+  "pr": 61280,
+  "run": 48012521426,
+  "job": "Run / Build modules: sql - extended tests",
+  "step": "",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: sql - extended tests` failed."
+ },
+ {
+  "pr": 61279,
+  "run": 48010668683,
+  "job": "Run / Build modules: sql - extended tests",
+  "step": "Run tests",
+  "rule": "spark-golden-file",
+  "category": "golden-file",
+  "cause": "pr",
+  "summary": "`SQLQueryTestSuite` failed. It compares against output checked into the repo, which no longer matches what this change produces."
+ },
+ {
+  "pr": 61279,
+  "run": 48010668683,
+  "job": "Run / Build modules: api, catalyst, hive-thriftserver",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: api, catalyst, hive-thriftserver`: `ThriftServerQueryTestSuite`."
+ },
+ {
+  "pr": 61279,
+  "run": 48010668683,
+  "job": "Run / Build modules: sql - other tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: sql - other tests`: `SQLFunctionSuite`."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Java linter",
+  "rule": "spark-java-lint",
+  "category": "lint",
+  "cause": "pr",
+  "summary": "The Java style check (checkstyle) failed."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Run Docker integration tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Run Docker integration tests` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher` failed a"
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-pandas-connect",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas-connect` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: hive - other tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: hive - other tests` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-connect",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-connect` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: api, catalyst, hive-thriftserver",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: api, catalyst, hive-thriftserver` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: streaming, sql-kafka-0-10, streaming-kafka-0-10, streaming-kinesis-asl, credential-aws, kubernetes, hadoop-cloud, spark-ganglia-lgpl, protobuf, connect, avro",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: streaming, sql-kafka-0-10, streaming-kafka-0-10, streaming-kinesis-asl, credential-aws, kubernetes, hadoop-cloud, spar"
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: sql - extended tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: sql - extended tests` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: sql - other tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: sql - other tests` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: yarn",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: yarn` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-streaming, pyspark-structured-streaming, pyspark-structured-streaming-connect",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-streaming, pyspark-structured-streaming, pyspark-structured-streaming-connect` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-periodic",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-periodic` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: sql - DSv2 tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: sql - DSv2 tests` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: sql - slow tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: sql - slow tests` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: hive - slow tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: hive - slow tests` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-pandas-slow-connect",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas-slow-connect` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-pandas-slow",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas-slow` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: pyspark-pandas",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: pyspark-pandas` failed at *Run tests*."
+ },
+ {
+  "pr": 61276,
+  "run": 48004505276,
+  "job": "Run / Build modules: mllib-local, mllib, graphx, graph, profiler, pipelines, repl, examples",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Build modules: mllib-local, mllib, graphx, graph, profiler, pipelines, repl, examples` failed at *Run tests*."
+ },
+ {
+  "pr": 61275,
+  "run": 48000028676,
+  "job": "Run / Base image build",
+  "step": "Checkout and sync Spark repository",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Base image build` failed at *Checkout and sync Spark repository*."
+ },
+ {
+  "pr": 61275,
+  "run": 48000028676,
+  "job": "Run / Protobuf breaking change detection and Python CodeGen check",
+  "step": "Checkout and sync Spark repository",
+  "rule": "none",
+  "category": "unknown",
+  "cause": "unknown",
+  "summary": "`Run / Protobuf breaking change detection and Python CodeGen check` failed at *Checkout and sync Spark repository*."
+ },
+ {
+  "pr": 61272,
+  "run": 48591090932,
+  "job": "Run / Check changes",
+  "step": "Checkout and sync Spark repository",
+  "rule": "spark-sync-conflict",
+  "category": "merge-conflict",
+  "cause": "pr",
+  "summary": "CI could not merge this branch onto the latest apache/spark `master`: the two conflict, so no tests ran."
+ },
+ {
+  "pr": 61265,
+  "run": 47989025845,
+  "job": "Run / Linters, licenses, and dependencies",
+  "step": "Python linter",
+  "rule": "spark-python-lint",
+  "category": "lint",
+  "cause": "pr",
+  "summary": "The Python lint check failed (`dev/lint-python` runs ruff and mypy)."
+ },
+ {
+  "pr": 61261,
+  "run": 47958877430,
+  "job": "Run / Build modules: hive - other tests",
+  "step": "Run tests",
+  "rule": "none",
+  "category": "test",
+  "cause": "unknown",
+  "summary": "Tests failed in `Run / Build modules: hive - other tests`: `SparkConfigBindingPolicySuite`."
+ }
+]

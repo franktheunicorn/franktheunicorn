@@ -1,0 +1,1630 @@
+[
+ {
+  "pr": 61261,
+  "fork": "ericm-db/spark",
+  "run": 47958877430,
+  "sha": "b3bb39866bf4c29b5a27c61d95857bc5bf28de80",
+  "is_head": false,
+  "created": "2026-12-08T01:00:54Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-policy",
+  "cause": "test",
+  "detail": "SparkConfigBindingPolicySuite PR adds/changes a config without .withBindingPolicy (SQLConf.scala touched)",
+  "jobs": [
+   "Run / Build modules: hive - other tests"
+  ]
+ },
+ {
+  "pr": 61265,
+  "fork": "Israelobuk/spark",
+  "run": 47989025845,
+  "sha": "74f25330877517444fd3ca35ed5d3b44badf75f0",
+  "is_head": true,
+  "created": "2026-12-08T04:45:48Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "python-lint",
+  "cause": "pr",
+  "detail": "",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61266,
+  "fork": "dtenedor/spark",
+  "run": 47989353563,
+  "sha": "b3818da226f6f1d3971d3a432409401781d23c1e",
+  "is_head": false,
+  "created": "2026-12-08T04:48:24Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61268,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48627575081,
+  "sha": "d13c255296cc8fc2c911cf1025209326c518b6c4",
+  "is_head": false,
+  "created": "2026-12-10T19:23:38Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61270,
+  "fork": "dongjoon-hyun/spark",
+  "run": 47992553600,
+  "sha": "4c8bd4c54192c989bcbe053fcbdb19e756ed3732",
+  "is_head": false,
+  "created": "2026-12-08T05:13:19Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61272,
+  "fork": "TongWei1105/spark",
+  "run": 48591090932,
+  "sha": "8ff33998ad795a7ef7d79a127f921802a9da727c",
+  "is_head": true,
+  "created": "2026-12-10T16:18:35Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "merge-conflict",
+  "cause": "pr",
+  "detail": "CONFLICT (content): Merge conflict in sql/core/src/main/scala/org/apache/spark/sql/execution/aggregate/ObjectAggregationIterator.scala",
+  "jobs": [
+   "Run / Check changes"
+  ]
+ },
+ {
+  "pr": 61272,
+  "fork": "TongWei1105/spark",
+  "run": 48577916460,
+  "sha": "8507ba2e37ef82383814d63ca63a381b2ea80906",
+  "is_head": false,
+  "created": "2026-12-10T15:15:11Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61272,
+  "fork": "TongWei1105/spark",
+  "run": 48047384915,
+  "sha": "92d55fe8f4967a9b2ac3ad792d5766335a289cbe",
+  "is_head": false,
+  "created": "2026-12-08T11:12:05Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61272,
+  "fork": "TongWei1105/spark",
+  "run": 48038457576,
+  "sha": "9a700bcde008dd36c100093e821b548f1abf99e7",
+  "is_head": false,
+  "created": "2026-12-08T10:19:12Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61275,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48000028676,
+  "sha": "946cb1fc39821b0fbe96a177fd8a7b9354d4bc11",
+  "is_head": true,
+  "created": "2026-12-08T06:10:27Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "sync-git-error",
+  "cause": "infra",
+  "detail": "git exit 128 in sync step",
+  "jobs": [
+   "Run / Base image build",
+   "Run / Protobuf breaking change detection and Python CodeGen check"
+  ]
+ },
+ {
+  "pr": 61276,
+  "fork": "apache/spark",
+  "run": 48004505276,
+  "sha": "1a370a3f832aadfabaf2f307c3367e12063c832c",
+  "is_head": true,
+  "created": "2026-12-08T06:42:59Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "bot-branch-null-base",
+  "cause": "infra",
+  "detail": "Check changes diffed against 0000000 (push to a new branch)",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies",
+   "Run / Run Docker integration tests"
+  ]
+ },
+ {
+  "pr": 61276,
+  "fork": "apache/spark",
+  "run": 48004505276,
+  "sha": "1a370a3f832aadfabaf2f307c3367e12063c832c",
+  "is_head": true,
+  "created": "2026-12-08T06:42:59Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "unknown",
+  "cause": "?",
+  "detail": "Run tests",
+  "jobs": [
+   "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher",
+   "Run / Build modules: pyspark-pandas-connect",
+   "Run / Build modules: hive - other tests",
+   "Run / Build modules: pyspark-connect",
+   "Run / Build modules: api, catalyst, hive-thriftserver",
+   "Run / Build modules: streaming, sql-kafka-0-10, streaming-kafka-0-10, streaming-kinesis-asl, credential-aws, kubernetes, hadoop-cloud, spark-ganglia-lgpl, protobuf, connect, avro",
+   "Run / Build modules: sql - extended tests",
+   "Run / Build modules: sql - other tests",
+   "Run / Build modules: yarn",
+   "Run / Build modules: pyspark-streaming, pyspark-structured-streaming, pyspark-structured-streaming-connect",
+   "Run / Build modules: pyspark-periodic",
+   "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines",
+   "Run / Build modules: sql - DSv2 tests",
+   "Run / Build modules: sql - slow tests",
+   "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger",
+   "Run / Build modules: hive - slow tests",
+   "Run / Build modules: pyspark-pandas-slow-connect",
+   "Run / Build modules: pyspark-pandas-slow",
+   "Run / Build modules: pyspark-pandas",
+   "Run / Build modules: mllib-local, mllib, graphx, graph, profiler, pipelines, repl, examples"
+  ]
+ },
+ {
+  "pr": 61279,
+  "fork": "shivadarshan-devadiga/spark",
+  "run": 48524878606,
+  "sha": "1b2187b5428f2d30760dc35949fa4ed602b1d86a",
+  "is_head": true,
+  "created": "2026-12-10T10:25:44Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61279,
+  "fork": "shivadarshan-devadiga/spark",
+  "run": 48010668683,
+  "sha": "ade81ac95ff2fbe13e5a4ebc51da4713343fff2d",
+  "is_head": false,
+  "created": "2026-12-08T07:26:38Z",
+  "attempt": 2,
+  "conclusion": "failure",
+  "bucket": "test-policy",
+  "cause": "test",
+  "detail": "SQLQueryTestSuite golden file",
+  "jobs": [
+   "Run / Build modules: sql - extended tests"
+  ]
+ },
+ {
+  "pr": 61279,
+  "fork": "shivadarshan-devadiga/spark",
+  "run": 48010668683,
+  "sha": "ade81ac95ff2fbe13e5a4ebc51da4713343fff2d",
+  "is_head": false,
+  "created": "2026-12-08T07:26:38Z",
+  "attempt": 2,
+  "conclusion": "failure",
+  "bucket": "test-policy",
+  "cause": "test",
+  "detail": "ThriftServerQueryTestSuite golden file",
+  "jobs": [
+   "Run / Build modules: api, catalyst, hive-thriftserver"
+  ]
+ },
+ {
+  "pr": 61279,
+  "fork": "shivadarshan-devadiga/spark",
+  "run": 48010668683,
+  "sha": "ade81ac95ff2fbe13e5a4ebc51da4713343fff2d",
+  "is_head": false,
+  "created": "2026-12-08T07:26:38Z",
+  "attempt": 2,
+  "conclusion": "failure",
+  "bucket": "test-same-module",
+  "cause": "test",
+  "detail": "SQLFunctionSuite sql/core",
+  "jobs": [
+   "Run / Build modules: sql - other tests"
+  ]
+ },
+ {
+  "pr": 61280,
+  "fork": "ulysses-you/spark",
+  "run": 48220481753,
+  "sha": "7761f7b45d76b0f5839553095799dd5e6effa676",
+  "is_head": false,
+  "created": "2026-12-09T03:23:15Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61280,
+  "fork": "ulysses-you/spark",
+  "run": 48012521426,
+  "sha": "7617c941cae6c8e98b2648ddcfd1ff067a1798fb",
+  "is_head": false,
+  "created": "2026-12-08T07:39:30Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "runner-lost",
+  "cause": "infra",
+  "detail": "",
+  "jobs": [
+   "Run / Build modules: sql - extended tests"
+  ]
+ },
+ {
+  "pr": 61282,
+  "fork": "pratham76/spark",
+  "run": 48237878974,
+  "sha": "d57ce30c5a28c5e7e1b54ca9dffd4a3f5eb8749d",
+  "is_head": false,
+  "created": "2026-12-09T05:41:06Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "test-cross-pr-flaky",
+  "cause": "test",
+  "detail": "IsolatedClientLoaderIvySettingsSuite same suite failed on 1 other PR(s): [61352]",
+  "jobs": [
+   "Run / Build modules: hive - other tests"
+  ]
+ },
+ {
+  "pr": 61283,
+  "fork": "pratham76/spark",
+  "run": 48237879130,
+  "sha": "8e5f1a92c21db389699123971ecb490e29e578ad",
+  "is_head": false,
+  "created": "2026-12-09T05:41:06Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61284,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48113274930,
+  "sha": "b6fd370545526235ab3b3bbffce103b0d1d50029",
+  "is_head": true,
+  "created": "2026-12-08T17:01:57Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61285,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48290004473,
+  "sha": "9a541556ac1addc4f9a33a8cd9cfc9bb802276d0",
+  "is_head": false,
+  "created": "2026-12-09T11:18:16Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61285,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48063936888,
+  "sha": "a4d5f95a23e0373b5b4884ab1a017ed81c66644b",
+  "is_head": false,
+  "created": "2026-12-08T12:51:23Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61286,
+  "fork": "ulysses-you/spark",
+  "run": 48051212332,
+  "sha": "c109482493f2c2d4ded81d8a0003e8fa16172f88",
+  "is_head": false,
+  "created": "2026-12-08T11:35:20Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61294,
+  "fork": "nchammas/spark",
+  "run": 48114929896,
+  "sha": "d90755b1176d71cb352e204e796f36d3ed0a04c1",
+  "is_head": false,
+  "created": "2026-12-08T17:09:59Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-same-module",
+  "cause": "test",
+  "detail": "pyspark.ml.tests.test_classification python/pyspark",
+  "jobs": [
+   "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines"
+  ]
+ },
+ {
+  "pr": 61294,
+  "fork": "nchammas/spark",
+  "run": 48114929896,
+  "sha": "d90755b1176d71cb352e204e796f36d3ed0a04c1",
+  "is_head": false,
+  "created": "2026-12-08T17:09:59Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-touched",
+  "cause": "test",
+  "detail": "pyspark.tests.test_accumulators python/pyspark/tests/test_accumulators.py",
+  "jobs": [
+   "Run / Build modules: pyspark-core, pyspark-errors, pyspark-streaming, pyspark-logger"
+  ]
+ },
+ {
+  "pr": 61296,
+  "fork": "nchammas/spark",
+  "run": 48116170862,
+  "sha": "8d00bd5e6d0e75f4cab91b022150d18a493a6cca",
+  "is_head": false,
+  "created": "2026-12-08T17:16:00Z",
+  "attempt": 2,
+  "conclusion": "failure",
+  "bucket": "test-touched",
+  "cause": "test",
+  "detail": "pyspark.tests.test_accumulators python/pyspark/tests/test_accumulators.py",
+  "jobs": [
+   "Run / Build modules: pyspark-core, pyspark-streaming, pyspark-ml"
+  ]
+ },
+ {
+  "pr": 61299,
+  "fork": "peter-toth/spark",
+  "run": 48133973062,
+  "sha": "88597cece1865ea0d1e567a60a390a1ae142eefe",
+  "is_head": false,
+  "created": "2026-12-08T18:45:19Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61302,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48604869772,
+  "sha": "73c117bd358fd586ba7f81cb607811751c46b076",
+  "is_head": false,
+  "created": "2026-12-10T17:29:56Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61302,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48588120904,
+  "sha": "08a3a0306ed0f597cc988e7a0b2f9d23b942b4a7",
+  "is_head": false,
+  "created": "2026-12-10T16:04:36Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61302,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48340293737,
+  "sha": "ab6023f2876996c91997db6aa6e468b030d5c31c",
+  "is_head": false,
+  "created": "2026-12-09T15:45:14Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "scalafmt",
+  "cause": "pr",
+  "detail": "spark-graph",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61302,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48340293737,
+  "sha": "ab6023f2876996c91997db6aa6e468b030d5c31c",
+  "is_head": false,
+  "created": "2026-12-09T15:45:14Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "apt-docker-infra",
+  "cause": "infra",
+  "detail": "",
+  "jobs": [
+   "Run / Run OIDC E2E integration tests (Minikube + moto)"
+  ]
+ },
+ {
+  "pr": 61302,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48340293737,
+  "sha": "ab6023f2876996c91997db6aa6e468b030d5c31c",
+  "is_head": false,
+  "created": "2026-12-09T15:45:14Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-unrelated?",
+  "cause": "test",
+  "detail": "?",
+  "jobs": [
+   "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher"
+  ]
+ },
+ {
+  "pr": 61302,
+  "fork": "SemyonSinchenko/spark",
+  "run": 48188110206,
+  "sha": "4d674f0de92d4a357a8ccc759e5b8dbdee86beb9",
+  "is_head": false,
+  "created": "2026-12-08T23:35:14Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61304,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48353727116,
+  "sha": "7c22678186d7d7e7596973efbc192d6aed54eed3",
+  "is_head": true,
+  "created": "2026-12-09T16:48:35Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61306,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48155184454,
+  "sha": "85a9ce679e819a4427d18ff7eec4e04994aa5416",
+  "is_head": false,
+  "created": "2026-12-08T20:33:48Z",
+  "attempt": 3,
+  "conclusion": "failure",
+  "bucket": "test-same-module",
+  "cause": "test",
+  "detail": "SecurityManagerSuite core",
+  "jobs": [
+   "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher"
+  ]
+ },
+ {
+  "pr": 61309,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48261608581,
+  "sha": "afd7c3b7c0bd348d0e8e2dcfe8f30dbb439cff28",
+  "is_head": true,
+  "created": "2026-12-09T08:31:13Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61311,
+  "fork": "ericm-db/spark",
+  "run": 48612849193,
+  "sha": "09071545a8bf5622256331e8b5a885290ad09fa2",
+  "is_head": true,
+  "created": "2026-12-10T18:09:35Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-known-flaky",
+  "cause": "test",
+  "detail": "BlockManagerDecommissionIntegrationSuite also failing on apache/spark branches (9x in 3 weeks)",
+  "jobs": [
+   "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher"
+  ]
+ },
+ {
+  "pr": 61311,
+  "fork": "ericm-db/spark",
+  "run": 48612849193,
+  "sha": "09071545a8bf5622256331e8b5a885290ad09fa2",
+  "is_head": true,
+  "created": "2026-12-10T18:09:35Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-unrelated?",
+  "cause": "test",
+  "detail": "HiveQuerySuite sql/hive",
+  "jobs": [
+   "Run / Build modules: hive - slow tests"
+  ]
+ },
+ {
+  "pr": 61311,
+  "fork": "ericm-db/spark",
+  "run": 48612849193,
+  "sha": "09071545a8bf5622256331e8b5a885290ad09fa2",
+  "is_head": true,
+  "created": "2026-12-10T18:09:35Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-same-module",
+  "cause": "test",
+  "detail": "SQLMetricsSuite sql/core",
+  "jobs": [
+   "Run / Build modules: hive - slow tests"
+  ]
+ },
+ {
+  "pr": 61311,
+  "fork": "ericm-db/spark",
+  "run": 48488548547,
+  "sha": "fdbf4d778666213d4950403ddcf0b1a261c51d5f",
+  "is_head": false,
+  "created": "2026-12-10T06:35:10Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-unrelated?",
+  "cause": "test",
+  "detail": "pyspark.ml.tests.connect.test_connect_tuning python/pyspark",
+  "jobs": [
+   "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines"
+  ]
+ },
+ {
+  "pr": 61313,
+  "fork": "jugalpanchal/spark",
+  "run": 48176067316,
+  "sha": "766b2a181214bc2b9d1d7604234510fd89c7ab91",
+  "is_head": false,
+  "created": "2026-12-08T22:24:43Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "python-lint",
+  "cause": "pr",
+  "detail": "",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61314,
+  "fork": "dtenedor/spark",
+  "run": 48477526367,
+  "sha": "510641daf3331c3991dfbb3d3021b426fb7a821f",
+  "is_head": true,
+  "created": "2026-12-10T05:10:42Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "compile",
+  "cause": "pr",
+  "detail": "",
+  "jobs": [
+   "Run / Precompile Spark",
+   "Run / Linters, licenses, and dependencies",
+   "Run / Documentation generation"
+  ]
+ },
+ {
+  "pr": 61314,
+  "fork": "dtenedor/spark",
+  "run": 48208967017,
+  "sha": "65e497a0eef58dc82971db63b28bd359171e850f",
+  "is_head": false,
+  "created": "2026-12-09T01:56:21Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "scalafmt",
+  "cause": "pr",
+  "detail": "spark-sql-api",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61314,
+  "fork": "dtenedor/spark",
+  "run": 48208190058,
+  "sha": "6ae12ee455025469d2f872ee534c300f1c40649f",
+  "is_head": false,
+  "created": "2026-12-09T01:50:29Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61314,
+  "fork": "dtenedor/spark",
+  "run": 48207270111,
+  "sha": "f5a4bf8ae97904dda65eee87155c02c1b9a94d18",
+  "is_head": false,
+  "created": "2026-12-09T01:43:43Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61316,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48183777462,
+  "sha": "7c61500c20d25ba9519cc9319c1fdb729c7eb45c",
+  "is_head": false,
+  "created": "2026-12-08T23:09:00Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61322,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48638150792,
+  "sha": "21d4ce4d8d006f35ec86d08e32574413f94d8767",
+  "is_head": true,
+  "created": "2026-12-10T20:17:15Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "sync-git-error",
+  "cause": "infra",
+  "detail": "git exit 128 in sync step",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61325,
+  "fork": "zhengruifeng/spark",
+  "run": 48255687167,
+  "sha": "07c58bd1a5f031326b4c097b1682db2cd5db424c",
+  "is_head": false,
+  "created": "2026-12-09T07:52:16Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61326,
+  "fork": "pan3793/spark",
+  "run": 48292699567,
+  "sha": "2035374da7c80443406e2e955e71dec7b2a1473f",
+  "is_head": false,
+  "created": "2026-12-09T11:34:09Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61326,
+  "fork": "pan3793/spark",
+  "run": 48291807918,
+  "sha": "41d62d0c84f30357ed6e9c88ad7567d9e5266e7f",
+  "is_head": false,
+  "created": "2026-12-09T11:28:59Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61326,
+  "fork": "pan3793/spark",
+  "run": 48257837921,
+  "sha": "b8d385b73a8a5bdacb6ea7d8f9d29db0cee5d277",
+  "is_head": false,
+  "created": "2026-12-09T08:06:52Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61326,
+  "fork": "pan3793/spark",
+  "run": 48256561072,
+  "sha": "0e4d021e138d977353c25ffca435869e36bfa20d",
+  "is_head": false,
+  "created": "2026-12-09T07:58:26Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "compile-fatal-warning",
+  "cause": "pr",
+  "detail": "unused import / fatal warning",
+  "jobs": [
+   "Run / Precompile Spark"
+  ]
+ },
+ {
+  "pr": 61327,
+  "fork": "stojkomilos/spark",
+  "run": 48306914243,
+  "sha": "405bad8d601969c62e8dd193f2c32e38c5c6531e",
+  "is_head": false,
+  "created": "2026-12-09T12:56:41Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61327,
+  "fork": "stojkomilos/spark",
+  "run": 48296684459,
+  "sha": "bb387fee52e53719ca7ec722a45a42b42e24bee7",
+  "is_head": false,
+  "created": "2026-12-09T11:57:49Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61327,
+  "fork": "stojkomilos/spark",
+  "run": 48270091958,
+  "sha": "d14734dc4bcc6cb79875d1c46222a96b9afa59b8",
+  "is_head": false,
+  "created": "2026-12-09T09:22:39Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61328,
+  "fork": "ganeshashree/spark",
+  "run": 48525051859,
+  "sha": "015753f82a1699142637bfba380cb16692916d9e",
+  "is_head": true,
+  "created": "2026-12-10T10:26:45Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61328,
+  "fork": "ganeshashree/spark",
+  "run": 48364978067,
+  "sha": "80075742477f1edee0febcb4dc0c3e7f3e8030df",
+  "is_head": false,
+  "created": "2026-12-09T17:42:47Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "apt-docker-infra",
+  "cause": "infra",
+  "detail": "",
+  "jobs": [
+   "Run / Run OIDC E2E integration tests (Minikube + moto)"
+  ]
+ },
+ {
+  "pr": 61328,
+  "fork": "ganeshashree/spark",
+  "run": 48364978067,
+  "sha": "80075742477f1edee0febcb4dc0c3e7f3e8030df",
+  "is_head": false,
+  "created": "2026-12-09T17:42:47Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-timeout",
+  "cause": "test",
+  "detail": "Test pyspark.sql.tests.connect.test_connect_session timed out after 450 seconds",
+  "jobs": [
+   "Run / Build modules: pyspark-connect"
+  ]
+ },
+ {
+  "pr": 61328,
+  "fork": "ganeshashree/spark",
+  "run": 48344749456,
+  "sha": "23da57f8b133a055b9436a2a44e6e59b6fbf8a8a",
+  "is_head": false,
+  "created": "2026-12-09T16:06:19Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61328,
+  "fork": "ganeshashree/spark",
+  "run": 48342166615,
+  "sha": "45d5812f700907447d6997d06336c9214f9ddcd3",
+  "is_head": false,
+  "created": "2026-12-09T15:54:09Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "merge-conflict",
+  "cause": "pr",
+  "detail": "CONFLICT (content): Merge conflict in docs/sql-migration-guide.md",
+  "jobs": [
+   "Run / Check changes"
+  ]
+ },
+ {
+  "pr": 61330,
+  "fork": "winningsix/spark",
+  "run": 48578910347,
+  "sha": "381d0e232792c90d565f6b00c2d517d33310650c",
+  "is_head": true,
+  "created": "2026-12-10T15:19:50Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61330,
+  "fork": "winningsix/spark",
+  "run": 48504732278,
+  "sha": "47ef95ed3a2b3e2a5dae6f444952f15703552ac6",
+  "is_head": false,
+  "created": "2026-12-10T08:27:11Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "unknown",
+  "cause": "?",
+  "detail": "Test native data sources",
+  "jobs": [
+   "Run / Java 25 build with Maven"
+  ]
+ },
+ {
+  "pr": 61330,
+  "fork": "winningsix/spark",
+  "run": 48447317531,
+  "sha": "c5217d230277c3554e13d5844e20b32abf5cb145",
+  "is_head": false,
+  "created": "2026-12-10T01:18:50Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-same-module",
+  "cause": "test",
+  "detail": "SparkSaslSuite common/network-common",
+  "jobs": [
+   "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher"
+  ]
+ },
+ {
+  "pr": 61330,
+  "fork": "winningsix/spark",
+  "run": 48301266925,
+  "sha": "1940a37d07852561555c47ee631aa195069fd563",
+  "is_head": false,
+  "created": "2026-12-09T12:24:33Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-same-module",
+  "cause": "test",
+  "detail": "BlockManagerDecommissionUnitSuite core",
+  "jobs": [
+   "Run / Build modules: core, unsafe, kvstore, utils, utils-java, config, network-common, network-shuffle, sketch, variant, launcher"
+  ]
+ },
+ {
+  "pr": 61330,
+  "fork": "winningsix/spark",
+  "run": 48301266925,
+  "sha": "1940a37d07852561555c47ee631aa195069fd563",
+  "is_head": false,
+  "created": "2026-12-09T12:24:33Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "artifact-download",
+  "cause": "infra",
+  "detail": "",
+  "jobs": [
+   "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger"
+  ]
+ },
+ {
+  "pr": 61335,
+  "fork": "Vivek1106-04/spark",
+  "run": 48342708524,
+  "sha": "5557bde158cb5fac3d512b1ac6cb820a87e985db",
+  "is_head": true,
+  "created": "2026-12-09T15:56:43Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61338,
+  "fork": "nchammas/spark",
+  "run": 48359930278,
+  "sha": "433ed514e1eb0729e7b68c0afa297b3cfef5f332",
+  "is_head": false,
+  "created": "2026-12-09T17:18:09Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61339,
+  "fork": "adith-os/spark",
+  "run": 48318173120,
+  "sha": "36274797e5811ace827e9ef3ad99f0e0dfa05533",
+  "is_head": false,
+  "created": "2026-12-09T13:57:49Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61341,
+  "fork": "yyanyy/spark",
+  "run": 47265982007,
+  "sha": "d79984c28fcaf35ffd811811507a71f42103a4af",
+  "is_head": true,
+  "created": "2026-12-04T04:21:33Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "maven-central-429",
+  "cause": "infra",
+  "detail": "sbt launcher download hit HTTP 429 from Maven Central",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61342,
+  "fork": "dejankrak-db/spark",
+  "run": 48441036853,
+  "sha": "de9147ab2820d24f0fce010830b621b5128f22a7",
+  "is_head": true,
+  "created": "2026-12-10T00:35:13Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61343,
+  "fork": "dejankrak-db/spark",
+  "run": 48572610292,
+  "sha": "63c46ede01028d5b0a1798b303ba23ebfa4a85bd",
+  "is_head": true,
+  "created": "2026-12-10T14:49:55Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-unrelated?",
+  "cause": "test",
+  "detail": "pyspark.sql.tests.test_udtf python/pyspark",
+  "jobs": [
+   "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger"
+  ]
+ },
+ {
+  "pr": 61343,
+  "fork": "dejankrak-db/spark",
+  "run": 48444521592,
+  "sha": "cf42eaa42ea854d3df4bb72891003db86f259339",
+  "is_head": false,
+  "created": "2026-12-10T00:59:18Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "scalafmt",
+  "cause": "pr",
+  "detail": "spark-sql-api",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61343,
+  "fork": "dejankrak-db/spark",
+  "run": 48411820227,
+  "sha": "77530ea3acefb6ec43cc2039198fd5bc9a6e49a9",
+  "is_head": false,
+  "created": "2026-12-09T21:40:41Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61344,
+  "fork": "qlong/spark",
+  "run": 48461968257,
+  "sha": "0d19eee5b3d27e0ce28a0107997b67fa5427231a",
+  "is_head": true,
+  "created": "2026-12-10T03:08:04Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "old-client-compat",
+  "cause": "pr?",
+  "detail": "",
+  "jobs": [
+   "Run / Build modules: pyspark-connect-old-client"
+  ]
+ },
+ {
+  "pr": 61344,
+  "fork": "qlong/spark",
+  "run": 48454875472,
+  "sha": "bd83ed29839d0b0d0780dea731702fc8635d627b",
+  "is_head": false,
+  "created": "2026-12-10T02:14:30Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "old-client-compat",
+  "cause": "pr?",
+  "detail": "",
+  "jobs": [
+   "Run / Build modules: pyspark-connect-old-client"
+  ]
+ },
+ {
+  "pr": 61344,
+  "fork": "qlong/spark",
+  "run": 48412678769,
+  "sha": "12cf0e3cc2d8fb7b0be6692f79f04c2ff3045b20",
+  "is_head": false,
+  "created": "2026-12-09T21:45:17Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-policy",
+  "cause": "test",
+  "detail": "SparkConfigBindingPolicySuite PR adds/changes a config without .withBindingPolicy (SQLConf.scala touched)",
+  "jobs": [
+   "Run / Build modules: hive - other tests"
+  ]
+ },
+ {
+  "pr": 61344,
+  "fork": "qlong/spark",
+  "run": 48412678769,
+  "sha": "12cf0e3cc2d8fb7b0be6692f79f04c2ff3045b20",
+  "is_head": false,
+  "created": "2026-12-09T21:45:17Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "old-client-compat",
+  "cause": "pr?",
+  "detail": "",
+  "jobs": [
+   "Run / Build modules: pyspark-connect-old-client"
+  ]
+ },
+ {
+  "pr": 61344,
+  "fork": "qlong/spark",
+  "run": 48412678769,
+  "sha": "12cf0e3cc2d8fb7b0be6692f79f04c2ff3045b20",
+  "is_head": false,
+  "created": "2026-12-09T21:45:17Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-touched",
+  "cause": "test",
+  "detail": "ColumnDomainsSuite sql/core/src/test/scala/org/apache/spark/sql/execution/datasources/v2/columnar/ColumnDomainsSuite.scala",
+  "jobs": [
+   "Run / Build modules: sql - DSv2 tests"
+  ]
+ },
+ {
+  "pr": 61345,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48415417493,
+  "sha": "845040d74dfdbacb9ee8e1424373152f0491a247",
+  "is_head": false,
+  "created": "2026-12-09T22:00:21Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61347,
+  "fork": "dejankrak-db/spark",
+  "run": 48429304207,
+  "sha": "d1cf9e82f5e0906a7ebb7dffa732ec03e2f7b3c9",
+  "is_head": false,
+  "created": "2026-12-09T23:19:16Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61348,
+  "fork": "dejankrak-db/spark",
+  "run": 48429317639,
+  "sha": "acf1b36148d10b22846fc725730e55e8293771b9",
+  "is_head": false,
+  "created": "2026-12-09T23:19:21Z",
+  "attempt": 2,
+  "conclusion": "failure",
+  "bucket": "scalafmt",
+  "cause": "pr",
+  "detail": "spark-connect-client-jvm",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61349,
+  "fork": "dejankrak-db/spark",
+  "run": 48565078463,
+  "sha": "f084e93287af9c68c30964467daaedcfc974b16e",
+  "is_head": false,
+  "created": "2026-12-10T14:12:53Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61349,
+  "fork": "dejankrak-db/spark",
+  "run": 48422105420,
+  "sha": "e8bb111cbd4585845b9681184b8d019664766ed6",
+  "is_head": false,
+  "created": "2026-12-09T22:36:59Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61350,
+  "fork": "dejankrak-db/spark",
+  "run": 48545925348,
+  "sha": "45ee211cf5dc59350eb43008d9195676dbee371b",
+  "is_head": true,
+  "created": "2026-12-10T12:28:25Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61350,
+  "fork": "dejankrak-db/spark",
+  "run": 48442105943,
+  "sha": "dc18ea3f9ab2192c7a5a4e9b6fe2e6b52c504015",
+  "is_head": false,
+  "created": "2026-12-10T00:42:25Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "scalafmt",
+  "cause": "pr",
+  "detail": "spark-connect-client-jvm",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61351,
+  "fork": "jiwen624/spark",
+  "run": 48601092639,
+  "sha": "d596b538a339685dfd44ab37b22be95b542aa55c",
+  "is_head": false,
+  "created": "2026-12-10T17:08:52Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "runner-lost",
+  "cause": "infra",
+  "detail": "",
+  "jobs": [
+   "Run / Build modules: sql - extended tests"
+  ]
+ },
+ {
+  "pr": 61352,
+  "fork": "dejankrak-db/spark",
+  "run": 48570050355,
+  "sha": "e101e0473c76f6b4a17bdb90b01e7f72b9b8ccfa",
+  "is_head": true,
+  "created": "2026-12-10T14:37:27Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61352,
+  "fork": "dejankrak-db/spark",
+  "run": 48513275810,
+  "sha": "59a880dff8f73e969432ad5ac9e54b27eb5847d5",
+  "is_head": false,
+  "created": "2026-12-10T09:19:03Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "test-unrelated?",
+  "cause": "test",
+  "detail": "?",
+  "jobs": [
+   "Report test results"
+  ]
+ },
+ {
+  "pr": 61352,
+  "fork": "dejankrak-db/spark",
+  "run": 48448238401,
+  "sha": "6d75df885ba00fd03c874be43978793c78212f0b",
+  "is_head": false,
+  "created": "2026-12-10T01:25:21Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "scalafmt",
+  "cause": "pr",
+  "detail": "spark-sql-api",
+  "jobs": [
+   "Run / Linters, licenses, and dependencies"
+  ]
+ },
+ {
+  "pr": 61352,
+  "fork": "dejankrak-db/spark",
+  "run": 48448238401,
+  "sha": "6d75df885ba00fd03c874be43978793c78212f0b",
+  "is_head": false,
+  "created": "2026-12-10T01:25:21Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "test-cross-pr-flaky",
+  "cause": "test",
+  "detail": "IsolatedClientLoaderIvySettingsSuite same suite failed on 1 other PR(s): [61282]",
+  "jobs": [
+   "Run / Build modules: hive - other tests"
+  ]
+ },
+ {
+  "pr": 61353,
+  "fork": "VindhyaG/spark",
+  "run": 48481519373,
+  "sha": "d224e8b209794cc91d626aa2f66a2fd0fea7b357",
+  "is_head": true,
+  "created": "2026-12-10T05:42:01Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61354,
+  "fork": "HeartSaVioR/spark",
+  "run": 48481924195,
+  "sha": "d5780d9c532d0bd7694fc25057ea4d6a8f2abca3",
+  "is_head": false,
+  "created": "2026-12-10T05:45:09Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61355,
+  "fork": "VindhyaG/spark",
+  "run": 48481982940,
+  "sha": "0dc29c803d6b58db2a3393a326067c6db7f40f83",
+  "is_head": false,
+  "created": "2026-12-10T05:45:34Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-known-flaky",
+  "cause": "test",
+  "detail": "KafkaMicroBatchV2SourceWithConsumerSuite also failing on apache/spark branches (5x in 3 weeks)",
+  "jobs": [
+   "Run / Build modules: streaming, sql-kafka-0-10, streaming-kafka-0-10, streaming-kinesis-asl, credential-aws, kubernetes, hadoop-cloud, spark-ganglia-lgpl, protobuf, connect, avro"
+  ]
+ },
+ {
+  "pr": 61357,
+  "fork": "ganeshashree/spark",
+  "run": 48501550800,
+  "sha": "a28609745d52c8bb4695eb9ae4c67613e3ba679b",
+  "is_head": false,
+  "created": "2026-12-10T08:06:43Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61357,
+  "fork": "ganeshashree/spark",
+  "run": 48490136708,
+  "sha": "5c8a7f8fc04e2cb40b2e0859047bb7f72a06a20d",
+  "is_head": false,
+  "created": "2026-12-10T06:46:53Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61358,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48490985520,
+  "sha": "7ef6b08bbd2c54537dbac72e1b9f95b2be2c922b",
+  "is_head": true,
+  "created": "2026-12-10T06:53:10Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "sync-git-error",
+  "cause": "infra",
+  "detail": "git exit 128 in sync step",
+  "jobs": [
+   "Run / Build modules: sparkr",
+   "Run / Linters, licenses, and dependencies",
+   "Run / Documentation generation",
+   "Run / Build modules: pyspark-streaming, pyspark-structured-streaming, pyspark-structured-streaming-connect",
+   "Run / Build modules: pyspark-pandas-connect",
+   "Run / Build modules: pyspark-mllib, pyspark-ml, pyspark-ml-connect, pyspark-pipelines",
+   "Run / Build modules: pyspark-connect-old-client",
+   "Run / Build modules: pyspark-pandas-slow-connect",
+   "Run / Build modules: pyspark-sql, pyspark-resource, pyspark-testing, pyspark-core, pyspark-errors, pyspark-logger",
+   "Run / Build modules: pyspark-pandas",
+   "Run / Build modules: pyspark-connect",
+   "Run / Build modules: pyspark-pandas-slow"
+  ]
+ },
+ {
+  "pr": 61359,
+  "fork": "LuciferYang/spark",
+  "run": 48508350235,
+  "sha": "b155cd8e11b8382954bc62586c21315daaf1a5c4",
+  "is_head": true,
+  "created": "2026-12-10T08:49:49Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61365,
+  "fork": "frroliveira/spark",
+  "run": 48438518899,
+  "sha": "b7b6aeb036a2e69322c33c8d2a7e5755be176045",
+  "is_head": true,
+  "created": "2026-12-10T00:18:21Z",
+  "attempt": 2,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61366,
+  "fork": "dewanganaditya362/spark",
+  "run": 48375561978,
+  "sha": "33f29e19032ffb8164815654b0d3d55cb5146127",
+  "is_head": false,
+  "created": "2026-12-09T18:34:55Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "test-policy",
+  "cause": "test",
+  "detail": "SparkConfigBindingPolicySuite PR adds/changes a config without .withBindingPolicy (SqlApiConf.scala touched)",
+  "jobs": [
+   "Run / Build modules: hive - other tests"
+  ]
+ },
+ {
+  "pr": 61369,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48598467093,
+  "sha": "841699c971e5c4c0667958a67b4e749bd0af9d1b",
+  "is_head": false,
+  "created": "2026-12-10T16:53:48Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61370,
+  "fork": "LuciferYang/spark",
+  "run": 48602723053,
+  "sha": "5027117969a53500a22c3cdabde38bed12f70a31",
+  "is_head": true,
+  "created": "2026-12-10T17:20:28Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "maven-central-429",
+  "cause": "infra",
+  "detail": "sbt launcher download hit HTTP 429 from Maven Central",
+  "jobs": [
+   "Run / Precompile Spark"
+  ]
+ },
+ {
+  "pr": 61372,
+  "fork": "dongjoon-hyun/spark",
+  "run": 48607450046,
+  "sha": "755d6be54348d81042ddb6ba23518a40437ac07b",
+  "is_head": true,
+  "created": "2026-12-10T17:42:34Z",
+  "attempt": 1,
+  "conclusion": "cancelled",
+  "bucket": "cancelled-run",
+  "cause": "infra",
+  "detail": "",
+  "jobs": []
+ },
+ {
+  "pr": 61374,
+  "fork": "Alwaysgaurav1/spark",
+  "run": 48607839017,
+  "sha": "5df414d53969013e02e1c79e5738e59b5425b5b8",
+  "is_head": true,
+  "created": "2026-12-10T17:44:31Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "maven-central-429",
+  "cause": "infra",
+  "detail": "sbt launcher download hit HTTP 429 from Maven Central",
+  "jobs": [
+   "Run / Documentation generation"
+  ]
+ },
+ {
+  "pr": 61374,
+  "fork": "Alwaysgaurav1/spark",
+  "run": 48607839017,
+  "sha": "5df414d53969013e02e1c79e5738e59b5425b5b8",
+  "is_head": true,
+  "created": "2026-12-10T17:44:31Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "k8s-integration",
+  "cause": "test",
+  "detail": "",
+  "jobs": [
+   "Run / Run Spark on Kubernetes Integration test"
+  ]
+ },
+ {
+  "pr": 61379,
+  "fork": "peter-toth/spark",
+  "run": 48628314826,
+  "sha": "8c591c8feab5df20256bf9f0d25b7de1a1ab1b0c",
+  "is_head": true,
+  "created": "2026-12-10T19:27:21Z",
+  "attempt": 1,
+  "conclusion": "failure",
+  "bucket": "compile-jdk-api",
+  "cause": "pr",
+  "detail": "uses an API newer than JDK 17 (test code)",
+  "jobs": [
+   "Run / Precompile Spark"
+  ]
+ }
+]

@@ -122,6 +122,15 @@ def _linked_run(run: dict[str, Any], owner: str, repo: str) -> tuple[str, str, i
     return match.group(1), match.group(2), int(match.group(3))
 
 
+class UpdateBranchError(Exception):
+    """The forge refused to merge the base branch into a PR (status, its message)."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(f"{status}: {message}")
+        self.status = status
+        self.message = message
+
+
 def _first_failed_step(steps: object) -> str:
     """The first failed step's name from an Actions job's ``steps``, or ``""``."""
     if not isinstance(steps, list):
@@ -802,6 +811,36 @@ class GitHubClient(ForgeClient):
             )
         return found
 
+    def _linked_run_state(
+        self, run: dict[str, Any], owner: str, repo: str
+    ) -> tuple[str, str] | None:
+        """``(status, conclusion)`` of the run a *pending* mirror check stands for.
+
+        Spark's ``Build`` check is rewritten from the fork's run every ten
+        minutes by ``update_build_status.yml``, which fails often enough that
+        the mirror can say "in progress" for hours after the fork run failed.
+        A completed mirror is trusted as it is; for a pending one that names a
+        run elsewhere, that run's own state is read. ``None`` when there is
+        nothing to read or the read fails.
+        """
+        # A conclusion means the mirror itself already says how it ended.
+        if run.get("conclusion") or str(run.get("status") or "") == "completed":
+            return None
+        linked = _linked_run(run, owner, repo)
+        if linked is None:
+            return None
+        try:
+            resp = self._get(f"/repos/{linked[0]}/{linked[1]}/actions/runs/{linked[2]}")
+        except Exception:
+            logger.debug("Could not read linked run %s/%s#%d", *linked)
+            return None
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        if not isinstance(payload, dict) or payload.get("status") != "completed":
+            return None
+        return "completed", str(payload.get("conclusion") or "")
+
     def get_commit_checks(self, owner: str, repo: str, sha: str) -> list[dict[str, Any]]:
         """Check runs plus commit statuses for ``sha``, in one normalised list.
 
@@ -824,11 +863,16 @@ class GitHubClient(ForgeClient):
             for run in runs:
                 if not isinstance(run, dict) or not isinstance(run.get("name"), str):
                     continue
+                status = str(run.get("status") or "")
+                conclusion = str(run.get("conclusion") or "")
+                linked_state = self._linked_run_state(run, owner, repo)
+                if linked_state is not None:
+                    status, conclusion = linked_state
                 checks.append(
                     {
                         "name": run["name"],
-                        "status": str(run.get("status") or ""),
-                        "conclusion": str(run.get("conclusion") or ""),
+                        "status": status,
+                        "conclusion": conclusion,
                         "url": str(run.get("html_url") or run.get("details_url") or ""),
                     }
                 )
@@ -1001,7 +1045,13 @@ class GitHubClient(ForgeClient):
             for run in runs:
                 if not isinstance(run, dict) or not isinstance(run.get("name"), str):
                     continue
-                if run.get("conclusion") not in FAILED_CONCLUSIONS:
+                conclusion = str(run.get("conclusion") or "")
+                linked_state = self._linked_run_state(run, owner, repo)
+                if linked_state is not None:
+                    # A stale mirror: the run it stands for has already ended.
+                    conclusion = linked_state[1]
+                    run = {**run, "conclusion": conclusion}
+                if conclusion not in FAILED_CONCLUSIONS:
                     continue
                 linked = _linked_run(run, owner, repo)
                 if linked is not None and linked in expanded:
@@ -1010,7 +1060,7 @@ class GitHubClient(ForgeClient):
                 # run that failed: there are no jobs behind it to read.
                 jobs = (
                     self._failed_run_jobs(*linked)
-                    if linked is not None and run.get("conclusion") != "action_required"
+                    if linked is not None and conclusion != "action_required"
                     else []
                 )
                 if linked is not None and jobs:
@@ -1455,6 +1505,29 @@ class GitHubClient(ForgeClient):
             return False
         response.raise_for_status()
         return True
+
+    def update_pull_request_branch(
+        self, owner: str, repo: str, pr_number: int, expected_head_sha: str
+    ) -> str:
+        """``PUT /repos/{o}/{r}/pulls/{n}/update-branch`` (the "Update branch" button).
+
+        GitHub merges the base branch into the head and answers 202 before the
+        merge commit exists. ``expected_head_sha`` makes it refuse (422) if the
+        author pushed in the meantime; a conflict or a fork that does not allow
+        maintainer edits is a 422/403 too, raised with GitHub's message.
+        """
+        response = self._client.put(
+            f"/repos/{owner}/{repo}/pulls/{pr_number}/update-branch",
+            json={"expected_head_sha": expected_head_sha},
+        )
+        if response.status_code >= 400:
+            try:
+                message = str(response.json().get("message") or "")
+            except ValueError:
+                message = ""
+            raise UpdateBranchError(response.status_code, message or response.reason_phrase)
+        payload = response.json() if response.content else {}
+        return str(payload.get("message") or "Updating pull request branch.")
 
     # -- Branch CI ------------------------------------------------------------
 
