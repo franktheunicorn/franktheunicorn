@@ -15,7 +15,12 @@ import pytest
 
 from franktheunicorn.backends.mock import MockGitHubClient
 from franktheunicorn.backends.poller import ingest_single_pr, poll_project
-from franktheunicorn.config.models import MergeIntentConfig, OperatorConfig, ProjectConfig
+from franktheunicorn.config.models import (
+    AttentionConfig,
+    MergeIntentConfig,
+    OperatorConfig,
+    ProjectConfig,
+)
 from franktheunicorn.core.models import PullRequest
 from tests.factories import ProjectFactory, PullRequestFactory
 
@@ -48,6 +53,11 @@ class _ReviewsClient(MockGitHubClient):
     def get_commit_ci_status(self, owner: str, repo: str, sha: str) -> str:
         self.ci_calls.append(sha)
         return self.ci.get(sha, "")
+
+
+#: Both attention tabs off: they share the reviews read (scoring/attention.py),
+#: so "merge intent reads nothing" only holds with them off too.
+_NO_ATTENTION = AttentionConfig(small_old={"enabled": False}, seeking_review={"enabled": False})
 
 
 def _approval(login: str = "holdenk", body: str = "", at: str = "2026-10-01T10:00:00Z") -> dict:
@@ -217,19 +227,23 @@ class TestPollMergeIntent:
         client = _ReviewsClient(tmp_path)
         client.reviews[42] = [_approval()]
 
-        poll_project(
-            client,
-            self._config(),
-            operator_username="holdenk",
-            merge_intent=MergeIntentConfig(enabled=False),
-        )
+        operator = OperatorConfig(github_username="holdenk", attention=_NO_ATTENTION)
+        with patch("franktheunicorn.config.loader.get_operator_config", return_value=operator):
+            poll_project(
+                client,
+                self._config(),
+                operator_username="holdenk",
+                merge_intent=MergeIntentConfig(enabled=False),
+            )
 
         assert client.review_calls == []
         assert PullRequest.objects.get(number=42).merge_intent == ""
 
     def test_no_operator_and_no_approvers_reads_nothing(self, tmp_path: Path) -> None:
         client = _ReviewsClient(tmp_path)
-        poll_project(client, self._config(), operator_username="")
+        operator = OperatorConfig(attention=_NO_ATTENTION)
+        with patch("franktheunicorn.config.loader.get_operator_config", return_value=operator):
+            poll_project(client, self._config(), operator_username="")
         assert client.review_calls == []
 
     def test_track_ci_off_skips_ci_read(self, tmp_path: Path) -> None:
@@ -388,7 +402,9 @@ class TestIngestSinglePRMergeIntent:
         client = _ReviewsClient(tmp_path)
         client.reviews[42] = [_approval()]
         operator = OperatorConfig(
-            github_username="holdenk", merge_intent=MergeIntentConfig(enabled=False)
+            github_username="holdenk",
+            merge_intent=MergeIntentConfig(enabled=False),
+            attention=_NO_ATTENTION,
         )
 
         pr = self._run(client, operator)

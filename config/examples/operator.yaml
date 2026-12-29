@@ -56,6 +56,8 @@ github_username: "holdenk"
 # pass"), land in the dashboard's "Intending to Merge" queue, oldest approval
 # first, so the follow-up happens. On by default — it costs one reviews read
 # per refreshed PR and shows nothing until somebody approves something.
+# Your own backports (a PR of yours into a release branch) are always in the
+# queue too, approved or not: they wait on your merge, not on a review.
 # merge_intent:
 #   enabled: true
 #   approvers: []        # forge logins; empty means github_username alone
@@ -67,6 +69,26 @@ github_username: "holdenk"
 # than at the next poll. Empty means the tab stays empty.
 # team:
 #   members: ["teammate-one", "teammate-two"]
+
+# Small & Old / Asking for Review: two "To review" tabs for PRs nobody is
+# looking at. Both read the comments and reviews the poller already fetches
+# (no model, no extra calls) and both are on by default.
+#   Small & Old        a small diff, opened a while ago, with no comment or
+#                      review from anyone but the author lately (or ever).
+#   Asking for Review  the author has asked for eyes ("gentle ping", "PTAL",
+#                      an @-mention of somebody) and nobody has answered since.
+# Bots never count as somebody looking. Drafts, WIP and your own PRs are left out.
+# attention:
+#   small_old:
+#     enabled: true
+#     max_lines: 50        # additions + deletions
+#     min_age_days: 30     # opened at least this long ago
+#     quiet_days: 30       # no reviewer comment/review in this long
+#   seeking_review:
+#     enabled: true
+#     min_asks: 1          # unanswered asks; 2 = only authors who asked again
+#     min_wait_days: 7     # since the first unanswered ask
+#   ignore_logins: []      # extra bot-like accounts ([bot] apps are known)
 
 # Default review style/tone for draft comments
 review_style: "direct but kind"

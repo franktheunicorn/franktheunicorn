@@ -86,6 +86,18 @@
 </div>
 {% endif %}
 
+{% if active_queue == small_old_queue %}
+<div class="mc-intro">
+    <p class="muted">Small PRs that just never got love: at most {{ attention_config.small_old.max_lines }} changed lines, opened at least {{ attention_config.small_old.min_age_days }} day{{ attention_config.small_old.min_age_days|pluralize }} ago, and no comment or review from anyone but the author in the last {{ attention_config.small_old.quiet_days }} day{{ attention_config.small_old.quiet_days|pluralize }} (bots don't count). Never looked at first, then the longest-quiet. Drafts, WIP, your own PRs and ones you already approved are left out. Each PR also stays in whatever queue it was routed to. Thresholds: <code>attention.small_old</code> in operator.yaml.</p>
+</div>
+{% endif %}
+
+{% if active_queue == seeking_review_queue %}
+<div class="mc-intro">
+    <p class="muted">PRs whose author has been asking for eyes &mdash; a "gentle ping", a "PTAL", an @-mention of somebody &mdash; with no comment or review from anyone else since. Shown once the first unanswered ask is {{ attention_config.seeking_review.min_wait_days }} day{{ attention_config.seeking_review.min_wait_days|pluralize }} old{% if attention_config.seeking_review.min_asks > 1 %} and there are at least {{ attention_config.seeking_review.min_asks }} of them{% endif %}; longest wait first. One reply from a person clears it. Thresholds: <code>attention.seeking_review</code> in operator.yaml.</p>
+</div>
+{% endif %}
+
 {% if active_queue == security_findings_queue %}
 <div class="mc-intro">
     <p class="muted">PRs the review pipeline flagged for possible security issues — the <code>security</code> and <code>security-context</code> LLM checks found something worth a look. Open a PR to triage.</p>
@@ -204,6 +216,9 @@
                 {% if pr.ci_status %}· <span class="badge-ci {{ pr.ci_status }}" title="CI on the current head">CI: {{ pr.ci_status }}</span>{% endif %}
                 {% if pr.moved_since_approval %}· <span class="badge-conflict" title="The PR head moved after the approval — new commits to look at">Pushed since approval</span>{% endif %}
             {% endif %}
+            {% if active_queue == "intending-to-merge" and not pr.merge_intent %}· <span class="badge-intent" title="Your own backport: reviewed where the change first landed, so it waits on your merge rather than on an approval">Your backport</span>
+                {% if pr.ci_status %}· <span class="badge-ci {{ pr.ci_status }}" title="CI on the current head">CI: {{ pr.ci_status }}</span>{% endif %}
+            {% endif %}
             {% if pr.mergeable == False %}· <span class="badge-conflict" title="PR has merge conflicts — needs rebase">Needs Rebase</span>{% endif %}
             {% if pr.run_in_flight %}· <span class="badge-queued" title="A run_agents command is pending or running — findings will appear when the worker finishes">Queued for Run</span>{% endif %}
             {% if pr.findings_count %}· <span class="findings-badge" title="Draft line-level concerns">{{ pr.findings_count }} finding{{ pr.findings_count|pluralize }}</span>{% endif %}
@@ -223,6 +238,16 @@
             {% if pr.github_updated_at %}· <span title="Upstream {{ pr.github_updated_at|date:'Y-m-d H:i' }} UTC">upstream {{ pr.github_updated_at|timesince }} ago</span>{% endif %}
             {% if pr.last_local_action_at %}· <span title="Local action {{ pr.last_local_action_at|date:'Y-m-d H:i' }} UTC">reviewed {{ pr.last_local_action_at|timesince }} ago</span>{% else %}· <span class="muted">never reviewed locally</span>{% endif %}
         </div>
+        {% if active_queue == small_old_queue or active_queue == seeking_review_queue %}
+        <div class="attention-row">
+            {% if pr.github_created_at %}Opened {{ pr.github_created_at|timesince }} ago &middot; {% endif %}
+            {% if pr.reviewer_last_activity_at %}last looked at {{ pr.reviewer_last_activity_at|timesince }} ago{% if pr.attention_detail.reviewers %} by {{ pr.attention_detail.reviewers.0 }}{% endif %}{% else %}<strong>never reviewed</strong>{% endif %}
+            {% if pr.author_ask_count %}
+            &middot; <strong>{{ pr.author_ask_count }} unanswered ask{{ pr.author_ask_count|pluralize }}</strong>{% if pr.author_first_ask_at %}, waiting {{ pr.author_first_ask_at|timesince }}{% endif %}{% if pr.author_ask_count > 1 and pr.author_last_ask_at %}, latest {{ pr.author_last_ask_at|timesince }} ago{% endif %}
+            {% with ask=pr.attention_detail.asks|last %}{% if ask.excerpt %}<div class="attention-ask muted">&ldquo;{{ ask.excerpt }}&rdquo;</div>{% endif %}{% endwith %}
+            {% endif %}
+        </div>
+        {% endif %}
         {% if active_queue == almost_ready_queue and pr.candidate %}
         {% include "dashboard/_merge_candidate.html" with cand=pr.candidate %}
         {% endif %}
@@ -263,6 +288,14 @@
     <p>No team configured.</p>
     <p>List your teammates' forge logins under <code>team: members:</code> in operator.yaml. This tab reads it on the next page load; restart the worker so it also keeps their PRs fresh.</p>
     {% endif %}
+    {% elif active_queue == small_old_queue %}
+    <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
+    <p>No small, old, unreviewed PRs.</p>
+    <p>{% if attention_config.small_old.enabled %}A PR joins once the worker has read its comments and reviews on a refresh; after an upgrade that takes one polling cycle per PR.{% else %}<code>attention.small_old.enabled</code> is off in operator.yaml.{% endif %}</p>
+    {% elif active_queue == seeking_review_queue %}
+    <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
+    <p>Nobody is asking into silence.</p>
+    <p>{% if attention_config.seeking_review.enabled %}A PR joins once its author's ask has gone {{ attention_config.seeking_review.min_wait_days }} day{{ attention_config.seeking_review.min_wait_days|pluralize }} without a comment or review from anyone else.{% else %}<code>attention.seeking_review.enabled</code> is off in operator.yaml.{% endif %}</p>
     {% elif active_queue == areas_of_interest_queue %}
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No open PR touches an area of interest.</p>

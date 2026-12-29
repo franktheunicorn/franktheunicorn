@@ -210,7 +210,25 @@ class PullRequest(models.Model):
 
     # Shepherding (v2 — §2.3)
     last_shepherded_at = models.DateTimeField(null=True, blank=True)
+    # Who has looked, and who has been asking (scoring/attention.py), read off
+    # the comments and reviews the poller already fetches. reviewer_comment_count
+    # is comments + submitted reviews by people other than the author, bots left
+    # out (it existed before and nothing ever wrote it). The ask fields describe
+    # only the author's *unanswered* asks: a reviewer event clears them. The
+    # "Small & Old" and "Asking for Review" tabs filter on these against the
+    # clock at page load. attention_read_at is NULL until a refresh has read
+    # both comments and reviews; the tabs leave such a row out, so "not looked
+    # yet" never renders as "never reviewed".
     reviewer_comment_count = models.IntegerField(default=0)
+    reviewer_last_activity_at = models.DateTimeField(null=True, blank=True)
+    author_ask_count = models.IntegerField(default=0)
+    author_first_ask_at = models.DateTimeField(null=True, blank=True)
+    author_last_ask_at = models.DateTimeField(null=True, blank=True)
+    # {"reviewers": [login, ...] most recent first, "asks_total": int,
+    #  "asks": [{"at", "kind": "ping"|"mention", "excerpt", "mentions"}]} —
+    # the latest few unanswered asks, for the row to quote.
+    attention_detail = models.JSONField(default=dict, blank=True)
+    attention_read_at = models.DateTimeField(null=True, blank=True)
 
     # Merge queue (v2)
     ci_status = models.CharField(max_length=20, blank=True, default="")
