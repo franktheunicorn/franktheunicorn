@@ -487,6 +487,17 @@ class CIFailureAssessmentFactory(factory.django.DjangoModelFactory):  # type: ig
     status = "unclassified"
     failing_checks = factory.LazyFunction(lambda: ["Build"])
     failures = factory.LazyFunction(list)
+    # What classify() would have written for these findings: "" until the row
+    # is classified, then the tab its causes put it in.
+    lane = factory.LazyAttribute(
+        lambda o: (
+            ""
+            if o.status != "classified"
+            else "flake"
+            if o.failures and all(f.get("cause") in ("flake", "pre-existing") for f in o.failures)
+            else "real"
+        )
+    )
     categories = factory.LazyFunction(list)
     disposition = "pending"
     attempts = 0

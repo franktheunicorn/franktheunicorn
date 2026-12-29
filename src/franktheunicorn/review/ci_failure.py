@@ -1605,6 +1605,25 @@ def overall_cause(findings: Sequence[Finding]) -> str:
     return causes.pop() if len(causes) == 1 else "mixed"
 
 
+#: Causes that leave the author nothing to change: the job flaked, or it is
+#: red on the base branch too. A row whose findings are all one of these is
+#: the "CI: Likely Flakes" tab's; one finding of any other cause makes it real.
+NOT_THE_PRS_CAUSES = frozenset({"flake", "pre-existing"})
+
+
+def lane_for(findings: Sequence[Finding]) -> str:
+    """Which CI tab a classified row belongs in: ``flake`` or ``real``.
+
+    ``flake`` only when *every* finding is a flake or already failing on the
+    base branch. A flake beside a compile error is a real failure with a flake
+    in it, and ``unknown`` is real too: "could not tell" is something to read,
+    not something to wave through. No findings is real for the same reason.
+    """
+    if findings and all(f.cause in NOT_THE_PRS_CAUSES for f in findings):
+        return CIFailureAssessment.LANE_FLAKE
+    return CIFailureAssessment.LANE_REAL
+
+
 def overall_summary(findings: Sequence[Finding]) -> str:
     """One line for the queue row."""
     if not findings:
@@ -1959,6 +1978,7 @@ def _reset(row: CIFailureAssessment, pr: PullRequest) -> None:
     row.failures = []
     row.categories = []
     row.cause = ""
+    row.lane = ""
     row.summary = ""
     row.comment_body = ""
     row.edited_body = ""
@@ -2471,6 +2491,7 @@ def classify(
     row.failures = [f.to_dict() for f in findings]
     row.categories = sorted({f.category for f in findings})
     row.cause = overall_cause(findings)
+    row.lane = lane_for(findings)
     row.summary = overall_summary(findings)
     row.comment_body = body
     row.edited_body = ""
@@ -2814,7 +2835,7 @@ def check_pushed_since(client: ForgeClient, row: CIFailureAssessment) -> Freshne
 #: Causes a fresh merge of the base branch can fix: the failure is not this
 #: PR's, so new commits upstream (a fixed test, a working mirror) and a new CI
 #: run are what it needs.
-_UPDATE_HELPS_CAUSES = frozenset({"flake", "pre-existing"})
+_UPDATE_HELPS_CAUSES = NOT_THE_PRS_CAUSES
 #: Setup findings a new push fixes on its own (the run had no base to sync to).
 _UPDATE_HELPS_RULES = frozenset({"spark-sync-null-base"})
 

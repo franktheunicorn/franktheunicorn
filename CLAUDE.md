@@ -131,6 +131,12 @@ src/franktheunicorn/
                      #   is not a PullRequest.queue value — CIFailureAssessment.
                      #   queue_q() reads the PR's live head and ci_status, so a push
                      #   or a green re-run drops a row with nothing to clean up.
+                     #   Two tabs over those rows, both in the "To review" group,
+                     #   split on CIFailureAssessment.lane (lane_for, written with
+                     #   the findings): "CI: Likely Flakes" (ci-flakes) when every
+                     #   finding is a flake or pre-existing, "CI: Real Failures"
+                     #   (ci-failures) for everything else — one real or unknown
+                     #   finding, and every row not classified yet.
                      #   ci_failure.enabled gates only the per-cycle pass (database
                      #   work: sync rows, queue classify_pr_ci at bulk priority, up
                      #   to max_per_run); the tab's "Find failing PRs" and the

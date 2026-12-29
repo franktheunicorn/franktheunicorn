@@ -39,6 +39,7 @@ from franktheunicorn.review.ci_failure import (
     evidence_lines,
     failed_tests,
     fallback_finding,
+    lane_for,
     merge_findings,
     overall_cause,
     parse_model_findings,
@@ -516,6 +517,15 @@ class TestMergeFindings:
         assert overall_cause([_finding("a"), _finding("b", category="lint")]) == "pr"
         assert overall_cause([_finding("a"), _finding("b", cause="flake")]) == "mixed"
 
+    def test_lane_is_flake_only_when_nothing_is_the_authors(self) -> None:
+        flake, base = _finding("a", cause="flake"), _finding("b", cause="pre-existing")
+        assert lane_for([flake]) == "flake"
+        assert lane_for([flake, base]) == "flake"
+        assert lane_for([flake, _finding("c")]) == "real"
+        assert lane_for([_finding("c", cause="unknown")]) == "real"
+        assert lane_for([_finding("c", cause="setup")]) == "real"
+        assert lane_for([]) == "real"
+
     def test_round_trips_through_the_stored_shape(self) -> None:
         finding = _finding("a", step="Run tests", evidence="x", source="llm", url="u", rule="r")
         assert Finding.from_dict(finding.to_dict()) == finding
@@ -858,10 +868,11 @@ class TestSyncAndQueue:
 
     def test_a_resolved_row_that_is_red_again_is_reset(self, spark: Project) -> None:
         pr = _red_pr(spark)
-        row = CIFailureAssessmentFactory(pull_request=pr, status="resolved")
+        row = CIFailureAssessmentFactory(pull_request=pr, status="resolved", lane="flake")
         assert sync_candidates(spark, SPARK).repinned == 1
         row.refresh_from_db()
         assert row.status == "unclassified"
+        assert row.lane == ""  # back with the unread ones until it is classified again
 
     def test_a_dismissal_for_this_head_is_left_alone(self, spark: Project) -> None:
         pr = _red_pr(spark)
@@ -942,6 +953,7 @@ class TestClassify:
         assert backend.calls == []
         assert client.diff_calls == 0
         assert (row.status, row.cause, row.categories) == ("classified", "pr", ["lint"])
+        assert row.lane == "real"
         assert row.backend_used == ""
         assert row.attempts == 1
         assert "./dev/lint-scala" in row.comment_body
@@ -1102,6 +1114,7 @@ class TestClassify:
         classify(row, SPARK, client, CannedLLMBackend("unused"))
         row.refresh_from_db()
         assert (row.cause, row.categories) == ("pre-existing", ["base-broken"])
+        assert row.lane == "flake"
 
     def test_a_draft_that_matches_an_anti_pattern_is_flagged_not_dropped(
         self, spark: Project

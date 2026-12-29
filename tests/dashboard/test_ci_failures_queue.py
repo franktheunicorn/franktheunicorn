@@ -29,6 +29,7 @@ from tests.factories import (
 
 _VIEWS = "franktheunicorn.dashboard.views"
 TAB = "/?queue=ci-failures"
+FLAKES_TAB = "/?queue=ci-flakes"
 LINT_JOB = "Run / Linters, licenses, and dependencies"
 
 RED = [{"name": "Build", "status": "completed", "conclusion": "failure"}]
@@ -107,7 +108,7 @@ def _post(client: Client, pr: PullRequest, forge: Any, **data: str) -> str:
 @pytest.mark.django_db
 class TestCIFailuresTab:
     def test_tab_is_in_the_bar(self, client: Client) -> None:
-        assert "CI Failures" in client.get("/").content.decode()
+        assert "CI: Real Failures" in client.get("/").content.decode()
 
     def test_lists_what_is_red_and_unanswered_with_its_draft(
         self, client: Client, project: Project
@@ -167,6 +168,80 @@ class TestCIFailuresTab:
         assert response.context["queue_counts"]["ci-failures"] == 2
         assert len(response.context["pull_requests"]) == 2
 
+    def test_a_likely_flake_is_listed_in_its_own_tab(
+        self, client: Client, project: Project
+    ) -> None:
+        real = _classified(project)
+        flaky = _flaky(project, pull_request=_red_pr(project, title="Flaky PR"))
+        base = _classified(
+            project,
+            pull_request=_red_pr(project, title="Base broken PR"),
+            cause="pre-existing",
+            failures=[{**_FLAKE_FINDING, "cause": "pre-existing", "category": "base-broken"}],
+        )
+        waiting = CIFailureAssessmentFactory(pull_request=_red_pr(project, title="Waiting PR"))
+
+        response = client.get(TAB)
+        assert {pr.pk for pr in response.context["pull_requests"]} == {
+            real.pull_request_id,
+            waiting.pull_request_id,
+        }
+        assert response.context["queue_counts"] == {
+            **response.context["queue_counts"],
+            "ci-failures": 2,
+            "ci-flakes": 2,
+        }
+        html = response.content.decode()
+        assert "Real failures." in html
+        assert "Flaky PR" not in html and "Base broken PR" not in html
+
+        response = client.get(FLAKES_TAB)
+        assert {pr.pk for pr in response.context["pull_requests"]} == {
+            flaky.pull_request_id,
+            base.pull_request_id,
+        }
+        html = response.content.decode()
+        assert "Likely flakes." in html
+        assert f'id="ci-failure-{flaky.pull_request_id}"' in html
+        assert "Probably a flake" in html and "Not this PR" in html
+        # The same toolbar, returning to this tab.
+        assert "Find failing PRs" in html
+        assert '<input type="hidden" name="queue" value="ci-flakes">' in html
+
+    def test_a_flake_beside_a_real_failure_stays_with_the_real_ones(
+        self, client: Client, project: Project
+    ) -> None:
+        mixed = _classified(
+            project,
+            cause="mixed",
+            failures=[_FLAKE_FINDING, {**_FLAKE_FINDING, "cause": "pr", "category": "compile"}],
+        )
+        unclear = _classified(
+            project,
+            pull_request=_red_pr(project),
+            cause="unknown",
+            failures=[{**_FLAKE_FINDING, "cause": "unknown", "category": "unknown"}],
+        )
+        assert {pr.pk for pr in client.get(TAB).context["pull_requests"]} == {
+            mixed.pull_request_id,
+            unclear.pull_request_id,
+        }
+        assert client.get(FLAKES_TAB).context["pull_requests"] == []
+
+    def test_both_tabs_sit_under_to_review(self, client: Client, project: Project) -> None:
+        _classified(project)
+        _flaky(project, pull_request=_red_pr(project))
+        groups = client.get("/").context["queue_tab_groups"]
+        to_review = next(g for g in groups if g["label"] == "To review")
+        keys = [tab["key"] for tab in to_review["tabs"]]
+        assert "ci-failures" in keys and "ci-flakes" in keys
+        assert keys.index("ci-flakes") == keys.index("ci-failures") + 1
+
+    def test_the_empty_flakes_tab_says_where_the_rest_are(self, client: Client) -> None:
+        html = client.get(FLAKES_TAB).content.decode()
+        assert "No likely flakes waiting for you." in html
+        assert "Find failing PRs" in html
+
     def test_classified_rows_come_first(self, client: Client, project: Project) -> None:
         waiting = CIFailureAssessmentFactory(pull_request=_red_pr(project))
         done = _classified(project)
@@ -182,7 +257,7 @@ class TestCIFailuresTab:
             html = client.get(TAB).content.decode()
         assert "Find failing PRs" in html
         assert "ci_failure.enabled: true" in html
-        assert "No CI failures waiting for you." in html
+        assert "No real CI failures waiting for you." in html
 
     def test_header_names_the_projects_that_opted_in_and_what_is_in_flight(
         self, client: Client, project: Project
@@ -285,6 +360,13 @@ class TestScan:
         assert (command.pull_request_id, command.priority) == (pr.pk, PRIORITY_BULK)
         flashed = [str(m) for m in get_messages(response.wsgi_request)]
         assert any("Queued 1 CI-failure classification" in m for m in flashed)
+
+    def test_returns_to_the_tab_it_was_pressed_on(self, client: Client) -> None:
+        with patch(f"{_VIEWS}._project_configs_by_name", return_value={}):
+            flakes = client.post("/ci-failures/scan/", {"queue": "ci-flakes"})
+            other = client.post("/ci-failures/requeue-all/", {"queue": "https://evil.example"})
+        assert flakes["Location"].endswith("?queue=ci-flakes")
+        assert other["Location"].endswith("?queue=ci-failures")
 
     def test_nothing_red_says_where_the_ci_state_comes_from(
         self, client: Client, project: Project
@@ -575,8 +657,8 @@ _FORK = {
 }
 
 
-def _flaky(project: Project) -> CIFailureAssessment:
-    return _classified(project, cause="flake", failures=[_FLAKE_FINDING])
+def _flaky(project: Project, **kwargs: Any) -> CIFailureAssessment:
+    return _classified(project, cause="flake", failures=[_FLAKE_FINDING], **kwargs)
 
 
 def _update(client: Client, pr: PullRequest, forge: Any, **data: str) -> str:
@@ -596,7 +678,7 @@ class TestUpdateBranch:
     ) -> None:
         flaky = _flaky(project)
         theirs = _classified(project, pull_request=_red_pr(project, number=2))
-        html = client.get(TAB).content.decode()
+        html = client.get(FLAKES_TAB).content.decode() + client.get(TAB).content.decode()
         assert f"/pr/{flaky.pull_request_id}/ci-failure/update-branch/" in html
         assert f"/pr/{theirs.pull_request_id}/ci-failure/update-branch/" not in html
 

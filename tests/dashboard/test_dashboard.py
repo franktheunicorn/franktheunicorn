@@ -517,12 +517,12 @@ class TestGroupQueueTabs:
 
     def test_groups_follow_declared_order_and_drop_empty_groups(self) -> None:
         groups, empty = group_queue_tabs(
-            self._tabs(**{"review": 3, "wip": 1, "ci-failures": 2}), "review"
+            self._tabs(**{"review": 3, "wip": 1, "fork-setup": 2}), "review"
         )
         assert [g["label"] for g in groups] == ["To review", "CI", "Triage"]
         assert [[t["key"] for t in g["tabs"]] for g in groups] == [
             ["review"],
-            ["ci-failures"],
+            ["fork-setup"],
             ["wip"],
         ]
         assert len(empty) == len(QUEUE_TABS) - 3
