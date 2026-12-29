@@ -1,6 +1,8 @@
 """Replay the PR's new rule layer (rules_for + test layer) over the fork job data, as
 GitHubClient.get_commit_check_failures now builds it: annotations per job, the
-Report test results annotations handed to their shard, cancelled jobs included."""
+Report test results check as a reporter entry naming the run's failed suites,
+cancelled jobs included. (Ported after the merge with main's reporter reading; the
+numbers in out/ are from the earlier per-shard version.)"""
 import json, os, sys
 import django
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", sys.argv[1])
@@ -9,7 +11,7 @@ from collections import Counter, defaultdict
 from franktheunicorn.config.models import ProjectConfig
 from franktheunicorn.review import ci_failure as cf
 from franktheunicorn.scoring.ci_analysis import excerpt_log
-from franktheunicorn.backends.github import _annotation_lines, _distribute_test_report
+from franktheunicorn.backends.github import _render_annotations, _suite_of
 from pathlib import Path
 
 W = "/home/claude/work/data"
@@ -31,16 +33,19 @@ for r in prs:
             raw = "\n".join((j.get("log_err") or []) + (j.get("log_tail") or []))
             if j["id"] in ex:
                 e = ex[j["id"]]; raw = "\n".join(e["strong"] + e["tail"])
+            reporter = j["name"] == "Report test results"
+            notes = [a for a in (j.get("annotations") or []) if isinstance(a, dict)]
             entries.append({"check": "Build", "job": j["name"], "step": (j.get("failed_steps") or [""])[0],
-                            "conclusion": j["conclusion"], "log": excerpt_log(raw) if raw else "",
-                            "annotations": "\n".join(_annotation_lines(j.get("annotations") or [])),
+                            "conclusion": j["conclusion"], "log": excerpt_log(raw) if raw and not reporter else "",
+                            "annotations": _render_annotations(notes, reporter=reporter),
+                            "tests": list(dict.fromkeys(filter(None, map(_suite_of, notes)))) if reporter else [],
+                            "reporter": reporter,
                             "linked_run": f"{r['fork']}#{run['id']}", "url": "", "title": "", "summary": ""})
-        entries = _distribute_test_report(entries)
         for e in entries:
             built.append((r, run, cf.CIFailure.from_dict(e)))
 tests_by_pr = defaultdict(set)
 for r, run, f in built:
-    for t in cf.failed_tests(f.log, f.annotations):
+    for t in cf.failure_tests(f):
         tests_by_pr[(r["pr"], r["author"])].add(t)
 out = []
 for r, run, f in built:
