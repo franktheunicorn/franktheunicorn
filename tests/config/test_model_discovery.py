@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -359,9 +360,15 @@ class TestCheckEndpointReachability:
         assert check_endpoint_reachability("http://localhost:8080/v1") == ""
 
     def test_unresolvable_host_returns_diagnostic(self) -> None:
-        result = check_endpoint_reachability("https://this-host-does-not-exist-abc123.example.com")
+        # What the resolver says of a name that does not exist, without asking it.
+        no_such_name = socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        with patch("socket.getaddrinfo", side_effect=no_such_name) as lookup:
+            result = check_endpoint_reachability(
+                "https://this-host-does-not-exist-abc123.example.com"
+            )
         assert "Could not resolve hostname" in result
         assert "this-host-does-not-exist-abc123.example.com" in result
+        assert lookup.call_args.args[:2] == ("this-host-does-not-exist-abc123.example.com", 443)
 
     def test_missing_hostname_returns_diagnostic(self) -> None:
         result = check_endpoint_reachability("not-a-url")
@@ -389,9 +396,16 @@ class TestDiscoverModelsVerbose:
         assert diagnostic == ""
 
     def test_returns_diagnostic_on_error(self) -> None:
-        with patch(
-            "franktheunicorn.config.model_discovery.discover_models",
-            return_value=([], "error"),
+        with (
+            patch(
+                "franktheunicorn.config.model_discovery.discover_models",
+                return_value=([], "error"),
+            ),
+            # The diagnostic says whether the host resolves, which is a DNS lookup.
+            patch(
+                "franktheunicorn.config.model_discovery.check_endpoint_reachability",
+                return_value="",
+            ) as reachability,
         ):
             models, diagnostic = discover_models_verbose(
                 "openai",
@@ -399,7 +413,8 @@ class TestDiscoverModelsVerbose:
                 base_url="https://api.openai.com/v1",
             )
         assert models == []
-        assert "Attempted: GET" in diagnostic
+        assert "Attempted: GET https://api.openai.com/v1/models" in diagnostic
+        reachability.assert_called_once_with("https://api.openai.com/v1")
 
     def test_empty_status_shows_listing_failed(self) -> None:
         with patch(

@@ -1,0 +1,9 @@
+[
+  {"_id": "5f916f2a8ab7b2085d871cd9", "ID": "CVE-2020-17515", "title": "", "state": "PUBLIC", "updated": "2020-12-11T13:35:28.574Z", "owner": "airflow"},
+  {"_id": "5f91743d4f16541eef216883", "ID": "CVE-2020-17511", "title": "", "state": "PUBLIC", "updated": "2020-12-14T09:35:45.373Z", "owner": "airflow"},
+  {"_id": "5f9174624f16541eef216887", "ID": "CVE-2020-17513", "title": "", "state": "PUBLIC", "updated": "2020-12-14T09:36:02.746Z", "owner": "airflow"},
+  {"_id": "61113a4f777cafde93e543a7", "ID": "CVE-2021-38296", "title": "Apache Spark Key Negotiation Vulnerability", "state": "PUBLIC", "updated": "2022-03-10T08:16:48.042Z", "owner": "spark"},
+  {"_id": "6290fd6e94807fd7307c737c", "ID": "CVE-2022-31777", "title": "Apache Spark XSS vulnerability in log viewer UI Javascript", "state": "PUBLIC", "updated": "2022-11-01T15:31:47.242Z", "owner": "spark"},
+  {"_id": "62abc58994807fd7307c73ed", "ID": "CVE-2022-33891", "title": "Apache Spark shell command injection vulnerability via Spark UI", "state": "PUBLIC", "updated": "2022-07-18T06:58:42.467Z", "owner": "spark"},
+  {"_id": "63be0e7d8182480c59414d47", "ID": "CVE-2023-22946", "title": "Apache Spark proxy-user privilege escalation from malicious configuration class", "state": "PUBLIC", "updated": "2023-04-17T07:30:17.426Z", "owner": "spark"}
+]
