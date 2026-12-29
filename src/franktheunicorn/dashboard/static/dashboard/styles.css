@@ -353,6 +353,8 @@ thead th { border-bottom: 2px solid var(--border); }
 .zombie-answer-no { color: var(--red); }
 .zombie-answer-unclear { color: var(--muted); }
 .zombie-row { font-size: 0.8rem; margin-top: 0.35rem; padding-top: 0.35rem; border-top: 1px dashed var(--border); }
+.attention-row { font-size: 0.8rem; margin-top: 0.35rem; padding-top: 0.35rem; border-top: 1px dashed var(--border); }
+.attention-ask { margin-top: 0.2rem; overflow-wrap: anywhere; }
 .zombie-row-summary { margin-top: 0.2rem; color: var(--text); }
 .zombie-toolbar { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.6rem 0.75rem; margin-bottom: 0.75rem; }
 .zombie-toolbar .zombie-hunt { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.85rem; padding: 0.3rem 0.6rem; }

@@ -38,6 +38,7 @@ from django.utils import timezone
 from django.utils.html import escape
 from django.views.decorators.http import require_POST
 
+from franktheunicorn.config.models import AttentionConfig
 from franktheunicorn.core.committers import committers_for_pr
 from franktheunicorn.core.models import (
     CI_FAILURES_QUEUE,
@@ -68,6 +69,12 @@ from franktheunicorn.core.models import (
     WorkerCommand,
     ZombieAssessment,
     ZombieScanState,
+)
+from franktheunicorn.scoring.attention import (
+    SEEKING_REVIEW_QUEUE,
+    SMALL_OLD_QUEUE,
+    seeking_review_q,
+    small_old_q,
 )
 from franktheunicorn.scoring.merge_readiness import (
     ALMOST_READY_QUEUE,
@@ -111,6 +118,12 @@ AREAS_OF_INTEREST_QUEUE = "areas-of-interest"
 #: teammate's PR shows here as well as wherever it was routed.
 MY_TEAM_QUEUE = "my-team"
 
+#: The "Small & Old" and "Asking for Review" tab keys (scoring/attention.py)
+#: are not ``PullRequest.queue`` values either. Both filter open PRs on who has
+#: looked and who has asked, against the clock at page load: a small diff
+#: opened long ago that no reviewer has touched, and a PR whose author keeps
+#: asking for eyes with nobody answering.
+
 #: The tab bar's groups, in display order. Seventeen flat tabs wrapped to three
 #: rows on a laptop and five on a phone, with nothing to say which belonged
 #: together; each QUEUE_TABS entry names its group, and group_queue_tabs() lays
@@ -133,6 +146,10 @@ QUEUE_TABS: list[dict[str, str]] = [
     # were routed. Next to Review: it is the other answer to "what should I
     # look at", by subject rather than by score.
     {"key": AREAS_OF_INTEREST_QUEUE, "label": "Areas of Interest", "group": "review"},
+    # The two "nobody is looking" tabs, after the by-score and by-subject ones:
+    # cheap reads that never got love, and authors asking into silence.
+    {"key": SMALL_OLD_QUEUE, "label": "Small & Old", "group": "review"},
+    {"key": SEEKING_REVIEW_QUEUE, "label": "Asking for Review", "group": "review"},
     {"key": APPROVED_CRITICAL_QUEUE, "label": "Approved w/ Critical", "group": "review"},
     {
         "key": SECURITY_FINDINGS_QUEUE,
@@ -305,6 +322,10 @@ def _queue_members_q(queue: str, readiness_off: Q | None = None, team: Sequence[
         # Open PRs whose stored match list is not empty — written with the
         # routing on every refresh, and by relabel_prs after a config edit.
         return Q(state="open") & PullRequest.areas_of_interest_q()
+    if queue == SMALL_OLD_QUEUE:
+        return small_old_q(_attention_config().small_old)
+    if queue == SEEKING_REVIEW_QUEUE:
+        return seeking_review_q(_attention_config().seeking_review)
     if queue == MY_TEAM_QUEUE:
         # Open PRs a teammate authored. Case-insensitive per login: the config
         # and the forge need not agree on casing. No team, no rows.
@@ -599,9 +620,24 @@ def index(request: HttpRequest) -> HttpResponse:
             "fork_setup_queue": FORK_SETUP_QUEUE,
             "fork_setup_tab": fork_setup_tab,
             "my_team_queue": MY_TEAM_QUEUE,
+            "small_old_queue": SMALL_OLD_QUEUE,
+            "seeking_review_queue": SEEKING_REVIEW_QUEUE,
+            "attention_config": _attention_config(),
             "team_members": team,
         },
     )
+
+
+def _attention_config() -> AttentionConfig:
+    """``attention`` from operator.yaml; the defaults when it can't be read."""
+    try:
+        from franktheunicorn.config.loader import get_operator_config
+
+        attention = get_operator_config().attention
+    except Exception:
+        logger.debug("Could not read attention from the operator config", exc_info=True)
+        return AttentionConfig()
+    return attention if isinstance(attention, AttentionConfig) else AttentionConfig()
 
 
 def _team_members() -> list[str]:
@@ -654,6 +690,17 @@ def _queue_ordering(queue: str) -> tuple[str | OrderBy, ...]:
         # A "what is my team up to" list: latest activity on top, whatever it
         # scored — a teammate's PR is worth knowing about at any score.
         return ("-github_updated_at", "-number")
+    if queue == SMALL_OLD_QUEUE:
+        # Never looked at first, then the longest since anybody did; within
+        # that, the oldest PR. Score is beside the point: these are the ones
+        # the score never surfaced.
+        return (
+            F("reviewer_last_activity_at").asc(nulls_first=True),
+            F("github_created_at").asc(nulls_last=True),
+        )
+    if queue == SEEKING_REVIEW_QUEUE:
+        # Whoever has waited longest on an unanswered ask.
+        return (F("author_first_ask_at").asc(nulls_last=True), "-author_ask_count")
     if queue == "intending-to-merge":
         # A follow-up list, not a triage list: the approval that has waited
         # longest is the one to act on first, whatever it scored.
