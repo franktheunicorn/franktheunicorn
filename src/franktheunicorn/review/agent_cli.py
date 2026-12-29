@@ -35,7 +35,11 @@ from franktheunicorn.review.backends.base import is_no_comment_body
 from franktheunicorn.review.coderabbit import parse_prompt_only_output
 from franktheunicorn.review.dedup import is_duplicate_finding
 from franktheunicorn.review.prior_comments import seen_keys_from_drafts
-from franktheunicorn.review.prompt import COMMENT_VOICE, REVIEWING_GUIDANCE
+from franktheunicorn.review.prompt import (
+    COMMENT_VOICE,
+    REVIEWING_GUIDANCE,
+    format_matched_areas_section,
+)
 from franktheunicorn.review.tool_executor import (
     DEFAULT_TIMEOUT_SECONDS,
     ExecResult,
@@ -197,6 +201,7 @@ def build_review_prompt(
     prior_comments: str = "",
     nonce: str = "",
     magpie_skills: str = "",
+    matched_areas: list[str] | None = None,
 ) -> str:
     """Pick and fill the prompt template for the reviewer's ``review_focus``.
 
@@ -211,7 +216,10 @@ def build_review_prompt(
     project-specific voice that the default "How to review" block can't carry.
     ``review_areas_of_interest`` is the per-project watch list — short
     descriptors of areas to flag for extra consideration when touched — and
-    also reaches both templates.
+    also reaches both templates. ``matched_areas`` is the subset this PR is
+    known to touch (``scoring.areas.format_matches_for_prompt``), set out
+    under the list so the agent starts there instead of deciding for itself
+    which of a dozen areas a forty-file diff is about.
 
     ``magpie_skills`` is the auto-injected Magpie skill text for this
     reviewer's focus (resolved by the caller from the project's
@@ -235,6 +243,9 @@ def build_review_prompt(
         if areas
         else ""
     )
+    matched_section = format_matched_areas_section(matched_areas)
+    if matched_section:
+        areas_section += f"\n{matched_section}\n"
     nonce = nonce or fresh_nonce()
     prior = (prior_comments or "").strip()
     prior_comments_section = f"\n{fence('prior comments', prior, nonce)}\n" if prior else ""
@@ -402,6 +413,7 @@ def run_agent_cli_review(
     review_areas_of_interest: list[str] | None = None,
     prior_comments: str = "",
     magpie_skills: str = "",
+    matched_areas: list[str] | None = None,
 ) -> list[AgentCLIFinding]:
     """
     Run the agent CLI against the diff between ``base_commit`` and HEAD.
@@ -424,7 +436,8 @@ def run_agent_cli_review(
     per-project review-voice prose (release-process concerns, convention
     nudges) and reaches both the general and security templates.
     ``review_areas_of_interest`` is the per-project watch list — short
-    descriptors of areas to flag for extra consideration when touched.
+    descriptors of areas to flag for extra consideration when touched — and
+    ``matched_areas`` the ones this PR is known to touch.
     """
     if executor is None:
         executor = LocalExecutor()
@@ -475,6 +488,7 @@ def run_agent_cli_review(
         review_areas_of_interest,
         prior_comments,
         magpie_skills=magpie_skills,
+        matched_areas=matched_areas,
     )
 
     cmd = list(config.cli_argv) + config.build_invocation(prompt)

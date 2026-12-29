@@ -662,7 +662,14 @@ class TestInputReuse:
         '@@ -1,1 +1,2 @@\n+  test("a")\n'
     )
 
-    def _run(self, pr: PullRequest, diff: str, *, force: bool = False) -> list[str]:
+    def _run(
+        self,
+        pr: PullRequest,
+        diff: str,
+        *,
+        force: bool = False,
+        areas: list[object] | None = None,
+    ) -> list[str]:
         asked: list[str] = []
 
         def fake(check: BaseCheck, *a: object) -> list:
@@ -670,7 +677,10 @@ class TestInputReuse:
             return []
 
         config = ProjectConfig(
-            owner="apache", repo="spark", llm_checks=["correctness", "test-pinning"]
+            owner="apache",
+            repo="spark",
+            llm_checks=["correctness", "test-pinning"],
+            review_areas_of_interest=areas or [],
         )
         op = OperatorConfig(llm_backends=[LLMBackendConfig(provider="stub")])
         with patch("franktheunicorn.review.checks._run_single_check", side_effect=fake):
@@ -716,6 +726,55 @@ class TestInputReuse:
         PullRequest.objects.filter(pk=db_pr.pk).update(agent_runs=runs)
         db_pr.refresh_from_db()
         assert self._run(db_pr, self.BASE) == ["correctness"]
+
+    # db_pr changes sql/catalyst/rules/Optimizer.scala and README.md.
+    OPTIMIZER_AREA = {"name": "Optimizer", "paths": ["sql/catalyst/"]}
+
+    def test_a_newly_matched_area_of_interest_asks_again(self, db_pr: PullRequest) -> None:
+        # Every check reads the matched areas in the user message, so a PR that
+        # starts matching one has not been asked this question yet.
+        self._run(db_pr, self.BASE)
+        with_area = self._run(db_pr, self.BASE, areas=[self.OPTIMIZER_AREA])
+        assert sorted(with_area) == ["correctness", "test-pinning"]
+        assert self._run(db_pr, self.BASE, areas=[self.OPTIMIZER_AREA]) == []
+
+    def test_an_area_the_pr_does_not_match_asks_nothing(self, db_pr: PullRequest) -> None:
+        self._run(db_pr, self.BASE)
+        elsewhere = {"name": "Kubernetes", "paths": ["resource-managers/"]}
+        assert self._run(db_pr, self.BASE, areas=[elsewhere, "shuffle — flag it"]) == []
+
+    def test_without_a_matched_area_the_fingerprint_is_what_it_always_was(self) -> None:
+        """The fingerprints are stored on every reviewed PR. A part hashed
+        unconditionally would change all of them at once, and the next cycle
+        would re-ask every check on every open PR."""
+        import hashlib
+
+        from franktheunicorn.review.checks import _input_fingerprint
+
+        class Recorder:
+            def __init__(self) -> None:
+                self.parts: list[bytes] = []
+
+            def update(self, data: bytes) -> None:
+                self.parts.append(data)
+
+            def hexdigest(self) -> str:
+                return hashlib.md5(b"".join(self.parts)).hexdigest()
+
+        def record(ctx: object) -> list[bytes]:
+            recorder = Recorder()
+            with patch("hashlib.sha256", return_value=recorder):
+                _input_fingerprint(_get_registry()["correctness"](), self.BASE, ctx)
+            return recorder.parts
+
+        plain = record(make_pr_context())
+        matched = record(make_pr_context(matched_areas_of_interest=["Optimizer", "AQE"]))
+        # Seven fixed parts, each followed by a separator, then a path and its
+        # changed text for the one source section.
+        fixed = 7 * 2
+        assert plain.count(b"\0") == 7 + 2
+        # The areas are one more part, after the fixed ones — and only then.
+        assert matched == [*plain[:fixed], b"Optimizer\nAQE", b"\0", *plain[fixed:]]
 
 
 def test_every_candidate_first_check_has_a_category() -> None:

@@ -610,7 +610,8 @@ def _input_fingerprint(check: BaseCheck, diff: str, pr_context: PRContext) -> st
     """A hash of what *check* would be asked about this PR.
 
     The check's own prompt (so a prompt change, or new project guidance, asks
-    again), the PR's title, description and linked-issue text, and the CHANGED lines of the diff it reads, per file — not hunk
+    again), the PR's title, description and linked-issue text, the areas of
+    interest it matched, and the CHANGED lines of the diff it reads, per file — not hunk
     headers or context lines, which a rebase moves without changing the
     change. A push that only touches tests leaves a source-scoped check's
     fingerprint alone. Prior comments are left out on purpose: drafts are
@@ -639,6 +640,13 @@ def _input_fingerprint(check: BaseCheck, diff: str, pr_context: PRContext) -> st
         pr_context.jira_context,
     ):
         digest.update(part.encode())
+        digest.update(b"\0")
+    # The areas of interest the PR matched ride in the user message every check
+    # reads, so a newly matched area asks again. Only when there are any: an
+    # unconditional part would change every stored fingerprint at once and
+    # re-ask every check on every open PR for nothing.
+    if pr_context.matched_areas_of_interest:
+        digest.update("\n".join(pr_context.matched_areas_of_interest).encode())
         digest.update(b"\0")
     for section in _FILE_SPLIT_RE.split(diff):
         if section.startswith("diff --git "):

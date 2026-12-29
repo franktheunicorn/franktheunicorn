@@ -37,8 +37,14 @@ class PRContext:
     # Free-form per-project prose (see ProjectConfig.review_guidance).
     review_guidance: str = ""
     # Per-project watch list (see ProjectConfig.review_areas_of_interest) —
-    # short descriptors of areas to flag for extra consideration when touched.
+    # one descriptor line per area to flag for extra consideration when
+    # touched (ProjectConfig.area_descriptors()).
     review_areas_of_interest: list[str] = field(default_factory=list)
+    # The areas this PR is known to touch, one prompt line each
+    # (scoring.areas.format_matches_for_prompt): matched from the changed
+    # files, title, description and labels, in the config's own words. Goes in
+    # the user message, where every sub-check reads it too.
+    matched_areas_of_interest: list[str] = field(default_factory=list)
     # Project trust boundaries (ProjectConfig.security_model, resolved).
     # Security sub-checks read it; a general review does not need it in the
     # prompt because review_guidance already carries the project voice.

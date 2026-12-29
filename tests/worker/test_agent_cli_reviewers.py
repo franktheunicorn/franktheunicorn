@@ -930,7 +930,52 @@ class TestReviewerOutcomeLines:
 
         assert seen["review_guidance"] == guidance
         assert seen["review_areas_of_interest"] == ["vector type — flag"]
+        # A plain descriptor is never matched, so nothing is pointed out.
+        assert seen["matched_areas"] == []
         assert "security_model" not in seen
+
+    def test_the_areas_a_pr_matched_are_pointed_out_to_the_agent(self, db_pr: PullRequest) -> None:
+        from franktheunicorn.worker.runner import _REMOTE
+
+        seen: dict[str, Any] = {}
+
+        def _capture(*_args: Any, **kwargs: Any) -> list[Any]:
+            seen.update(kwargs)
+            return []
+
+        with (
+            patch(
+                "franktheunicorn.worker.runner._resolve_cwd_for_tool",
+                return_value=("/remote/spark", "origin/master", _REMOTE),
+            ),
+            patch("franktheunicorn.review.agent_cli.run_agent_cli_review", side_effect=_capture),
+        ):
+            _run_agent_cli_for_pr(
+                db_pr,  # changes sql/catalyst/rules/Optimizer.scala
+                _ssh_reviewer(),
+                repo_path=None,
+                clone_url="https://example.com/a/b.git",
+                project_config=ProjectConfig(
+                    owner="apache",
+                    repo="spark",
+                    review_areas_of_interest=[
+                        {
+                            "name": "Optimizer",
+                            "description": "Ask about rule order.",
+                            "paths": ["sql/catalyst/"],
+                        },
+                        {"name": "Kubernetes", "paths": ["resource-managers/"]},
+                    ],
+                ),
+            )
+
+        assert seen["review_areas_of_interest"] == [
+            "Optimizer — Ask about rule order.",
+            "Kubernetes",
+        ]
+        assert seen["matched_areas"] == [
+            "Optimizer: Ask about rule order. (matched: changed files match `sql/catalyst/`)"
+        ]
 
 
 TWO_MODELS_YAML = """\

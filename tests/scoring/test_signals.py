@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from franktheunicorn.scoring.areas import AreaMatch
 from franktheunicorn.scoring.signals import (
     WEIGHTS,
     is_ai_agent,
@@ -11,6 +12,7 @@ from franktheunicorn.scoring.signals import (
     is_operator_involved,
     path_overlap_fraction,
     score_ai_generated,
+    score_area_of_interest,
     score_cve_file_history,
     score_draft_findings,
     score_has_review_request,
@@ -529,3 +531,22 @@ class TestNewContributorBumpRespectsAssociation:
         )
         assert score_new_human_contributor("new", "op", [], author_association="FIRST_TIMER") == 10
         assert score_new_human_contributor("new", "op", [], author_association="") == 10
+
+
+class TestScoreAreaOfInterest:
+    def test_no_match_is_no_signal(self) -> None:
+        assert score_area_of_interest([]) is None
+
+    def test_a_match_scores_the_default_weight(self) -> None:
+        assert score_area_of_interest([AreaMatch(name="A")]) == WEIGHTS["area_of_interest"]
+
+    def test_an_areas_own_weight_replaces_the_default(self) -> None:
+        assert score_area_of_interest([AreaMatch(name="A", weight=40)]) == 40
+        assert score_area_of_interest([AreaMatch(name="A", weight=5)]) == 5
+
+    def test_several_areas_score_as_the_largest_not_the_sum(self) -> None:
+        matches = [AreaMatch(name="A", weight=10), AreaMatch(name="B"), AreaMatch(name="C")]
+        assert score_area_of_interest(matches) == WEIGHTS["area_of_interest"]
+
+    def test_a_zero_weight_area_is_a_badge_not_a_score(self) -> None:
+        assert score_area_of_interest([AreaMatch(name="A", weight=0)]) is None

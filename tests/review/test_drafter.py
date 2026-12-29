@@ -48,6 +48,42 @@ class TestBuildPRContext:
         assert ctx.test_expectations == "tests required"
         assert ctx.security_model == ""
 
+    def test_areas_of_interest_reach_context_as_text(
+        self,
+        db_pr,
+        operator_config,
+    ) -> None:
+        # db_pr changes sql/catalyst/rules/Optimizer.scala and README.md.
+        cfg = ProjectConfig(
+            owner="apache",
+            repo="spark",
+            review_areas_of_interest=[
+                "shuffle — flag it",
+                {
+                    "name": "Optimizer",
+                    "description": "Ask about rule order.",
+                    "paths": ["sql/catalyst/"],
+                },
+                {"name": "Kubernetes", "paths": ["resource-managers/"]},
+            ],
+        )
+        ctx = build_pr_context(db_pr, cfg, operator_config)
+        # Every area is listed, each as one line of prompt text.
+        assert ctx.review_areas_of_interest == [
+            "shuffle — flag it",
+            "Optimizer — Ask about rule order.",
+            "Kubernetes",
+        ]
+        # Only the one this PR touches is pointed out, in the config's words.
+        assert ctx.matched_areas_of_interest == [
+            "Optimizer: Ask about rule order. (matched: changed files match `sql/catalyst/`)"
+        ]
+
+    def test_no_areas_no_matches(self, db_pr, spark_project_config, operator_config) -> None:
+        ctx = build_pr_context(db_pr, spark_project_config, operator_config)
+        assert ctx.review_areas_of_interest == []
+        assert ctx.matched_areas_of_interest == []
+
     def test_inline_security_model_reaches_context(
         self,
         db_pr,

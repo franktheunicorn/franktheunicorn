@@ -448,6 +448,34 @@ class TestSecurityFocus:
         )
         assert "Areas of interest" not in prompt
 
+    def test_matched_areas_follow_the_list_for_both_reviewers(self) -> None:
+        from franktheunicorn.review.prompt import MATCHED_AREAS_HEADING
+
+        areas = ["UDF transpilation — ask about ANSI parity", "AI functions — retries"]
+        matched = ["UDF transpilation: ask about ANSI parity (matched: `*Transpil*`)"]
+        for config, extra in (
+            (AgentCLIReviewerConfig(name="pi"), {}),
+            (self._security_config(), {"security_model": "Jobs run code by design."}),
+        ):
+            prompt = build_review_prompt(
+                config, "DIFF", review_areas_of_interest=areas, matched_areas=matched, **extra
+            )
+            assert MATCHED_AREAS_HEADING in prompt
+            assert "  - UDF transpilation: ask about ANSI parity (matched: `*Transpil*`)" in prompt
+            # After the full list, and ahead of the diff.
+            assert prompt.index("- AI functions — retries") < prompt.index(MATCHED_AREAS_HEADING)
+            assert prompt.index(MATCHED_AREAS_HEADING) < prompt.index("DIFF")
+
+    def test_no_matched_areas_leaves_the_prompt_as_it_was(self) -> None:
+        areas = ["UDF transpilation — ask about ANSI parity"]
+        config = AgentCLIReviewerConfig(name="pi")
+        plain = build_review_prompt(config, "DIFF", review_areas_of_interest=areas, nonce="n")
+        empty = build_review_prompt(
+            config, "DIFF", review_areas_of_interest=areas, nonce="n", matched_areas=[]
+        )
+        assert plain == empty
+        assert "This PR touches these areas" not in plain
+
     def test_prompts_forbid_a_narrated_preamble(self) -> None:
         """Observed on live drafts: the agent emitted "Review completed.
         Here are my findings:" then its blocks, and the parser filed the whole

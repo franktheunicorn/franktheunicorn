@@ -471,3 +471,97 @@ class TestAuthorAwaitingMaintainerInTheScore:
             _ALICE_PR, {"committers": ["srowen"]}, "holdenk", comment_events=events
         )
         assert "author_awaiting_maintainer" in bd
+
+
+_TRANSPILE_AREA: dict[str, object] = {
+    "name": "UDF transpilation",
+    "paths": ["python/pyspark/sql/transpile.py"],
+    "keywords": ["transpil"],
+    "title_keywords": [],
+    "labels": [],
+    "weight": None,
+    "auto_review": False,
+}
+
+
+class TestAreaOfInterestInScorer:
+    def _score(self, pr: dict[str, object], config: dict[str, object]) -> dict[str, float]:
+        _, bd = score_pull_request({**_ALICE_PR, **pr}, config, "holdenk")
+        return bd
+
+    def test_a_changed_file_in_an_area_scores(self) -> None:
+        bd = self._score(
+            {"changed_files": ["python/pyspark/sql/transpile.py", "docs/a.md", "docs/b.md"]},
+            {"areas_of_interest": [_TRANSPILE_AREA]},
+        )
+        # Not scaled by the share of files in the area, the way path_overlap is.
+        assert bd["area_of_interest"] == 25
+
+    def test_a_keyword_in_the_title_scores(self) -> None:
+        bd = self._score({"title": "Transpile len()"}, {"areas_of_interest": [_TRANSPILE_AREA]})
+        assert bd["area_of_interest"] == 25
+
+    def test_a_label_scores(self) -> None:
+        area = {"name": "K8s", "labels": ["KUBERNETES"]}
+        bd = self._score({"labels": ["kubernetes"]}, {"areas_of_interest": [area]})
+        assert bd["area_of_interest"] == 25
+
+    def test_no_match_no_signal(self) -> None:
+        bd = self._score(
+            {"title": "Fix a typo", "changed_files": ["README.md"]},
+            {"areas_of_interest": [_TRANSPILE_AREA]},
+        )
+        assert "area_of_interest" not in bd
+
+    def test_no_areas_configured(self) -> None:
+        assert "area_of_interest" not in self._score({"title": "Transpile len()"}, {})
+        assert "area_of_interest" not in self._score(
+            {"title": "Transpile len()"}, {"areas_of_interest": []}
+        )
+
+    def test_the_areas_own_weight(self) -> None:
+        bd = self._score(
+            {"title": "Transpile len()"},
+            {"areas_of_interest": [{**_TRANSPILE_AREA, "weight": 40}]},
+        )
+        assert bd["area_of_interest"] == 40
+
+    def test_scoring_weights_override_scales_it(self) -> None:
+        bd = self._score(
+            {"title": "Transpile len()"},
+            {"areas_of_interest": [_TRANSPILE_AREA], "scoring_weights": {"area_of_interest": 50}},
+        )
+        assert bd["area_of_interest"] == 50
+
+    def test_it_adds_to_the_normalized_score(self) -> None:
+        without, _ = score_pull_request({**_ALICE_PR, "title": "Transpile len()"}, {}, "holdenk")
+        with_area, _ = score_pull_request(
+            {**_ALICE_PR, "title": "Transpile len()"},
+            {"areas_of_interest": [_TRANSPILE_AREA]},
+            "holdenk",
+        )
+        assert with_area == pytest.approx(without + 25 / MAX_SCORE)
+
+
+@pytest.mark.django_db
+class TestAreaOfInterestFromModel:
+    def test_the_projects_areas_reach_the_scorer(self, make_pr: Any) -> None:
+        config = ProjectConfig(
+            owner="apache",
+            repo="spark",
+            review_areas_of_interest=[
+                "a plain descriptor — only ever prompt text",
+                {"name": "UDF transpilation", "paths": ["*[Tt]ranspil*"], "weight": 30},
+            ],
+        )
+        pr = make_pr(changed_files=["python/pyspark/sql/transpile.py"])
+        _, bd = score_pull_request_from_model(pr, config, "holdenk")
+        assert bd["area_of_interest"] == 30
+
+    def test_a_plain_descriptor_never_scores(self, make_pr: Any) -> None:
+        config = ProjectConfig(
+            owner="apache", repo="spark", review_areas_of_interest=["transpile — flag it"]
+        )
+        pr = make_pr(title="transpile everything", changed_files=["transpile.py"])
+        _, bd = score_pull_request_from_model(pr, config, "holdenk")
+        assert "area_of_interest" not in bd

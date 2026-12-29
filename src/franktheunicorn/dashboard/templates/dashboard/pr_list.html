@@ -92,6 +92,12 @@
 </div>
 {% endif %}
 
+{% if active_queue == areas_of_interest_queue %}
+<div class="mc-intro">
+    <p class="muted">Open PRs that touch one of your areas of interest: a changed file under one of the area's <code>paths</code>, one of its <code>keywords</code> in the title or description (or <code>title_keywords</code> in the title), or one of its <code>labels</code>. Each badge says what matched (hover, or open the PR). Each PR also stays in whatever queue it was routed to. The areas are <code>review_areas_of_interest</code> in the project YAML; after editing them, <code>manage.py relabel_prs</code> re-matches every open PR at once.</p>
+</div>
+{% endif %}
+
 {% if active_queue == ci_failures_queue %}
 {% comment %} Finding is database work and classifying is a worker command, so the
    toolbar says what is in flight and whether anything classifies on its own. {% endcomment %}
@@ -187,6 +193,7 @@
             {% if pr.likely_ai_generated %}· AI{% endif %}
             {% if pr.is_new_contributor %}· New Contributor{% endif %}
             {% if pr.is_mentioned %}· <span class="badge-mentioned" title="You are a requested reviewer, assignee, or @-mentioned in this PR">Mentioned</span>{% endif %}
+            {% for area in pr.areas_of_interest %}· <span class="badge-area" title="Area of interest: {{ area.why }}">{{ area.name }}</span> {% endfor %}
             {% if pr.merge_intent %}· <span class="badge-intent {{ pr.merge_intent }}" title="{{ pr.merge_intent_by }} {% if pr.merge_intent == 'conditional' %}conditionally approved{% else %}approved{% endif %} this {% if pr.merge_intent_at %}{{ pr.merge_intent_at|timesince }} ago{% endif %}{% if pr.merge_intent_excerpt %}: &ldquo;{{ pr.merge_intent_excerpt }}&rdquo;{% endif %}">{% if pr.merge_intent == 'conditional' %}Approved pending CI{% else %}Approved{% endif %}{% if pr.merge_intent_at %} {{ pr.merge_intent_at|timesince }} ago{% endif %}</span>
                 {% if pr.merge_intent_reviewer %}by {{ pr.merge_intent_reviewer|reviewer }}{% endif %}
                 {% if pr.ci_status %}· <span class="badge-ci {{ pr.ci_status }}" title="CI on the current head">CI: {{ pr.ci_status }}</span>{% endif %}
@@ -251,6 +258,10 @@
     <p>No team configured.</p>
     <p>List your teammates' forge logins under <code>team: members:</code> in operator.yaml. This tab reads it on the next page load; restart the worker so it also keeps their PRs fresh.</p>
     {% endif %}
+    {% elif active_queue == areas_of_interest_queue %}
+    <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
+    <p>No open PR touches an area of interest.</p>
+    <p>Areas are matched when they carry <code>paths</code>, <code>keywords</code>, <code>title_keywords</code> or <code>labels</code> under <code>review_areas_of_interest</code> in the project YAML. A plain descriptor string is only shown to the reviewer. <code>manage.py relabel_prs</code> re-matches every open PR after an edit.</p>
     {% elif active_queue == ci_failures_queue %}
     <img src="{% static 'dashboard/img/bathtub.svg' %}" alt="" width="120" height="78">
     <p>No CI failures waiting for you.</p>

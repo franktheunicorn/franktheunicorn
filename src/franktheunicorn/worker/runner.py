@@ -1579,12 +1579,20 @@ def review_skip_reason(
                 f"Mergeability triage ({triage.source}) said {triage.verdict}: {triage.summary}",
             )
     if policy == "mentioned_or_authored" and not _should_auto_review(pr, operator_username):
-        return ReviewSkip(
-            "not-involved",
-            f"auto_review_policy is 'mentioned_or_authored' and {operator_username or '(you)'} "
-            f"is not the author, a requested reviewer, an assignee, or @-mentioned. "
-            f"Set auto_review_policy: all to review every PR.",
-        )
+        from franktheunicorn.scoring.areas import earning_review, match_pr_areas
+
+        # An area of interest earns the review only where its entry says so
+        # (auto_review: true): this policy exists to bound spend, and a broad
+        # area would otherwise widen it without anyone having asked.
+        if not earning_review(match_pr_areas(pr, pc)):
+            return ReviewSkip(
+                "not-involved",
+                f"auto_review_policy is 'mentioned_or_authored' and "
+                f"{operator_username or '(you)'} is not the author, a requested reviewer, "
+                f"an assignee, or @-mentioned, and it matches no review_areas_of_interest "
+                f"entry that sets auto_review: true. "
+                f"Set auto_review_policy: all to review every PR.",
+            )
     # policy == "all" falls through to the full pipeline.
     return None
 
@@ -1867,6 +1875,8 @@ def process_pr(
                     ] += 1
                 logger.debug("PR #%d: no full review; triage %s", pr.number, triage)
                 return []
+            if why:
+                logger.debug("PR #%d: full review whatever the triage said; %s", pr.number, why)
 
         # Minimize mode: the policy let it through, but the PR still has to earn
         # a full review. Deterministic interest first (no model call); whatever
@@ -1914,6 +1924,8 @@ def process_pr(
                     )
                     return []
                 _log(f"Worthiness screen ({screen.source}): {screen.verdict}: {screen.reason}")
+            else:
+                logger.debug("PR #%d: full review without the screen; %s", pr.number, why)
 
         # The review is going ahead: open (or join) the round for this head.
         # After the gates on purpose — a PR the triage turned away was not
@@ -3058,7 +3070,8 @@ _SKIP_ADVICE = {
     "triage-unavailable": "No mergeability triage answered (no diff, or every "
     "mergeability_triage.backends entry failed); those PRs are retried next cycle.",
     "not-involved": "auto_review_policy is 'mentioned_or_authored' and none of these PRs "
-    "involve you; set auto_review_policy: all in the project YAML to review every PR.",
+    "involve you or match a review_areas_of_interest entry with auto_review: true; set "
+    "auto_review_policy: all in the project YAML to review every PR.",
     "conflicted": "The conflicted PRs were filed a rebase-needed draft and skipped; "
     "they are reviewed after the rebase, or on demand via Force Run Agents.",
     "screen-no": "minimize_reviews is on and the cheap worthiness screen said these PRs "
@@ -4378,13 +4391,14 @@ def _run_agent_cli_for_pr(
     # so a general cursor-agent review of Spark never saw the release-branch
     # guidance the prompt says is authoritative.
     from franktheunicorn.review.prior_comments import format_prior_comments
+    from franktheunicorn.scoring.areas import format_matches_for_prompt, match_pr_areas
 
     magpie_enabled = project_config.magpie_skills_enabled if project_config else True
     review_kwargs: dict[str, Any] = {
         "review_guidance": project_config.review_guidance if project_config else "",
-        "review_areas_of_interest": (
-            list(project_config.review_areas_of_interest) if project_config else []
-        ),
+        "review_areas_of_interest": (project_config.area_descriptors() if project_config else []),
+        # Which of those this PR is known to touch, so the agent starts there.
+        "matched_areas": format_matches_for_prompt(match_pr_areas(pr, project_config)),
         "prior_comments": format_prior_comments(prior_comments or []),
         "magpie_skills": skills_block(
             inject_into="security" if reviewer.review_focus == "security" else "review",

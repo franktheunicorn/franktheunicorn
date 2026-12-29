@@ -3,10 +3,11 @@
 Under a project's ``minimize_reviews: true`` flag, a PR that passes the
 ``auto_review_policy`` gate still has to earn its full review. The
 deterministic signals (``interest_reason`` — involvement, followed
-contributors, watched paths — plus ``looks_close_to_mergeable``) are checked
-first and cost nothing. Whatever is left gets one cheap model call here: a
-Y/N on whether a full review is worth the spend, cached per head + CI/review
-state so a PR is screened once, not once a cycle.
+contributors, watched paths, an ``auto_review`` area of interest — plus
+``looks_close_to_mergeable``) are checked first and cost nothing. Whatever is
+left gets one cheap model call here: a Y/N on whether a full review is worth
+the spend, cached per head + CI/review state so a PR is screened once, not
+once a cycle.
 
 The screen only ever *skips* reviews. A PR it declines stays ingested,
 scored, and dashboard-visible, and the dashboard's Force Run Agents button
@@ -158,7 +159,7 @@ def build_prompt(pr: PullRequest, pc: ProjectConfig, diff: str, max_diff_chars: 
     )
     if len(diff) > max_diff_chars:
         diff = diff[:max_diff_chars] + f"\n[... diff truncated at {max_diff_chars} chars]"
-    areas = "\n".join(f"- {a}" for a in pc.review_areas_of_interest) or "(none listed)"
+    areas = "\n".join(f"- {a}" for a in pc.area_descriptors()) or "(none listed)"
     facts = [
         f"Project: {pc.owner}/{pc.repo}",
         f"Author: {pr.author}",
