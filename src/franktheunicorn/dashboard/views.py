@@ -323,9 +323,11 @@ def _queue_members_q(queue: str, readiness_off: Q | None = None, team: Sequence[
         # routing on every refresh, and by relabel_prs after a config edit.
         return Q(state="open") & PullRequest.areas_of_interest_q()
     if queue == SMALL_OLD_QUEUE:
-        return small_old_q(_attention_config().small_old)
+        attention = _attention_config()
+        return small_old_q(attention.small_old, ignore=attention.ignore_logins)
     if queue == SEEKING_REVIEW_QUEUE:
-        return seeking_review_q(_attention_config().seeking_review)
+        attention = _attention_config()
+        return seeking_review_q(attention.seeking_review, ignore=attention.ignore_logins)
     if queue == MY_TEAM_QUEUE:
         # Open PRs a teammate authored. Case-insensitive per login: the config
         # and the forge need not agree on casing. No team, no rows.

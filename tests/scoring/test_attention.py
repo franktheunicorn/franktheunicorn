@@ -150,6 +150,13 @@ class TestReadAttention:
         assert got.reviewer_events == 1
         assert len(got.asks) == 1
 
+    def test_a_bot_authors_own_comments_are_not_asks(self) -> None:
+        comments = [_comment("SparkQA", "ping @cloud-fan", "2026-10-01T00:00:00Z")]
+        assert read_attention("SparkQA", comments, []).asks == ()
+        ours = [_comment("our-ci", "please review", "2026-10-01T00:00:00Z")]
+        assert read_attention("our-ci", ours, [], ignore=["Our-CI"]).asks == ()
+        assert len(read_attention("our-ci", ours, []).asks) == 1
+
     def test_events_without_a_timestamp_are_dropped(self) -> None:
         got = read_attention("alice", [_comment("bob", "hi", "")], [_review("bob", "APPROVED", "")])
         assert got.reviewer_events == 0
@@ -213,6 +220,20 @@ class TestApplyAndFilter:
         assert (
             self._small_old(SmallOldConfig(enabled=False, max_lines=200, min_age_days=7)) == set()
         )
+
+    def test_plain_login_bots_are_left_out_of_both_tabs(self) -> None:
+        asked = {"author_ask_count": 2, "author_first_ask_at": NOW - timedelta(days=20)}
+        self._pr(number=1, author="SparkQA", **asked)  # a known bot, no [bot] suffix
+        self._pr(number=2, author="our-ci", **asked)
+        self._pr(number=3, author="alice", **asked)
+
+        assert self._small_old() == {2, 3}
+        assert self._seeking() == {2, 3}
+        only_people = PullRequest.objects.filter(
+            small_old_q(SmallOldConfig(), NOW, ignore=["Our-CI"])
+            & seeking_review_q(SeekingReviewConfig(), NOW, ignore=["Our-CI"])
+        )
+        assert set(only_people.values_list("number", flat=True)) == {3}
 
     def _seeking(self, config: SeekingReviewConfig | None = None) -> set[int]:
         q = seeking_review_q(config or SeekingReviewConfig(), NOW)
