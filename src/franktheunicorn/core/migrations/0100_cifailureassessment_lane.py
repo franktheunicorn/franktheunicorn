@@ -17,7 +17,7 @@ def backfill_lane(apps, schema_editor):  # type: ignore[no-untyped-def]
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0098_operatoraction_update_branch"),
+        ("core", "0099_pr_attention"),
     ]
 
     operations = [

@@ -2,7 +2,7 @@ from django.db import migrations, models
 
 
 def split_out_bad_base(apps, schema_editor):  # type: ignore[no-untyped-def]
-    """Move rows 0099 filed as ``flake`` to ``base`` when a finding is the base branch's."""
+    """Move rows 0100 filed as ``flake`` to ``base`` when a finding is the base branch's."""
     assessment = apps.get_model("core", "CIFailureAssessment")
     for row in assessment.objects.filter(lane="flake").iterator():
         failures = [f for f in (row.failures or []) if isinstance(f, dict)]
@@ -16,7 +16,7 @@ def fold_back(apps, schema_editor):  # type: ignore[no-untyped-def]
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0099_cifailureassessment_lane"),
+        ("core", "0100_cifailureassessment_lane"),
     ]
 
     operations = [

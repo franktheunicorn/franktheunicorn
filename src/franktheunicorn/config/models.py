@@ -2942,7 +2942,8 @@ class MergeIntentConfig(BaseModel):
     On by default. The only cost is one reviews read per PR the poller
     refreshes anyway, and the queue is empty until somebody approves
     something, so there is nothing for a flag to protect — turning it off is
-    for an operator who wants that API call back.
+    for an operator who wants that API call back (which also takes switching
+    off both ``attention`` tabs: they share the read).
     """
 
     enabled: bool = True
@@ -2966,6 +2967,56 @@ class MergeIntentConfig(BaseModel):
         if self.approvers:
             return list(self.approvers)
         return [operator_username] if operator_username else []
+
+
+class SmallOldConfig(BaseModel):
+    """The "Small & Old" tab: small PRs opened a while ago that nobody touched.
+
+    A filter over what the poller already keeps, so there is nothing for
+    ``enabled`` to protect but the tab itself.
+    """
+
+    enabled: bool = True
+    #: Largest diff that counts as small, ``additions + deletions``.
+    max_lines: int = Field(default=50, ge=1)
+    #: Opened at least this many days ago.
+    min_age_days: int = Field(default=30, ge=0)
+    #: No comment or review from anyone but the author (bots aside) in this
+    #: many days. A PR nobody ever looked at always qualifies.
+    quiet_days: int = Field(default=30, ge=0)
+
+
+class SeekingReviewConfig(BaseModel):
+    """The "Asking for Review" tab: the author keeps asking, nobody answers.
+
+    An ask is an author comment that reads as a request for eyes ("gentle
+    ping", "PTAL", "could someone take a look") or @-names somebody. Any
+    comment or review from another person answers every ask before it.
+    """
+
+    enabled: bool = True
+    #: Unanswered asks needed. 2 keeps only authors who asked again.
+    min_asks: int = Field(default=1, ge=1)
+    #: Days since the first unanswered ask.
+    min_wait_days: int = Field(default=7, ge=0)
+
+
+class AttentionConfig(BaseModel):
+    """Who has looked at a PR and who is asking (scoring/attention.py)."""
+
+    small_old: SmallOldConfig = Field(default_factory=SmallOldConfig)
+    seeking_review: SeekingReviewConfig = Field(default_factory=SeekingReviewConfig)
+    #: Extra logins that are not a person looking at the PR: a CI account, a
+    #: triage bot with an ordinary user account. ``[bot]`` apps and the common
+    #: ones are known already. Their comments are not "eyes", and an @-mention
+    #: of one is not an ask.
+    ignore_logins: list[str] = Field(default_factory=list)
+
+    @field_validator("ignore_logins")
+    @classmethod
+    def logins_normalised(cls, v: list[str]) -> list[str]:
+        cleaned = [login.strip().lstrip("@") for login in v]
+        return [login for login in cleaned if login]
 
 
 class TeamConfig(BaseModel):
@@ -3317,6 +3368,7 @@ class OperatorConfig(BaseModel):
     review_worthiness: ReviewWorthinessConfig = Field(default_factory=ReviewWorthinessConfig)
     merge_intent: MergeIntentConfig = Field(default_factory=MergeIntentConfig)
     team: TeamConfig = Field(default_factory=TeamConfig)
+    attention: AttentionConfig = Field(default_factory=AttentionConfig)
     # Multiple LLM backends can run in parallel. Each produces findings
     # independently; results are combined and deduped via anti-patterns.
     llm_backends: list[LLMBackendConfig] = Field(default_factory=list)

@@ -2071,6 +2071,8 @@ Django. Responsive (mobile-first). htmx for interactivity, minimal JS. SQLite de
 
 **My Team:** Open PRs authored by the logins in operator.yaml's `team.members`, most recently updated first. A filter rather than a routing queue, so a teammate's PR also stays in whatever queue it was routed to. The watcher counts a teammate-authored PR as "involved", so it is refreshed within a minute of moving (author only: a teammate's review requests don't spend the per-check refresh budget).
 
+**Small & Old / Asking for Review:** Two "To review" tabs for PRs nobody is looking at, both filters rather than routing queues, both read from one per-PR record (`scoring/attention.py`) of who commented or reviewed besides the author (bots aside) and which of the author's asks ("gentle ping", "PTAL", an @-mention) have had no reply since. *Small & Old*: at most `attention.small_old.max_lines` changed lines, opened `min_age_days` ago, no reviewer activity in `quiet_days`. *Asking for Review*: at least `attention.seeking_review.min_asks` unanswered asks, the first `min_wait_days` old; longest wait first. Age is compared at page load, so a PR ages in without a refresh.
+
 **Queue Tabs:**
 - Review queue (default) — standard PR review
 - Almost Ready to Merge — PRs that probably deserve an LGTM or a merge, ranked by readiness; per-PR panel with LGTM / Merge / Ask to rebase (flaky CI) / Not ready (with reason, remembered)

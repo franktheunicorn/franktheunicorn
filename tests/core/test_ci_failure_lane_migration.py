@@ -1,4 +1,4 @@
-"""The 0099 backfill: rows classified before ``lane`` existed land in the right tab."""
+"""The 0100 backfill: rows classified before ``lane`` existed land in the right tab."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from django.apps import apps
 from franktheunicorn.core.models import CIFailureAssessment
 from tests.factories import CIFailureAssessmentFactory
 
-_MIGRATION = import_module("franktheunicorn.core.migrations.0099_cifailureassessment_lane")
+_MIGRATION = import_module("franktheunicorn.core.migrations.0100_cifailureassessment_lane")
 
 
 @pytest.mark.django_db
@@ -40,8 +40,8 @@ def test_backfill_reads_the_lane_off_the_stored_findings() -> None:
 
 
 @pytest.mark.django_db
-def test_0100_moves_base_branch_breakages_out_of_the_flakes() -> None:
-    split = import_module("franktheunicorn.core.migrations.0100_cifailureassessment_lane_base")
+def test_0101_moves_base_branch_breakages_out_of_the_flakes() -> None:
+    split = import_module("franktheunicorn.core.migrations.0101_cifailureassessment_lane_base")
 
     def row(lane: str, *causes: str) -> CIFailureAssessment:
         made: CIFailureAssessment = CIFailureAssessmentFactory(
