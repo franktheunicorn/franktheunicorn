@@ -41,7 +41,9 @@ from django.views.decorators.http import require_POST
 from franktheunicorn.config.models import AttentionConfig
 from franktheunicorn.core.committers import committers_for_pr
 from franktheunicorn.core.models import (
+    CI_BAD_BASE_QUEUE,
     CI_FAILURES_QUEUE,
+    CI_FLAKES_QUEUE,
     FORK_SETUP_QUEUE,
     ZOMBIE_QUEUE,
     AgentFeedback,
@@ -118,6 +120,17 @@ AREAS_OF_INTEREST_QUEUE = "areas-of-interest"
 #: teammate's PR shows here as well as wherever it was routed.
 MY_TEAM_QUEUE = "my-team"
 
+#: The three CI-failure tabs and the ``CIFailureAssessment.lane`` each lists.
+#: One set of rows (review/ci_failure.py) split on whether anything is the
+#: author's to change: ``ci-failures`` keeps the real, the unclear and the
+#: not-yet-read; of the rest, ``ci-bad-base`` the ones red because the base
+#: branch was (rebase once it is fixed) and ``ci-flakes`` the plain flakes.
+CI_FAILURE_LANES: dict[str, str] = {
+    CI_FAILURES_QUEUE: CIFailureAssessment.LANE_REAL,
+    CI_BAD_BASE_QUEUE: CIFailureAssessment.LANE_BASE,
+    CI_FLAKES_QUEUE: CIFailureAssessment.LANE_FLAKE,
+}
+
 #: The "Small & Old" and "Asking for Review" tab keys (scoring/attention.py)
 #: are not ``PullRequest.queue`` values either. Both filter open PRs on who has
 #: looked and who has asked, against the clock at page load: a small diff
@@ -159,13 +172,18 @@ QUEUE_TABS: list[dict[str, str]] = [
     },
     {"key": "new-contributor", "label": "New Contributors", "group": "review"},
     {"key": "ai-generated", "label": "AI-Generated", "group": "review"},
+    # Open PRs whose CI is red on their current head, each with a drafted
+    # comment for the author (review/ci_failure.py), in three tabs: failures
+    # that look real (or that nobody has read yet), ones that failed because
+    # the base branch was broken, and likely flakes. All cut across the routing queues like
+    # almost-ready does; index() attaches the per-PR panel. Under "To review"
+    # because each row is a draft waiting on the operator, like a review is.
+    {"key": CI_FAILURES_QUEUE, "label": "CI: Real Failures", "group": "review"},
+    {"key": CI_BAD_BASE_QUEUE, "label": "CI: Bad Base", "group": "review"},
+    {"key": CI_FLAKES_QUEUE, "label": "CI: Likely Flakes", "group": "review"},
     {"key": ALMOST_READY_QUEUE, "label": "Almost Ready to Merge", "group": "merge"},
     {"key": "intending-to-merge", "label": "Intending to Merge", "group": "merge"},
     {"key": "backport", "label": "Backports", "group": "merge"},
-    # Open PRs whose CI is red on their current head, each with a drafted
-    # comment for the author (review/ci_failure.py). Cuts across the routing
-    # queues like almost-ready does; index() attaches the per-PR panel.
-    {"key": CI_FAILURES_QUEUE, "label": "CI Failures", "group": "ci"},
     # Open PRs whose CI never ran: the author's fork needs a setting changed
     # (Actions off, a PR from fork master, a branch too old for the build
     # workflow), or upstream runs wait for a maintainer (review/fork_setup.py).
@@ -297,10 +315,11 @@ def _queue_members_q(queue: str, readiness_off: Q | None = None, team: Sequence[
         if readiness_off is not None:
             q &= ~readiness_off
         return q
-    if queue == CI_FAILURES_QUEUE:
+    if queue in CI_FAILURE_LANES:
         # Open, still red on the head the assessment describes, and not yet
-        # posted or dismissed — see CIFailureAssessment.queue_q.
-        return CIFailureAssessment.queue_q()
+        # posted or dismissed, in this tab's lane — see
+        # CIFailureAssessment.queue_q.
+        return CIFailureAssessment.queue_q(CI_FAILURE_LANES[queue])
     if queue == FORK_SETUP_QUEUE:
         # Diagnosed on the current head, with a comment or an approval still
         # to do — see ForkSetupAssessment.queue_q.
@@ -507,10 +526,10 @@ def index(request: HttpRequest) -> HttpResponse:
                 f"{project_row.full_name}: {line}" for line in learned_rules_summary(project_row)
             )
 
-    # The CI Failures tab carries its own per-PR panel too: what failed, whose
-    # problem it looks like, and the drafted comment with its buttons.
+    # The two CI-failure tabs carry their own per-PR panel too: what failed,
+    # whose problem it looks like, and the drafted comment with its buttons.
     ci_failure_tab: dict[str, object] = {}
-    if queue == CI_FAILURES_QUEUE:
+    if queue in CI_FAILURE_LANES:
         operator_username = _operator_username()
         pr_ids = [pr.pk for pr in pr_list]
         rows = {
@@ -532,6 +551,7 @@ def index(request: HttpRequest) -> HttpResponse:
                 in_flight=pr.pk in classify_in_flight,
             )
         ci_failure_tab = _ci_failure_tab_context()
+        ci_failure_tab["lane"] = CI_FAILURE_LANES[queue]
 
     # The Fork Setup tab: the diagnosis, the drafted comment, the approval button.
     fork_setup_tab: dict[str, object] = {}
@@ -618,6 +638,9 @@ def index(request: HttpRequest) -> HttpResponse:
             "security_findings_queue": SECURITY_FINDINGS_QUEUE,
             "areas_of_interest_queue": AREAS_OF_INTEREST_QUEUE,
             "ci_failures_queue": CI_FAILURES_QUEUE,
+            "ci_flakes_queue": CI_FLAKES_QUEUE,
+            "ci_bad_base_queue": CI_BAD_BASE_QUEUE,
+            "is_ci_failure_tab": queue in CI_FAILURE_LANES,
             "ci_failure_tab": ci_failure_tab,
             "fork_setup_queue": FORK_SETUP_QUEUE,
             "fork_setup_tab": fork_setup_tab,
@@ -676,7 +699,7 @@ def _queue_ordering(queue: str) -> tuple[str | OrderBy, ...]:
         # so this is also "most recently closed first", which is the order a
         # revival is cheap in. Interest scores are 0 on closed rows anyway.
         return ("-zombie_assessment__created_at", "-number")
-    if queue == CI_FAILURES_QUEUE:
+    if queue in CI_FAILURE_LANES:
         # The ones with a draft to read first, most recently classified on top;
         # then what is still waiting for the worker, by upstream activity.
         return (F("ci_failure__classified_at").desc(nulls_last=True), "-github_updated_at")
@@ -1246,8 +1269,11 @@ def _ci_failure_context(
     edit away.
     """
     from franktheunicorn.review.ci_failure import (
+        base_state,
+        compose_rebase_request,
         compose_update_comment,
         findings_from,
+        rebase_commands,
         update_branch_helps,
     )
 
@@ -1268,7 +1294,25 @@ def _ci_failure_context(
     op = operator_username.lower()
     findings = findings_from(row.failures) if row is not None else []
     update_helps = row is not None and row.is_classified and update_branch_helps(findings)
+    # A run that failed because the base branch was broken: whether the base
+    # has been fixed since (read live off the branch-CI incidents), the
+    # "please rebase" comment, and the commands to do it by hand. Only while
+    # nothing else on the row is the author's, or the rebase is not the answer.
+    base = base_state(findings, pr.base_branch) if update_helps else None
     return {
+        "base": base,
+        "rebase_body": (
+            compose_rebase_request(
+                findings,
+                author=pr.author,
+                head_sha=row.head_sha,
+                base_branch=pr.base_branch,
+                state=base,
+            )
+            if base is not None and row is not None
+            else ""
+        ),
+        "rebase_commands": rebase_commands(pr) if base is not None else [],
         "row": row,
         "findings": findings,
         # Merging the base in answers every finding: offer to do it for the
@@ -1327,6 +1371,18 @@ def _ci_failure_response(
     )
 
 
+def _ci_failure_back(request: HttpRequest) -> str:
+    """Where a CI-failure toolbar button returns to: the tab it was pressed on.
+
+    The form names its tab in ``queue``; anything that is not one of the two
+    CI-failure tabs goes to the real-failures one.
+    """
+    queue = request.POST.get("queue", "")
+    if queue not in CI_FAILURE_LANES:
+        queue = CI_FAILURES_QUEUE
+    return f"{reverse('dashboard:index')}?queue={queue}"
+
+
 def _ci_failure_tab_context() -> dict[str, object]:
     """What the CI Failures tab says above its rows: which projects classify on
     their own, what is in flight, and whether a model is there for the failures
@@ -1363,7 +1419,7 @@ def ci_failure_scan(request: HttpRequest) -> HttpResponse:
     """
     from franktheunicorn.review.ci_failure import run_pass
 
-    back = f"{reverse('dashboard:index')}?queue={CI_FAILURES_QUEUE}"
+    back = _ci_failure_back(request)
     results = run_pass(_project_configs_by_name().values(), only_enabled=False)
     failing = sum(r.failing for r in results)
     queued = sum(r.queued for r in results)
@@ -1523,7 +1579,7 @@ def ci_failure_requeue_all(request: HttpRequest) -> HttpResponse:
     """
     from franktheunicorn.review.ci_failure import requeue_all
 
-    back = f"{reverse('dashboard:index')}?queue={CI_FAILURES_QUEUE}"
+    back = _ci_failure_back(request)
     results = requeue_all(_project_configs_by_name().values())
     queued = sum(r.queued for r in results)
     reset = sum(r.reset for r in results)
