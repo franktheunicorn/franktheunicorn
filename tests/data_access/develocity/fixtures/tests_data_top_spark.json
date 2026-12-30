@@ -1,0 +1,126 @@
+{
+ "_recorded": "GET https://develocity.apache.org/tests-data/top?rootProjectNames=spark&sortField=FAILED&timeZoneId=UTC&startTimeMin=1795000000000&startTimeMax=1798600000000 on 2026-12-29, anonymous. Every dataPoints list cut to its last two entries; nothing else changed.",
+ "data": {
+  "warningBannerMessage": null,
+  "matchesAnyBuilds": true,
+  "totalBuildCount": 70,
+  "failedOutcomeTrend": {
+   "name": "FAILED",
+   "dataPoints": [
+    {
+     "startTimestamp": 1798502400000,
+     "endTimestamp": 1798588799999,
+     "count": 2
+    },
+    {
+     "startTimestamp": 1798588800000,
+     "endTimestamp": 1798675199999,
+     "count": 0
+    }
+   ],
+   "total": 2
+  },
+  "flakyOutcomeTrend": {
+   "name": "FLAKY",
+   "dataPoints": [
+    {
+     "startTimestamp": 1798502400000,
+     "endTimestamp": 1798588799999,
+     "count": 0
+    },
+    {
+     "startTimestamp": 1798588800000,
+     "endTimestamp": 1798675199999,
+     "count": 0
+    }
+   ],
+   "total": 0
+  },
+  "topTests": {
+   "tests": [
+    {
+     "name": "org.apache.spark.deploy.master.RecoverySuite",
+     "outcomeTrend": {
+      "dataPoints": [
+       {
+        "startTimestamp": 1798502400000,
+        "endTimestamp": 1798588799999,
+        "outcomeDistribution": {
+         "failed": 1,
+         "flaky": 0,
+         "passed": 1,
+         "notSelected": 0,
+         "skipped": 0,
+         "total": 2
+        }
+       },
+       {
+        "startTimestamp": 1798588800000,
+        "endTimestamp": 1798675199999,
+        "outcomeDistribution": {
+         "failed": 0,
+         "flaky": 0,
+         "passed": 0,
+         "notSelected": 0,
+         "skipped": 0,
+         "total": 0
+        }
+       }
+      ],
+      "totalDistribution": {
+       "failed": 1,
+       "flaky": 0,
+       "passed": 1,
+       "notSelected": 0,
+       "skipped": 0,
+       "total": 2
+      }
+     },
+     "meanWallClockDuration": 2041
+    },
+    {
+     "name": "org.apache.spark.sql.execution.python.ArrowColumnarPythonUDFPipelinedSuite",
+     "outcomeTrend": {
+      "dataPoints": [
+       {
+        "startTimestamp": 1798502400000,
+        "endTimestamp": 1798588799999,
+        "outcomeDistribution": {
+         "failed": 1,
+         "flaky": 0,
+         "passed": 19,
+         "notSelected": 0,
+         "skipped": 0,
+         "total": 20
+        }
+       },
+       {
+        "startTimestamp": 1798588800000,
+        "endTimestamp": 1798675199999,
+        "outcomeDistribution": {
+         "failed": 0,
+         "flaky": 0,
+         "passed": 0,
+         "notSelected": 0,
+         "skipped": 0,
+         "total": 0
+        }
+       }
+      ],
+      "totalDistribution": {
+       "failed": 1,
+       "flaky": 0,
+       "passed": 19,
+       "notSelected": 0,
+       "skipped": 0,
+       "total": 20
+      }
+     },
+     "meanWallClockDuration": 694
+    }
+   ],
+   "__typename": "UiTestList"
+  },
+  "allTestNames": []
+ }
+}

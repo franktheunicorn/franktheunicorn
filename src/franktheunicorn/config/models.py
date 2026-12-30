@@ -1664,6 +1664,66 @@ class CIFailureConfig(BaseModel):
         return v
 
 
+class DevelocityConfig(BaseModel):
+    """Test history from a Develocity server, as flake evidence.
+
+    ``data_access/develocity``. Develocity (https://develocity.apache.org for
+    ASF projects) keeps the outcome of every test class in every build that
+    published a build scan. A project whose own CI publishes them has, there,
+    the one thing a PR's log cannot say: how the failed suite has been doing
+    on the base branch without this change. The CI Failures queue reads it for
+    a failed test the PR did not touch, and the Branch CI dig shows it to the
+    model.
+
+    One source among several, and an incomplete one: only builds that
+    published a scan are there (for Spark, the sbt jobs of apache/spark's own
+    runs on master — no PySpark, no fork PR builds, no release line older than
+    the one that started publishing), so "not listed" never means "does not
+    flake". Off unless a project turns it
+    on, because it only works where the project publishes scans.
+    """
+
+    enabled: bool = False
+    server: str = "https://develocity.apache.org"
+    # The root project name builds are published under. Empty: the repo name.
+    project: str = ""
+    # Environment variable holding a Develocity access key. With one, the
+    # documented API (/api/tests/containers) is asked first; without, or when
+    # it refuses, the same JSON the server's public Tests dashboard reads.
+    access_key_env: str = "DEVELOCITY_ACCESS_KEY"
+    # How far back to count, in days.
+    window_days: int = 14
+    # The build tag that names the branch a build ran on; ``{branch}`` is the
+    # PR's base branch. Spark tags its scans with the branch name.
+    branch_tag: str = "{branch}"
+    # Tags every counted build must also carry (``CI`` keeps local builds out).
+    tags: list[str] = Field(default_factory=lambda: ["CI"])
+    # A suite must have failed (or been retried, Develocity's "flaky") in at
+    # least this many base-branch builds in the window to count as evidence.
+    min_failures: int = 1
+    # One read per project and branch is kept this long.
+    cache_minutes: int = 30
+
+    @field_validator("server")
+    @classmethod
+    def server_is_https_url(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if v and not v.startswith(("https://", "http://")):
+            msg = "develocity.server must be a URL (https://develocity.example.org)"
+            raise ValueError(msg)
+        return v
+
+    @model_validator(mode="after")
+    def numbers_positive(self) -> DevelocityConfig:
+        if self.window_days <= 0 or self.min_failures <= 0 or self.cache_minutes < 0:
+            msg = "develocity: window_days and min_failures must be positive, cache_minutes >= 0"
+            raise ValueError(msg)
+        if self.enabled and not self.server:
+            msg = "develocity.enabled needs develocity.server"
+            raise ValueError(msg)
+        return self
+
+
 DEFAULT_FORK_SETUP_INTRO = (
     "Hi @{author}, thanks for the PR! CI has not run on the latest commit (`{sha}`) yet, "
     "and it looks like the fix is a settings change rather than a code change:"
@@ -4239,6 +4299,10 @@ class ProjectConfig(BaseModel):
     # author. The automatic pass is opt-in; the buttons are not (see
     # CIFailureConfig).
     ci_failure: CIFailureConfig = Field(default_factory=CIFailureConfig)
+    # Test history from a Develocity server as flake evidence for the CI
+    # Failures queue and the Branch CI dig. Off unless the project publishes
+    # build scans somewhere (see DevelocityConfig).
+    develocity: DevelocityConfig = Field(default_factory=DevelocityConfig)
     # The "Fork Setup" queue: PRs whose CI never ran because the author's fork
     # needs a settings change, or whose upstream workflow runs wait for a
     # maintainer's approval (see ForkSetupConfig).

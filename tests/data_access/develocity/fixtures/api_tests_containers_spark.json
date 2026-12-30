@@ -1,0 +1,29 @@
+{
+ "_recorded": "Not recorded: /api/tests/containers needs an access key this project does not have. Written from the response schema (TestsResponse) in Develocity's published OpenAPI spec, develocity-2024.3-api.yaml, with the two Spark classes the dashboard showed on 2026-12-29.",
+ "content": [
+  {
+   "name": "org.apache.spark.deploy.master.RecoverySuite",
+   "workUnits": null,
+   "outcomeDistribution": {
+    "passed": 1,
+    "failed": 1,
+    "skipped": 0,
+    "flaky": 0,
+    "notSelected": 0,
+    "total": 2
+   }
+  },
+  {
+   "name": "org.apache.spark.sql.execution.python.ArrowColumnarPythonUDFPipelinedSuite",
+   "workUnits": null,
+   "outcomeDistribution": {
+    "passed": 19,
+    "failed": 1,
+    "skipped": 0,
+    "flaky": 0,
+    "notSelected": 0,
+    "total": 20
+   }
+  }
+ ]
+}

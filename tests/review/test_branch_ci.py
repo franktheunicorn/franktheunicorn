@@ -1095,6 +1095,29 @@ class TestBuildPrompt:
         assert "About the suspects: 2 older commits not read" in user
         assert f"Diff of {C1}" in user
 
+    def test_develocity_counts_say_the_red_runs_are_included(self, spark: Project) -> None:
+        from franktheunicorn.data_access.develocity import TestOutcomeReport, TestOutcomes
+
+        incident = BranchCIIncidentFactory(
+            series=BranchCISeriesFactory(project=spark, branch="master", target_branch="branch-4.2")
+        )
+        failures = [
+            _failure("sql", log="[error] Failed tests:\n[error] \torg.apache.spark.sql.JoinSuite")
+        ]
+        report = TestOutcomeReport(
+            window_days=14,
+            tests=(TestOutcomes("org.apache.spark.sql.JoinSuite", failed=2, passed=38),),
+        )
+        kwargs: dict[str, Any] = {"suspects": [], "diffs": {}, "history": {}, "spark": True}
+        system, user = build_prompt(incident, failures, develocity=report, **kwargs)
+        assert (
+            "Develocity, branch-4.2 CI builds, last 14 days (this incident's red runs "
+            "included): JoinSuite failed in 2 of 40 builds"
+        ) in user
+        assert 'A "Develocity" line' in system
+        _system, without = build_prompt(incident, failures, **kwargs)
+        assert "Develocity" not in without
+
     def test_no_spark_notes_elsewhere(self, db: Any) -> None:
         project = ProjectFactory(owner="holdenk", repo="app")
         incident = BranchCIIncidentFactory(series=BranchCISeriesFactory(project=project))

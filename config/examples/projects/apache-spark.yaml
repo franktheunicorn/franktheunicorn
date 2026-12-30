@@ -842,6 +842,33 @@ ci_failure:
   # comment_intro: "Hi @{author}, thanks for the PR! CI is failing on `{sha}`. ..."
   # comment_outro: "Pushing to the PR branch re-runs CI. ..."
 
+# Develocity — test history as flake evidence (data_access/develocity). The ASF
+# runs a Develocity server at https://develocity.apache.org and apache/spark's
+# own CI publishes its sbt builds there, tagged with the branch. When a suite
+# fails on a PR that does not touch it, frank asks how that suite has been
+# doing on the base branch's own builds: "failed in 2 of the 40 builds that ran
+# it" makes the draft a flake (re-run), never passing there makes it "broken on
+# master, not yours", and the counts are shown to the model for what no rule
+# explains (the Branch CI dig sees them too). One read per branch per
+# cache_minutes; no key needed, the server's Tests dashboard is public.
+#
+# One source, and an incomplete one: only builds that published a scan are
+# there — the sbt jobs of master (no PySpark, no fork PR builds, no release
+# line older than the one that started publishing), and only as far back as
+# the server keeps them. A suite it does not list has not been shown stable.
+develocity:
+  enabled: true
+  server: https://develocity.apache.org
+  project: spark                # root project name on the server (default: the repo name)
+  window_days: 14               # how far back to count
+  branch_tag: "{branch}"        # the build tag naming the branch; Spark uses the bare name
+  tags: ["CI"]                  # every counted build also carries these (keeps local builds out)
+  min_failures: 1               # failed base-branch builds before a suite counts as evidence
+  cache_minutes: 30
+  # With an access key the documented API (/api/tests/containers) is asked
+  # first; without one, or when it refuses, the dashboard's own JSON.
+  # access_key_env: DEVELOCITY_ACCESS_KEY
+
 # Fork Setup queue — PRs whose CI never ran (review/fork_setup.py). Spark runs a
 # PR's tests in the contributor's fork and mirrors the run onto the PR as the
 # `Build` check; with no usable run, that check is "PR build setup requires
