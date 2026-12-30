@@ -192,6 +192,26 @@ class TestBranchHistory:
         assert report is not None and report.tests == ()
         assert "answering again" in caplog.text
 
+    def test_classes_under_min_failures_are_not_handed_to_any_reader(
+        self, make_client: Callable[[Handler], httpx.Client], requests_seen: list[httpx.Request]
+    ) -> None:
+        def entry(name: str, failed: int) -> dict[str, object]:
+            total = {"failed": failed, "flaky": 0, "passed": 10}
+            return {"name": name, "outcomeTrend": {"totalDistribution": total}}
+
+        body = {
+            "data": {"topTests": {"tests": [entry("a.OnceSuite", 1), entry("a.OftenSuite", 3)]}}
+        }
+        client = make_client(lambda request: httpx.Response(200, json=body))
+        strict = branch_history(_spark(min_failures=2), "master", client=client)
+        assert strict is not None
+        assert [t.name for t in strict.tests] == ["a.OftenSuite"]
+        # Same cached read, a project with the default threshold sees both.
+        lenient = branch_history(_spark(), "master", client=client)
+        assert lenient is not None
+        assert [t.name for t in lenient.tests] == ["a.OftenSuite", "a.OnceSuite"]
+        assert len(requests_seen) == 1
+
     def test_tags_and_project_are_configurable(self) -> None:
         pc = _spark(branch_tag="branch:{branch}", tags=["CI", "Linux", "CI", " "])
         assert branch_tags(pc, "master") == ("branch:master", "CI", "Linux")

@@ -13,6 +13,7 @@ import logging
 import os
 import threading
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import httpx
@@ -64,7 +65,7 @@ def branch_history(
     with _lock:
         cached = _cache.get(key)
         if cached is not None and cached[0] > now:
-            return cached[1]
+            return _evidence(cached[1], cfg.min_failures)
     report: TestOutcomeReport | None = None
     error = ""
     try:
@@ -104,7 +105,18 @@ def branch_history(
         len(report.tests),
         f" in {report.build_count} build(s)" if report.build_count is not None else "",
     )
-    return report
+    return _evidence(report, cfg.min_failures)
+
+
+def _evidence(report: TestOutcomeReport | None, min_failures: int) -> TestOutcomeReport | None:
+    """*report* without the classes that failed in fewer than *min_failures* builds.
+
+    Cut here, at the one door, so every reader honours the project's threshold:
+    the rule layer and the lines shown to a model alike.
+    """
+    if report is None or min_failures <= 1:
+        return report
+    return replace(report, tests=tuple(t for t in report.tests if t.bad >= min_failures))
 
 
 def _read(key: _Key, access_key: str, client: httpx.Client | None) -> TestOutcomeReport:
