@@ -270,6 +270,8 @@ def read_attention(
     """
     ignored = list(ignore)
     author_key = author.lower()
+    # A bot's own comments on its own PR are not somebody asking for eyes.
+    author_is_bot = is_bot({"login": author}, ignored)
     events: list[tuple[datetime, str, str, Mapping[str, Any]]] = []
     for comment in comments:
         when = _parse(comment.get("created_at"))
@@ -293,6 +295,8 @@ def read_attention(
         user = user if isinstance(user, Mapping) else None
         login = str((user or {}).get("login") or "")
         if login.lower() == author_key:
+            if author_is_bot:
+                continue
             ask = classify_ask(body, author=author, ignore=ignored)
             if ask is not None:
                 asks_total += 1
@@ -331,22 +335,28 @@ def apply_attention(pr: PullRequest, attention: Attention) -> None:
     pr.attention_read_at = timezone.now()
 
 
-def _waiting_for_a_reviewer_q() -> Q:
+def _waiting_for_a_reviewer_q(ignore: Iterable[str] = ()) -> Q:
     """Open, read, and not something another tab already owns.
 
     Drafts and WIP are not asking for a review yet; the operator's own PRs are
-    "Your PRs"; a bot's PR is nobody waiting.
+    "Your PRs"; a bot's PR is nobody waiting — a ``[bot]`` app, one of
+    :data:`KNOWN_BOTS`, or a login in *ignore* (``attention.ignore_logins``).
     """
     from franktheunicorn.core.models import PullRequest
 
+    by_bot = Q(author__iendswith="[bot]")
+    for login in sorted({*KNOWN_BOTS, *(i.lower() for i in ignore)}):
+        by_bot |= Q(author__iexact=login)
     return (
         Q(state="open", is_draft=False, is_operator_pr=False, attention_read_at__isnull=False)
         & ~PullRequest.queue_filter("wip")
-        & ~Q(author__iendswith="[bot]")
+        & ~by_bot
     )
 
 
-def small_old_q(config: SmallOldConfig, now: datetime | None = None) -> Q:
+def small_old_q(
+    config: SmallOldConfig, now: datetime | None = None, *, ignore: Iterable[str] = ()
+) -> Q:
     """Rows of the "Small & Old" tab.
 
     Small is ``additions + deletions`` between 1 and ``max_lines`` (0 lines is
@@ -360,7 +370,7 @@ def small_old_q(config: SmallOldConfig, now: datetime | None = None) -> Q:
     now = now or timezone.now()
     quiet_since = now - timedelta(days=config.quiet_days)
     return (
-        _waiting_for_a_reviewer_q()
+        _waiting_for_a_reviewer_q(ignore)
         & Q(merge_intent="")
         & Q(additions__gte=1 - F("deletions"), additions__lte=config.max_lines - F("deletions"))
         & Q(github_created_at__lte=now - timedelta(days=config.min_age_days))
@@ -371,7 +381,9 @@ def small_old_q(config: SmallOldConfig, now: datetime | None = None) -> Q:
     )
 
 
-def seeking_review_q(config: SeekingReviewConfig, now: datetime | None = None) -> Q:
+def seeking_review_q(
+    config: SeekingReviewConfig, now: datetime | None = None, *, ignore: Iterable[str] = ()
+) -> Q:
     """Rows of the "Asking for Review" tab.
 
     At least ``min_asks`` unanswered asks, the oldest of them at least
@@ -381,7 +393,7 @@ def seeking_review_q(config: SeekingReviewConfig, now: datetime | None = None) -
     if not config.enabled:
         return Q(pk__in=[])
     now = now or timezone.now()
-    return _waiting_for_a_reviewer_q() & Q(
+    return _waiting_for_a_reviewer_q(ignore) & Q(
         author_ask_count__gte=config.min_asks,
         author_first_ask_at__lte=now - timedelta(days=config.min_wait_days),
     )
