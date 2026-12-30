@@ -55,7 +55,7 @@ from datetime import datetime, timedelta
 from fnmatch import fnmatch
 from typing import TYPE_CHECKING
 
-from django.db.models import F
+from django.db.models import F, QuerySet
 from django.utils import timezone
 
 from franktheunicorn.config.models import BRANCH_CI_CAUSES, CI_FAILURE_CATEGORIES
@@ -1397,8 +1397,8 @@ def dig_incident(
 # --------------------------------------------------------------------------
 
 
-def open_breakages(project: Project, branch: str) -> list[BranchCIIncident]:
-    """Open incidents of *project* whose series builds *branch*.
+def breakages_on(project: Project, branch: str) -> QuerySet[BranchCIIncident]:
+    """Incidents of *project*, any status, whose series builds *branch*.
 
     "Builds", not "runs on": Spark's "Build (branch-3.5, ...)" nightly runs on
     master and breaks branch-3.5, so a backport PR into branch-3.5 is the one
@@ -1407,15 +1407,19 @@ def open_breakages(project: Project, branch: str) -> list[BranchCIIncident]:
     from django.db.models import Q
 
     if not branch:
-        return []
-    return list(
-        BranchCIIncident.objects.filter(project=project, status="open")
+        return BranchCIIncident.objects.none()
+    return (
+        BranchCIIncident.objects.filter(project=project)
         .filter(
             Q(series__target_branch=branch) | Q(series__target_branch="", series__branch=branch)
         )
         .select_related("series")
-        .order_by("-created_at")
     )
+
+
+def open_breakages(project: Project, branch: str) -> list[BranchCIIncident]:
+    """Open incidents of *project* whose series builds *branch*, newest first."""
+    return list(breakages_on(project, branch).filter(status="open").order_by("-created_at"))
 
 
 def breakage_for(

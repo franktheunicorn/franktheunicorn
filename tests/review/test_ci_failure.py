@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
@@ -41,6 +42,7 @@ from franktheunicorn.review.ci_failure import (
     evidence_lines,
     failed_tests,
     fallback_finding,
+    lane_for,
     merge_findings,
     overall_cause,
     parse_model_findings,
@@ -518,6 +520,18 @@ class TestMergeFindings:
         assert overall_cause([_finding("a"), _finding("b", category="lint")]) == "pr"
         assert overall_cause([_finding("a"), _finding("b", cause="flake")]) == "mixed"
 
+    def test_lane_is_real_unless_nothing_is_the_authors(self) -> None:
+        flake, base = _finding("a", cause="flake"), _finding("b", cause="pre-existing")
+        assert lane_for([flake]) == "flake"
+        assert lane_for([base]) == "base"
+        # A re-run answers the flake, not the broken base: the row needs the rebase.
+        assert lane_for([flake, base]) == "base"
+        assert lane_for([flake, _finding("c")]) == "real"
+        assert lane_for([base, _finding("c")]) == "real"
+        assert lane_for([_finding("c", cause="unknown")]) == "real"
+        assert lane_for([_finding("c", cause="setup")]) == "real"
+        assert lane_for([]) == "real"
+
     def test_round_trips_through_the_stored_shape(self) -> None:
         finding = _finding("a", step="Run tests", evidence="x", source="llm", url="u", rule="r")
         assert Finding.from_dict(finding.to_dict()) == finding
@@ -881,10 +895,11 @@ class TestSyncAndQueue:
 
     def test_a_resolved_row_that_is_red_again_is_reset(self, spark: Project) -> None:
         pr = _red_pr(spark)
-        row = CIFailureAssessmentFactory(pull_request=pr, status="resolved")
+        row = CIFailureAssessmentFactory(pull_request=pr, status="resolved", lane="flake")
         assert sync_candidates(spark, SPARK).repinned == 1
         row.refresh_from_db()
         assert row.status == "unclassified"
+        assert row.lane == ""  # back with the unread ones until it is classified again
 
     def test_a_dismissal_for_this_head_is_left_alone(self, spark: Project) -> None:
         pr = _red_pr(spark)
@@ -965,6 +980,7 @@ class TestClassify:
         assert backend.calls == []
         assert client.diff_calls == 0
         assert (row.status, row.cause, row.categories) == ("classified", "pr", ["lint"])
+        assert row.lane == "real"
         assert row.backend_used == ""
         assert row.attempts == 1
         assert "./dev/lint-scala" in row.comment_body
@@ -1147,6 +1163,7 @@ class TestClassify:
         classify(row, SPARK, client, CannedLLMBackend("unused"))
         row.refresh_from_db()
         assert (row.cause, row.categories) == ("pre-existing", ["base-broken"])
+        assert row.lane == "base"
 
     def test_a_draft_that_matches_an_anti_pattern_is_flagged_not_dropped(
         self, spark: Project
@@ -1648,6 +1665,12 @@ class TestTestLayer:
         )
         assert "Nothing to change in the PR" in finding.remediation
         assert "Re-run" not in finding.remediation
+        # Main's lanes: broken on the base branch belongs in the Bad Base tab,
+        # an intermittent failure there in Likely Flakes.
+        assert ci_failure.lane_for([finding]) == CIFailureAssessment.LANE_BASE
+        flaky = _rules(_report(_STATE_SUITE), develocity=_develocity(failed=2, passed=38))
+        assert flaky is not None
+        assert ci_failure.lane_for([flaky]) == CIFailureAssessment.LANE_FLAKE
 
     def test_two_failures_out_of_two_are_too_few_to_call_the_branch_broken(self) -> None:
         finding = _rules(_report(_STATE_SUITE), develocity=_develocity(failed=2, passed=0))
@@ -1869,6 +1892,112 @@ class TestBranchCIBreakage:
         assert "since `badbadb`" in finding.summary
         # The suspected culprit is the maintainer's lead, not the PR author's business.
         assert "c0ffee" not in row.comment_body
+
+    def test_once_the_base_is_green_a_reclassification_says_rebase_now(
+        self, spark: Project
+    ) -> None:
+        """The head has not moved: it is still red for the reason it was, and now fixable."""
+        incident = self._incident(spark)
+        row = CIFailureAssessmentFactory(pull_request=_red_pr(spark, base_branch="branch-3.5"))
+        client = _FakeClient(failures=[_job(SQL_JOB, "Run tests", "[info] - x *** FAILED ***")])
+        classify(row, SPARK, client, None)
+        incident.status = "resolved"
+        incident.resolved_sha = "f1xed0123456"
+        incident.resolved_at = timezone.now()
+        incident.save()
+
+        backend = CannedLLMBackend("must not be asked")
+        classify(row, SPARK, client, backend)
+        row.refresh_from_db()
+        assert backend.calls == []
+        (finding,) = ci_failure.findings_from(row.failures)
+        assert finding.cause == "pre-existing"
+        assert finding.branch_incident_id == incident.pk
+        assert "green again as of `f1xed01`" in finding.summary
+        assert "Rebase onto (or merge in) the latest `branch-3.5`" in finding.remediation
+        assert row.lane == "base"
+        state = ci_failure.base_state([finding], "branch-3.5")
+        assert state is not None and state.is_fixed and state.fixed_sha == "f1xed0123456"
+
+    def test_a_resolved_incident_explains_nothing_on_a_new_head(self, spark: Project) -> None:
+        incident = self._incident(spark)
+        pr = _red_pr(spark, base_branch="branch-3.5")
+        row = CIFailureAssessmentFactory(pull_request=pr)
+        client = _FakeClient(failures=[_job(SQL_JOB, "Run tests", "[info] - x *** FAILED ***")])
+        classify(row, SPARK, client, None)
+        incident.status = "resolved"
+        incident.save()
+        pr.head_sha = pr.ci_checks_sha = "head2"
+        pr.save()
+        classify(row, SPARK, client, None)
+        row.refresh_from_db()
+        assert all(f.branch_incident_id is None for f in ci_failure.findings_from(row.failures))
+
+    def test_a_resolved_incident_on_the_old_base_explains_nothing_after_a_retarget(
+        self, spark: Project
+    ) -> None:
+        """Same head, different base: the old base's breakage is not the new one's."""
+        incident = self._incident(spark)
+        pr = _red_pr(spark, base_branch="branch-3.5")
+        row = CIFailureAssessmentFactory(pull_request=pr)
+        client = _FakeClient(failures=[_job(SQL_JOB, "Run tests", "[info] - x *** FAILED ***")])
+        classify(row, SPARK, client, None)
+        assert ci_failure.findings_from(row.failures)[0].branch_incident_id == incident.pk
+        incident.status = "resolved"
+        incident.save()
+        pr.base_branch = "master"
+        pr.save()
+        classify(row, SPARK, client, None)
+        row.refresh_from_db()
+        assert all(f.branch_incident_id is None for f in ci_failure.findings_from(row.failures))
+
+    def test_base_state_reads_the_incident_live(self, spark: Project) -> None:
+        incident = self._incident(spark)
+        cited = _finding("a", cause="pre-existing", rule=f"branch-ci:{incident.pk}")
+        untracked = _finding("b", cause="pre-existing")
+        assert ci_failure.base_state([_finding("c", cause="flake")], "master") is None
+        state = ci_failure.base_state([cited], "master")
+        assert state is not None and state.is_red and state.incidents == [incident]
+        unknown = ci_failure.base_state([untracked], "master")
+        assert unknown is not None and unknown.status == "unknown"
+        incident.status = "resolved"
+        incident.save()
+        fixed = ci_failure.base_state([cited], "master")
+        assert fixed is not None and fixed.is_fixed
+        # One breakage fixed says nothing about the one nobody tracks.
+        both = ci_failure.base_state([cited, untracked], "master")
+        assert both is not None and both.status == "unknown"
+
+    def test_the_rebase_request_only_claims_green_when_an_incident_says_so(
+        self, spark: Project
+    ) -> None:
+        base = _finding(SQL_JOB, cause="pre-existing")
+        flake = _finding("other job", cause="flake")
+        waiting = ci_failure.compose_rebase_request(
+            [base, flake], author="newbie", head_sha="abcdef123", base_branch="master"
+        )
+        assert "@newbie" in waiting and "`abcdef1`" in waiting
+        assert f"`{SQL_JOB}`" in waiting and "other job" not in waiting
+        assert "Once `master` is fixed" in waiting and "green again" not in waiting
+        fixed = ci_failure.compose_rebase_request(
+            [base],
+            author="newbie",
+            head_sha="abcdef123",
+            base_branch="master",
+            state=ci_failure.BaseState(status="fixed", fixed_sha="f1xed0123"),
+        )
+        assert "`master` is green again (as of `f1xed01`)" in fixed
+        assert "rebase onto the latest `master`" in fixed
+
+    def test_rebase_commands_are_gh_one_liners_on_github_only(self, spark: Project) -> None:
+        pr = _red_pr(spark, number=4242)
+        assert ci_failure.rebase_commands(pr) == [
+            ("merge", "gh pr update-branch 4242 --repo apache/spark"),
+            ("rebase", "gh pr update-branch 4242 --repo apache/spark --rebase"),
+        ]
+        gitea = ProjectConfig(owner="apache", repo="spark", forge="gitea")
+        with patch.object(ci_failure, "_project_config_for", return_value=gitea):
+            assert ci_failure.rebase_commands(pr) == []
 
     def test_a_failed_suite_the_base_branch_also_fails_matches_too(self, spark: Project) -> None:
         self._incident(spark, failing_jobs=["Build modules: sql (nightly)"])

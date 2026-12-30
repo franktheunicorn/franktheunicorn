@@ -26,6 +26,7 @@ from franktheunicorn.core.concurrency import map_ordered
 from franktheunicorn.core.models import Project, PullRequest, ReviewDraft
 from franktheunicorn.core.session_detector import detect_agent_session
 from franktheunicorn.scoring.areas import match_pr_areas
+from franktheunicorn.scoring.attention import ATTENTION_FIELDS, apply_attention, read_attention
 from franktheunicorn.scoring.merge_readiness import (
     LISTED_VERDICTS,
     READINESS_UPDATE_FIELDS,
@@ -604,8 +605,14 @@ def _refresh_one_pull_request(
     except Exception:
         logger.debug("Could not fetch comments for PR #%d", pr_number)
 
-    # Has an approver already said yes? Reads the comments fetched above plus
-    # one reviews call; routes to the intending-to-merge queue below.
+    # One reviews read serves merge intent and attention when the readiness
+    # read above did not already make it.
+    reviews = _sync_attention(
+        client, project_config.owner, project_config.repo, pr_obj, fetched_comments, reviews
+    )
+
+    # Has an approver already said yes? Reads the comments and reviews fetched
+    # above; routes to the intending-to-merge queue below.
     _sync_merge_intent(
         client,
         project_config.owner,
@@ -695,6 +702,7 @@ def _refresh_one_pull_request(
             "body",
             *READINESS_UPDATE_FIELDS,
             *MERGE_INTENT_FIELDS,
+            *ATTENTION_FIELDS,
         ]
     )
     return pr_obj
@@ -937,6 +945,72 @@ def _comment_events(comments: list[dict[str, Any]]) -> list[dict[str, str]]:
         ),
         key=lambda e: e["created_at"],
     )
+
+
+def _read_reviews(
+    client: ForgeClient, owner: str, repo: str, pr_number: int
+) -> list[dict[str, Any]] | None:
+    """The PR's reviews, or ``None`` when they could not be read."""
+    try:
+        return client.list_pull_request_reviews(owner, repo, pr_number)
+    except Exception:
+        logger.debug("Could not fetch reviews for PR #%d", pr_number, exc_info=True)
+        return None
+
+
+def _attention_settings() -> tuple[bool, list[str]]:
+    """``(wanted, ignore_logins)`` from operator.yaml's ``attention`` block.
+
+    Wanted while either tab that reads it is enabled (the default). An
+    unreadable config counts as the defaults.
+    """
+    try:
+        from franktheunicorn.config.loader import get_operator_config
+        from franktheunicorn.config.models import AttentionConfig
+
+        attention = get_operator_config().attention
+        if isinstance(attention, AttentionConfig):
+            wanted = attention.small_old.enabled or attention.seeking_review.enabled
+            return wanted, list(attention.ignore_logins)
+    except Exception:
+        logger.debug("Could not read the attention config", exc_info=True)
+    return True, []
+
+
+def _sync_attention(
+    client: ForgeClient,
+    owner: str,
+    repo: str,
+    pr_obj: PullRequest,
+    comments: list[dict[str, Any]] | None,
+    reviews: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]] | None:
+    """Who looked at the PR and which of the author's asks nobody answered
+    (scoring/attention.py), onto the row. Not saved.
+
+    Returns the reviews, read here when the caller had none, so the
+    merge-intent sync that follows does not read them again. With both
+    attention tabs switched off nothing is read or written: the reviews call
+    is then merge intent's alone to make, or not.
+
+    Needs both reads: with either missing the stored answer stands, because
+    half a conversation reads as "nobody ever reviewed this" and that is the
+    one thing the Small & Old and Asking for Review tabs must not get wrong.
+    """
+    wanted, ignore = _attention_settings()
+    if not wanted:
+        return reviews
+    if reviews is None:
+        reviews = _read_reviews(client, owner, repo, pr_obj.number)
+    if comments is None or reviews is None:
+        logger.debug(
+            "Attention for PR #%d not refreshed: %s unread this refresh",
+            pr_obj.number,
+            "comments" if comments is None else "reviews",
+        )
+        return reviews
+    apply_attention(pr_obj, read_attention(pr_obj.author, comments, reviews, ignore=ignore))
+    return reviews
 
 
 def _sync_merge_intent(
@@ -1602,21 +1676,25 @@ def _route_pr_to_queue(
     else:
         # Already approved (or "LGTM pending CI"): waiting on a merge, not on a
         # review, whatever else is true of it — so it leads the list.
-        if pr_obj.merge_intent:
-            queues.append("intending-to-merge")
-        if pr_obj.is_operator_pr:
-            queues.append("your-prs")
-        # Backports are reviewed upstream already and time-boxed by the release,
-        # so they sit ahead of the general pile (but not the digest's Your PRs).
-        # Only a PR into a non-primary branch can be one: a PR into master that
-        # says "cherry-pick" is the original, or prose, never a backport.
-        if is_backport_pr(
+        # Only a PR into a non-primary branch can be a backport: a PR into
+        # master that says "cherry-pick" is the original, or prose.
+        is_backport = is_backport_pr(
             pr_obj.title,
             pr_obj.body,
             pr_obj.labels,
             pr_obj.base_branch,
             pr_obj.project.default_branch,
-        ):
+        )
+        # The operator's *own* backport is there too, approved or not: the
+        # change was reviewed where it first landed, so what it waits on is the
+        # operator merging it. Somebody else's backport is theirs to land.
+        if pr_obj.merge_intent or (pr_obj.is_operator_pr and is_backport):
+            queues.append("intending-to-merge")
+        if pr_obj.is_operator_pr:
+            queues.append("your-prs")
+        # Backports are reviewed upstream already and time-boxed by the release,
+        # so they sit ahead of the general pile (but not the digest's Your PRs).
+        if is_backport:
             queues.append("backport")
         if pr_obj.is_mentioned:
             queues.append("mentioned")
@@ -2012,6 +2090,8 @@ def ingest_single_pr(
     if not project.contributors_cache:
         _refresh_contributors_cache(client, project, owner, repo)
 
+    reviews = _sync_attention(client, owner, repo, pr_obj, fetched_comments, reviews)
+
     # A dashboard lookup reaches PRs the project poll could not list, and those
     # approvals belong in the intending-to-merge queue too. Same two reads as
     # the poll path.
@@ -2061,6 +2141,7 @@ def ingest_single_pr(
             "head_branch",
             *READINESS_UPDATE_FIELDS,
             *MERGE_INTENT_FIELDS,
+            *ATTENTION_FIELDS,
         ]
     )
     return pr_obj

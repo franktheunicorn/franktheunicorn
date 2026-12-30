@@ -55,7 +55,7 @@ import logging
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatch
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -1707,6 +1707,30 @@ def overall_cause(findings: Sequence[Finding]) -> str:
     return causes.pop() if len(causes) == 1 else "mixed"
 
 
+#: Causes that leave the author nothing to change: the job flaked, or it is
+#: red on the base branch too. A row whose findings are all one of these is
+#: out of the real-failures tab; one finding of any other cause keeps it there.
+NOT_THE_PRS_CAUSES = frozenset({"flake", "pre-existing"})
+
+
+def lane_for(findings: Sequence[Finding]) -> str:
+    """Which CI tab a classified row belongs in: ``real``, ``base`` or ``flake``.
+
+    Out of ``real`` only when *every* finding is a flake or already failing on
+    the base branch. A flake beside a compile error is a real failure with a
+    flake in it, and ``unknown`` is real too: "could not tell" is something to
+    read, not something to wave through. No findings is real for the same
+    reason. Of what is left, one base-branch breakage makes it ``base`` even
+    beside a flake: a re-run answers the flake and not the breakage, so the
+    row needs what the bad-base tab offers (wait for the fix, then rebase).
+    """
+    if not findings or any(f.cause not in NOT_THE_PRS_CAUSES for f in findings):
+        return CIFailureAssessment.LANE_REAL
+    if any(f.cause == "pre-existing" for f in findings):
+        return CIFailureAssessment.LANE_BASE
+    return CIFailureAssessment.LANE_FLAKE
+
+
 def overall_summary(findings: Sequence[Finding]) -> str:
     """One line for the queue row."""
     if not findings:
@@ -2084,6 +2108,7 @@ def _reset(row: CIFailureAssessment, pr: PullRequest) -> None:
     row.failures = []
     row.categories = []
     row.cause = ""
+    row.lane = ""
     row.summary = ""
     row.comment_body = ""
     row.edited_body = ""
@@ -2379,12 +2404,33 @@ def _fetch_failures(client: ForgeClient | None, pr: PullRequest) -> tuple[list[C
     return by_name, note
 
 
-def _base_breakages(pr: PullRequest, failures: Sequence[CIFailure]) -> dict[str, BranchCIIncident]:
-    """``failed job name -> open branch-CI incident`` on *pr*'s base branch that explains it."""
+def _base_breakages(
+    pr: PullRequest, failures: Sequence[CIFailure], cited: Sequence[int] = ()
+) -> dict[str, BranchCIIncident]:
+    """``failed job name -> branch-CI incident`` on *pr*'s base branch that explains it.
+
+    Open incidents, plus the *cited* ones whatever their status: incidents
+    this row's findings already named for this same head, still on the PR's
+    base branch (a PR retargeted without a push keeps its head, and the old
+    base's breakage says nothing about the new one). Such a run failed
+    while the base branch was red, and the base passing since does not change
+    why — it changes what to do (rebase now), which
+    :func:`branch_breakage_finding` says. Without them a re-classification
+    after the fix would have to explain the same red jobs some other way.
+    """
     from franktheunicorn.review import branch_ci
 
     try:
         incidents = branch_ci.open_breakages(pr.project, pr.base_branch)
+        if cited:
+            known = {i.pk for i in incidents}
+            incidents += [
+                i
+                for i in branch_ci.breakages_on(pr.project, pr.base_branch)
+                .filter(pk__in=cited, status="resolved")
+                .order_by("-created_at")
+                if i.pk not in known
+            ]
     except Exception:
         logger.debug("CI-failure classification: no branch-CI incidents read", exc_info=True)
         return {}
@@ -2411,6 +2457,28 @@ def branch_breakage_finding(
     run_url = incident.latest_bad_run_url or incident.first_bad_run_url
     where = f"[{workflow}]({run_url})" if run_url else f"`{workflow}`"
     since = f" since `{incident.first_bad_sha[:7]}`" if incident.first_bad_sha else ""
+    if incident.status == "resolved":
+        # The base branch has passed since; this head's run has not been
+        # re-done, so it is still red for the same reason, and now fixable.
+        at = f" as of `{incident.resolved_sha[:7]}`" if incident.resolved_sha else ""
+        return Finding(
+            jobs=[failure.name],
+            category="base-broken",
+            cause="pre-existing",
+            summary=(
+                f"`{failure.name}` was failing on `{base}` itself when this ran ({where} "
+                f"there was red{since}), so it is probably not this change. `{base}` is "
+                f"green again{at}."
+            ),
+            remediation=(
+                f"Nothing to change in the PR for this one. Rebase onto (or merge in) the "
+                f"latest `{base}` and push, to pick the fix up and re-run CI."
+            ),
+            step=failure.step,
+            source="base",
+            url=failure.url,
+            rule=f"branch-ci:{incident.pk}",
+        )
     return Finding(
         jobs=[failure.name],
         category="base-broken",
@@ -2530,7 +2598,12 @@ def classify(
     # a job, or a failed suite, that is red on the base branch's own builds
     # right now. Better evidence than the base sha's checks, which on Spark
     # are one push build that may not have finished, and it names the run.
-    breakages = _base_breakages(pr, failures)
+    cited = [
+        f.branch_incident_id
+        for f in findings_from(row.failures)
+        if f.branch_incident_id is not None
+    ]
+    breakages = _base_breakages(pr, failures, cited)
     base_failing = set(base_failing) | set(breakages)
 
     findings: list[Finding] = []
@@ -2608,6 +2681,7 @@ def classify(
     row.failures = [f.to_dict() for f in findings]
     row.categories = sorted({f.category for f in findings})
     row.cause = overall_cause(findings)
+    row.lane = lane_for(findings)
     row.summary = overall_summary(findings)
     row.comment_body = body
     row.edited_body = ""
@@ -2958,7 +3032,7 @@ def check_pushed_since(client: ForgeClient, row: CIFailureAssessment) -> Freshne
 #: Causes a fresh merge of the base branch can fix: the failure is not this
 #: PR's, so new commits upstream (a fixed test, a working mirror) and a new CI
 #: run are what it needs.
-_UPDATE_HELPS_CAUSES = frozenset({"flake", "pre-existing"})
+_UPDATE_HELPS_CAUSES = NOT_THE_PRS_CAUSES
 #: Setup findings a new push fixes on its own (the run had no base to sync to).
 _UPDATE_HELPS_RULES = frozenset({"spark-sync-null-base"})
 
@@ -3001,6 +3075,123 @@ def compose_update_comment(
         "another look.",
     ]
     return escape_handles("\n".join(lines), normalize_allowlist([author]))
+
+
+@dataclass
+class BaseState:
+    """What is known about the base branch for a row with a base-broken finding.
+
+    ``status`` is ``red`` (an open branch-CI incident explains a finding),
+    ``fixed`` (every incident the findings cite has passed since) or
+    ``unknown`` (the finding came from the base commit's own red check, which
+    nothing tracks: nobody here knows whether it was fixed).
+    """
+
+    status: str = "unknown"
+    base_branch: str = ""
+    incidents: list[BranchCIIncident] = field(default_factory=list)
+    #: The base-branch commit of the green run that closed the last incident.
+    fixed_sha: str = ""
+    fixed_at: datetime | None = None
+
+    @property
+    def is_fixed(self) -> bool:
+        return self.status == "fixed"
+
+    @property
+    def is_red(self) -> bool:
+        return self.status == "red"
+
+
+def base_state(findings: Sequence[Finding], base_branch: str) -> BaseState | None:
+    """The base branch's state for *findings*, or ``None`` if none is base-broken.
+
+    Read live off the incidents the findings cite, not off the findings' text:
+    the incident resolves the minute the base goes green, the draft is
+    re-written whenever the worker gets to it.
+    """
+    broken = [f for f in findings if f.cause == "pre-existing"]
+    if not broken:
+        return None
+    state = BaseState(base_branch=base_branch)
+    ids = {f.branch_incident_id for f in broken if f.branch_incident_id is not None}
+    if not ids:
+        return state
+    state.incidents = list(
+        BranchCIIncident.objects.filter(pk__in=ids).select_related("series", "project")
+    )
+    if not state.incidents:
+        return state
+    if any(i.status == "open" for i in state.incidents):
+        state.status = "red"
+        return state
+    if any(f.branch_incident_id is None for f in broken):
+        # Part tracked and fixed, part not tracked at all: not known fixed.
+        return state
+    state.status = "fixed"
+    last = max(state.incidents, key=lambda i: i.resolved_at or datetime.min.replace(tzinfo=UTC))
+    state.fixed_sha, state.fixed_at = last.resolved_sha, last.resolved_at
+    return state
+
+
+def compose_rebase_request(
+    findings: Sequence[Finding],
+    *,
+    author: str,
+    head_sha: str,
+    base_branch: str,
+    state: BaseState | None = None,
+) -> str:
+    """The "please rebase" comment for a run that failed on a broken base branch.
+
+    Says the base is green again only when a resolved incident says so
+    (*state* ``fixed``); otherwise it asks for the rebase once the base is
+    fixed, without claiming it has been. Only the base-broken findings are
+    listed: a flake beside them needs nothing said that the rebase's fresh run
+    does not answer.
+    """
+    from franktheunicorn.backends.mentions import escape_handles, normalize_allowlist
+
+    base = base_branch or "main"
+    lines = [
+        f"Hi @{author}, CI failed on `{head_sha[:7]}`, and it does not look like it was "
+        f"this change: `{base}` itself was broken when it ran.",
+        "",
+    ]
+    for finding in findings:
+        if finding.cause == "pre-existing":
+            jobs = ", ".join(f"`{job}`" for job in finding.jobs[:3])
+            more = f" and {len(finding.jobs) - 3} more" if len(finding.jobs) > 3 else ""
+            lines.append(f"- {jobs}{more}")
+    lines.append("")
+    if state is not None and state.is_fixed:
+        at = f" (as of `{state.fixed_sha[:7]}`)" if state.fixed_sha else ""
+        lines.append(
+            f"`{base}` is green again{at}. Could you rebase onto the latest `{base}` (or "
+            "merge it into this branch) and push? That picks the fix up and starts a fresh "
+            "CI run. Nothing else needs to change for these."
+        )
+    else:
+        lines.append(
+            f"Nothing needs to change in the PR for these. Once `{base}` is fixed, could "
+            f"you rebase onto the latest `{base}` (or merge it into this branch) and push, "
+            "to pick the fix up and start a fresh CI run?"
+        )
+    return escape_handles("\n".join(lines), normalize_allowlist([author]))
+
+
+def rebase_commands(pr: PullRequest) -> list[tuple[str, str]]:
+    """``(label, command)`` pairs to bring *pr* up to date with its base by hand.
+
+    GitHub only, as ``gh`` one-liners: the PR number and repository are the
+    project's own (never the contributor's text), and ``gh`` pushes to the
+    fork with the operator's own rights, so the same "Allow edits by
+    maintainers" rule applies as to the button.
+    """
+    if _project_config_for(pr).forge != "github" or not pr.number:
+        return []
+    target = f"gh pr update-branch {pr.number} --repo {pr.project.owner}/{pr.project.repo}"
+    return [("merge", target), ("rebase", f"{target} --rebase")]
 
 
 def update_branch_blocker(client: ForgeClient, row: CIFailureAssessment) -> str:
